@@ -12,7 +12,7 @@ import { previewAdapter } from '../components/venue/adapters';
 import EditorOverlay from '../components/venue/editor/EditorOverlay';
 import SectionInspector from '../components/venue/editor/SectionInspector';
 import MiniPlan from '../components/venue/editor/MiniPlan';
-import { venue3dKind } from '../components/venue/venue3dKind';
+import { STADIUM_FEATURES } from '../components/venue/venue3dKind';
 import { ColorField, ConfirmDialog, NumberField, Segmented, SelectField, TextField } from '../components/venue/editor/fields';
 import { formatPkr, generated, tierPalette } from '../components/venue/venueTheme';
 import { ACCEPT_ATTR, readImageSize } from '../utils/eventImageSpecs';
@@ -967,7 +967,7 @@ export default function VenueEditor() {
                     </>
                   )}
                 </section>
-                {venue3dKind(layout) === 'stadium' && (() => {
+                {STADIUM_FEATURES.includes(layout.feature?.kind) && (() => {
                   const v3 = view3dOf(layout);
                   // Typed text is kept as typed (spaces included); the 3D view trims it when drawing
                   const setV3 = (patch, key) => update({ ...layout, view3d: { ...v3, teamName: layout.view3d?.teamName ?? '', ...patch } }, key);

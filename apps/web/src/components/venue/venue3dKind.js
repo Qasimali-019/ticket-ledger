@@ -2,7 +2,10 @@
  * Which 3D scene a venue plan gets, or null for the 2D plan only.
  *   'stadium': cricket, football and hockey grounds (playing area, stands, roofs, floodlights)
  *   'arena':   indoor arenas round a court (kabaddi) or a boxing ring
- *   'hall':    theatres, auditoriums and conference rooms: a stage or a screen with seated sections
+ *   'hall':    theatres, auditoriums, conference rooms and concerts: a stage or a screen, with seated and/or
+ *              standing sections
+ *   'stadium' is also the open-air ground for plans with no playing area or stage (feature 'none'), e.g.
+ *              festivals and uploaded plans: grass, trees and light towers round the organizer's sections
  * `plan` is the layout data (sections + feature).
  */
 export const STADIUM_FEATURES = ['cricket', 'football', 'hockey'];
@@ -12,7 +15,9 @@ export function venue3dKind(plan) {
   const kind = plan?.feature?.kind;
   if (STADIUM_FEATURES.includes(kind)) return 'stadium';
   if (ARENA_FEATURES.includes(kind)) return 'arena';
-  if ((kind === 'stage' || kind === 'screen') && (plan.sections || []).some((s) => (s.booking || 'seats') === 'seats')) return 'hall';
+  if (!(plan?.sections || []).length) return null; // nothing to build round
+  if (kind === 'stage' || kind === 'screen') return 'hall';
+  if (!kind || kind === 'none') return 'stadium';
   return null;
 }
 
@@ -27,6 +32,8 @@ export const VENUE_WORDS = {
 export function venueWords(plan) {
   const kind = venue3dKind(plan) || 'stadium';
   const w = VENUE_WORDS[kind];
-  if (kind === 'stadium' && plan?.feature?.kind !== 'cricket') return { ...w, parts: 'Stands', choose: 'Choose a stand' };
+  const f = plan?.feature?.kind;
+  if (kind === 'stadium' && (!f || f === 'none')) return { venue: 'venue', whole: 'Whole venue', part: 'area', parts: 'Areas', choose: 'Choose an area', view: '3D venue', loading: 'Loading the 3D venue' };
+  if (kind === 'stadium' && f !== 'cricket') return { ...w, parts: 'Stands', choose: 'Choose a stand' };
   return w;
 }

@@ -440,6 +440,7 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       : sectionById[(pending.body.key || pending.body.tableKey || '').split('/')[0]];
     if (section) openSection(section);
     if (pending.body.key) openSeatWhenHeld.current = pending.body.key; // 3D: show the seat's view and card
+    else if (pending.body.tableKey && section) openSeatWhenHeld.current = generated(section).tables.find((t) => t.key === pending.body.tableKey)?.seatKeys[0] || null;
     run(`resume:${pending.label}`, () => adapter.hold(pending.body), `${pending.label} reserved for you.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview, isAuthenticated, data, eventId]);
@@ -586,12 +587,15 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [menuOpen]);
-  const chooseView = (want3d) => {
+  // `remember`: the customer's own choice is kept for next time; a switch the page makes by itself is not
+  const chooseView = (want3d, { remember = true } = {}) => {
     setView3d(want3d);
-    try {
-      localStorage.setItem(VIEW_KEY, want3d ? '3d' : '2d');
-    } catch {
-      // not remembered: fine
+    if (remember) {
+      try {
+        localStorage.setItem(VIEW_KEY, want3d ? '3d' : '2d');
+      } catch {
+        // not remembered: fine
+      }
     }
     setPop(null);
     setTip(null);
@@ -610,9 +614,9 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     [data, mineByKey, pending]
   );
   const open3dSection = (s) => {
-    // Standing zones and tables keep their 2D controls (quantity picker, whole tables)
-    if ((s.booking || 'seats') !== 'seats') {
-      chooseView(false);
+    // Standing zones keep their 2D quantity picker. Only for this visit: the next one opens in 3D again
+    if (s.booking === 'ga') {
+      chooseView(false, { remember: false });
       requestAnimationFrame(() => openSection(s));
       return;
     }
@@ -627,6 +631,15 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       return false;
     }
     return run(key, () => adapter.hold({ key }), `${label} reserved for you for 10 minutes.`);
+  };
+  // A table sold whole: every chair at it is held together
+  const select3dTable = async (tableKey, label, seats) => {
+    if (requireLogin({ body: { tableKey }, label })) return false;
+    if (mine.length + seats > MAX_TICKETS) {
+      say(`You can hold at most ${MAX_TICKETS} tickets at a time.`, 'warn');
+      return false;
+    }
+    return run(tableKey, () => adapter.hold({ tableKey }), `${label} (${seats} seats) reserved for you for 10 minutes.`);
   };
   const remove3dSeat = (key) => run(key, () => adapter.release([key]), 'Seat removed from My tickets.');
 
@@ -733,6 +746,7 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
               onOpenSection={open3dSection}
               onBackToVenue={backToVenue}
               onSelectSeat={select3dSeat}
+              onSelectTable={select3dTable}
               onRemoveSeat={remove3dSeat}
               onGetTickets={getTickets}
               heldKeys={heldSeatKeys}
@@ -877,6 +891,7 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
               onOpenSection={open3dSection}
               onBackToVenue={backToVenue}
               onSelectSeat={select3dSeat}
+              onSelectTable={select3dTable}
               onRemoveSeat={remove3dSeat}
               onGetTickets={getTickets}
             />

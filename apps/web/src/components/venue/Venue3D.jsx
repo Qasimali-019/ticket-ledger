@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOX_SEATS, DEG, bounds, polygonCentroid, rotate, rowsOf, sectionView3d, shapePolygon, view3dOf, widestChord } from '@venue-core';
+import { BOX_SEATS, DEG, bounds, polygonCentroid, rotate, rowsOf, sectionView3d, shapePolygon, tablesOf, view3dOf, widestChord } from '@venue-core';
 import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Coins, Crown, Eye, Info, Lightbulb, MapPin, Maximize2, Moon, Sparkles, Sun, TicketCheck, Trash2, Plus, X } from 'lucide-react';
 import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
@@ -29,6 +29,13 @@ const COLORS = { mine: '#1e66f5', pending: '#8fb3ff', held: '#f5a524', sold: '#9
 // The 2D palette has a blue tier; in 3D blue means "your seat", so that tier is drawn in rose instead
 export const tier3dColor = (c) => (String(c).toLowerCase() === '#2563eb' ? '#e11d48' : c);
 const boxOf = (seat) => Math.floor(seat.position / BOX_SEATS) + 1;
+const TABLE_LABEL = { available: 'Free table', mine: 'Your table (not paid yet)', pending: 'Reserving…', held: 'Held by other fans', sold: 'Sold', blocked: 'Not on sale' };
+/** Cloth colour: white (tinted with the ticket type) on a free table, the seat-state colour otherwise. */
+function tableColor(colorOf, stateOf, entry, t) {
+  if (!entry.whole) return '#f4f1ea';
+  const st = tableStateOf(stateOf, entry, t);
+  return st === 'available' ? `#${new THREE.Color(colorOf(entry.sec, 'available')).lerp(new THREE.Color('#ffffff'), 0.55).getHexString()}` : colorOf(entry.sec, st);
+}
 const STATE_LABEL = { available: 'Available', mine: 'Held for you (not paid yet)', pending: 'Reserving…', held: 'Held by another fan (up to 10 min)', sold: 'Sold', blocked: 'Not on sale' };
 
 // ─── Small geometry helpers (plan coordinates in, world coordinates out) ─────────────────────────────────────
@@ -120,6 +127,47 @@ function seatGeometry(P) {
     new THREE.BoxGeometry(0.48, 0.5, 0.07).translate(0, 0.68, -0.18),
     new THREE.BoxGeometry(0.07, 0.38, 0.28).translate(0, 0.19, 0),
   ]).scale(P, P, P);
+}
+
+/**
+ * Crowd barrier round a standing zone: posts and two rails along the edge of its floor (y1 = floor height).
+ */
+function barrierGeometry(sec, W, y1, P) {
+  const poly = shapePolygon(sec.shape, 24).map(([x, y]) => new THREE.Vector3(...W(x, y, y1)));
+  const parts = [], h = 0.95 * P;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], len = a.distanceTo(b);
+    if (len < 1e-3) continue;
+    const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+    for (const hy of [h, h * 0.5]) parts.push(new THREE.BoxGeometry(0.05, 0.05, len).rotateY(yaw).translate((a.x + b.x) / 2, y1 + hy, (a.z + b.z) / 2));
+    const n = Math.max(1, Math.round(len / 2.5));
+    for (let k = 0; k < n; k++) { const p = a.clone().lerp(b, k / n); parts.push(new THREE.BoxGeometry(0.06, h, 0.06).translate(p.x, y1 + h / 2, p.z)); }
+  }
+  return parts.length ? mergeGeometries(parts) : null;
+}
+
+/** Banquet chair for table sections: seat, four legs and a back. */
+function diningChairGeometry(P) {
+  const leg = (x, z, h) => new THREE.BoxGeometry(0.05, h, 0.05).translate(x, h / 2, z);
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.46, 0.07, 0.44).translate(0, 0.46, 0.02),
+    new THREE.BoxGeometry(0.46, 0.5, 0.06).translate(0, 0.74, -0.19),
+    leg(-0.2, 0.2, 0.46), leg(0.2, 0.2, 0.46), leg(-0.2, -0.19, 0.46), leg(0.2, -0.19, 0.46),
+  ]).scale(P, P, P);
+}
+
+/**
+ * A table's state from its chairs, as the 2D plan shows it: yours when every chair is yours, sold or held when
+ * any chair is, otherwise free.
+ */
+export function tableStateOf(stateOf, entry, t) {
+  const st = t.seatKeys.map((k) => stateOf(k, entry.seatByKey.get(k)));
+  if (st.every((x) => x === 'mine')) return 'mine';
+  if (st.includes('pending')) return 'pending';
+  if (st.includes('sold')) return 'sold';
+  if (st.includes('held') || st.includes('mine')) return 'held';
+  if (st.includes('blocked')) return 'blocked';
+  return 'available';
 }
 
 function chairGeometry(P) {
@@ -421,7 +469,8 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
   const sections = new Map(), terraces = [];
   const levels = [...new Set(layout.sections.map((s) => s.level || 1))].sort((a, b) => a - b);
   let base = 0;
-  const seatGeo = hall ? theatreSeatGeometry(P) : seatGeometry(P), chairGeo = chairGeometry(P);
+  const seatGeo = hall ? theatreSeatGeometry(P) : seatGeometry(P), chairGeo = chairGeometry(P), diningGeo = diningChairGeometry(P);
+  const tableLeg = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.6 });
   const dummy = new THREE.Object3D();
   for (const level of levels) {
     let top = base;
@@ -450,14 +499,35 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
         return { ...s, idx, sectionId: sec.id, pos: new THREE.Vector3(x, y, z), rot: Math.atan2(dx, dy) };
       });
       if (seats.length) {
-        mesh = new THREE.InstancedMesh(hosp ? chairGeo : seatGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: hosp ? 0.42 : 0.5 }), seats.length);
+        mesh = new THREE.InstancedMesh(hosp ? chairGeo : booking === 'tables' ? diningGeo : seatGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: hosp ? 0.42 : 0.5 }), seats.length);
         for (const s of seats) { dummy.position.copy(s.pos); dummy.rotation.set(0, s.rot, 0); dummy.updateMatrix(); mesh.setMatrixAt(s.idx, dummy.matrix); mesh.setColorAt(s.idx, new THREE.Color(COLORS.none)); }
         mesh.receiveShadow = true; mesh.computeBoundingSphere(); mesh.userData.sectionId = sec.id; scene.add(mesh);
       }
       if (hosp && seats.length) buildBoxShell(scene, sec, seats, W, lv, n, mats);
+      if (booking === 'ga') {
+        const bg = barrierGeometry(sec, W, base + 0.6, P);
+        if (bg) { const b = new THREE.Mesh(bg, mats.metal); b.castShadow = true; scene.add(b); }
+      }
+      // Round tables with cloths; the cloth takes the table's colour (free, yours, held, sold) when sold whole
+      let tableMesh = null;
+      const tableList = (g.tables || []).map((t, i) => ({ ...t, idx: i }));
+      if (tableList.length) {
+        const y0 = base + 0.6, th = 0.74 * P;
+        tableMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 0.97, 0.3 * P, 32).translate(0, th - 0.15 * P, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), tableList.length);
+        const legs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06 * P, 0.22 * P, th - 0.3 * P, 10).translate(0, (th - 0.3 * P) / 2, 0), tableLeg, tableList.length);
+        for (const t of tableList) {
+          const [x, , z] = W(t.x, t.y, 0), r = Math.max(0.5, t.r * S * 0.95); // the chairs stand just outside it, as generated
+          dummy.position.set(x, y0, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(r, 1, r); dummy.updateMatrix(); tableMesh.setMatrixAt(t.idx, dummy.matrix); tableMesh.setColorAt(t.idx, new THREE.Color('#f4f1ea'));
+          dummy.scale.set(1, 1, 1); dummy.updateMatrix(); legs.setMatrixAt(t.idx, dummy.matrix);
+          t.pos = new THREE.Vector3(x, y0 + th, z);
+        }
+        for (const m of [tableMesh, legs]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); m.userData.sectionId = sec.id; scene.add(m); }
+      }
+      const whole = booking === 'tables' && tablesOf(sec).mode === 'whole';
       const box = new THREE.Box3().setFromObject(terrace);
       const secTop = booking === 'seats' ? lv.h0 + (n - 1) * lv.rise + lv.parapet : base + 0.6;
-      sections.set(sec.id, { sec, terrace, mesh, seats, seatByKey: new Map(seats.map((s) => [s.key, s])), box, rowDepth: rs, top: secTop, hosp });
+      const tableByKey = new Map(tableList.map((t) => [t.key, t]));
+      sections.set(sec.id, { sec, terrace, mesh, seats, seatByKey: new Map(seats.map((s) => [s.key, s])), box, rowDepth: rs, top: secTop, hosp, tableMesh, tables: tableList, tableByKey, whole });
     }
     base = top + (hall ? 3.5 : 2.2);
   }
@@ -610,13 +680,13 @@ const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 // ─── Component ───────────────────────────────────────────────────────────────────────────────────────────────
 export default function Venue3D({
   layout, tiers, event, focusId, stateOf, sectionInfo, mineCount, maxTickets, secondsLeft, busy,
-  onOpenSection, onBackToVenue, onSelectSeat, onRemoveSeat, onGetTickets, onReady, heldKeys = [], onShowHeld, onSeatCard,
+  onOpenSection, onBackToVenue, onSelectSeat, onSelectTable, onRemoveSeat, onGetTickets, onReady, heldKeys = [], onShowHeld, onSeatCard,
 }) {
   const hostRef = useRef(null);
   const tipRef = useRef(null);
   const ctxRef = useRef(null);
   const props = useRef({});
-  props.current = { stateOf, sectionInfo, onOpenSection, onBackToVenue, onSelectSeat, focusId, tiers, colorOf: null };
+  props.current = { stateOf, sectionInfo, onOpenSection, onBackToVenue, onSelectSeat, onSelectTable, focusId, tiers, colorOf: null };
   const [view, setView] = useState({ mode: 'overview', seatKey: null });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -669,7 +739,7 @@ export default function Venue3D({
     const canvas = renderer.domElement;
     const look = new THREE.Vector3(), eye = new THREE.Vector3(), lookBase = new THREE.Vector3(0, 0.6, 0);
     const sph = new THREE.Spherical(), tmp = new THREE.Vector3();
-    let flight = null, yaw = 0, pitch = 0, hoverSec = null, hoverSeat = null, pointer = null, pointerDirty = false, down = null, raf = 0;
+    let flight = null, yaw = 0, pitch = 0, hoverSec = null, hoverSeat = null, hoverTable = null, pointer = null, pointerDirty = false, down = null, raf = 0;
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     const size = () => { const w = host.clientWidth || 800, h = host.clientHeight || 500; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
     size();
@@ -725,6 +795,21 @@ export default function Venue3D({
       for (const s of entry.seats) { const dx = s.pos.x - t.point.x, dy = s.pos.y - t.point.y, dz = s.pos.z - t.point.z; const d = dx * dx + dz * dz + dy * dy; if (d < bd) { bd = d; best = s; } }
       return bd <= (entry.rowDepth * 0.9) ** 2 ? best : null;
     };
+    // Tables sold whole: the table under the pointer (its cloth or any of its chairs)
+    const pickTable = (entry) => {
+      if (!entry?.whole) return null;
+      const h = entry.tableMesh && ray.intersectObject(entry.tableMesh, false)[0];
+      if (h) return entry.tables[h.instanceId];
+      const s = pickSeat(entry);
+      return s ? entry.tableByKey.get(s.tableKey) : null;
+    };
+    const paintTable = (entry, t, hover) => {
+      if (!entry?.tableMesh || !t) return;
+      const c = new THREE.Color(tableColor(props.current.colorOf, props.current.stateOf, entry, t));
+      if (hover) c.lerp(new THREE.Color('#fff'), 0.4);
+      entry.tableMesh.setColorAt(t.idx, c); entry.tableMesh.instanceColor.needsUpdate = true;
+      for (const k of t.seatKeys) { const s = entry.seatByKey.get(k); if (s) paintSeat(s, hover); }
+    };
     const tint = (entry, on) => { if (!entry) return; const t = props.current.tiers[entry.sec.tierId]; entry.terrace.material.emissive.set(on && t ? props.current.colorOf(entry.sec, 'available') : '#000').multiplyScalar(on ? 0.3 : 1); if (entry.mesh) entry.mesh.material.emissive.set(on ? '#303030' : '#000'); };
     const paintSeat = (s, hover) => {
       const e = sections.get(s.sectionId); const c = new THREE.Color(props.current.colorOf(e.sec, props.current.stateOf(s.key, s)));
@@ -739,7 +824,7 @@ export default function Venue3D({
       el.style.left = `${Math.min(x - r.left + 14, r.width - 250)}px`; el.style.top = `${Math.min(y - r.top + 14, r.height - 80)}px`;
     };
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const clearHover = () => { if (hoverSec) { tint(hoverSec, false); hoverSec = null; } if (hoverSeat) { paintSeat(hoverSeat, false); hoverSeat = null; } tip(null); canvas.style.cursor = ''; };
+    const clearHover = () => { if (hoverSec) { tint(hoverSec, false); hoverSec = null; } if (hoverSeat) { paintSeat(hoverSeat, false); hoverSeat = null; } if (hoverTable) { paintTable(hoverTable.e, hoverTable.t, false); hoverTable = null; } tip(null); canvas.style.cursor = ''; };
     ctx.clearHover = clearHover;
 
     const hoverTest = () => {
@@ -748,7 +833,18 @@ export default function Venue3D({
       const mode = viewRef.current.mode;
       if (mode === 'overview' || mode === 'section') {
         const focused = mode === 'section' ? sections.get(props.current.focusId) : null;
-        const s = focused ? pickSeat(focused) : null;
+        if (focused?.whole) {
+          const t = pickTable(focused);
+          if (t !== hoverTable?.t) { if (hoverTable) paintTable(hoverTable.e, hoverTable.t, false); hoverTable = t ? { e: focused, t } : null; if (t) paintTable(focused, t, true); }
+          if (t) {
+            const st = tableStateOf(props.current.stateOf, focused, t), tier = props.current.tiers[focused.sec.tierId], n = t.seatKeys.length;
+            tip(`<b>${esc(t.label)} · ${n} seats</b><span>${st === 'available' && tier ? `<em>${formatPkr(tier.price * n)} for the table</em>` : esc(TABLE_LABEL[st] || STATE_LABEL[st])}</span>`, pointer.x, pointer.y);
+            canvas.style.cursor = st === 'available' || st === 'mine' ? 'pointer' : 'not-allowed';
+            if (hoverSec) { tint(hoverSec, false); hoverSec = null; }
+            return;
+          }
+        }
+        const s = focused && !focused.whole ? pickSeat(focused) : null;
         if (s !== hoverSeat) { if (hoverSeat) paintSeat(hoverSeat, false); hoverSeat = s; if (s) paintSeat(s, true); }
         if (s) {
           const st = props.current.stateOf(s.key, s), t = props.current.tiers[focused.sec.tierId];
@@ -775,7 +871,9 @@ export default function Venue3D({
       const mode = viewRef.current.mode;
       if (mode === 'seat' || mode === 'box') return;
       const focused = mode === 'section' ? sections.get(props.current.focusId) : null;
-      const s = focused ? pickSeat(focused) : null;
+      const t = pickTable(focused);
+      if (t) { clearHover(); await chooseTable(focused, t); return; }
+      const s = focused && !focused.whole ? pickSeat(focused) : null;
       if (s) {
         const st = props.current.stateOf(s.key, s);
         if (st === 'mine') { clearHover(); ctx.goSeat(s.key); return; }
@@ -787,6 +885,14 @@ export default function Venue3D({
       }
       const hit = pickSection();
       if (hit && hit !== focused) { clearHover(); props.current.onOpenSection(hit.sec); }
+    };
+    // A whole table: yours → sit at it; free → reserve every chair, then sit at its first chair
+    const chooseTable = async (entry, t) => {
+      const st = tableStateOf(props.current.stateOf, entry, t);
+      if (st === 'mine') { ctx.goSeat(t.seatKeys[0]); return; }
+      if (st !== 'available') { say(`${t.label} is ${(TABLE_LABEL[st] || 'not available').toLowerCase()}.`); return; }
+      const ok = await props.current.onSelectTable?.(t.key, `${entry.sec.name}, ${t.label}`, t.seatKeys.length);
+      if (ok) { confirming.current = { key: t.seatKeys[0], until: performance.now() + 6000 }; ctx.goSeat(t.seatKeys[0]); }
     };
     const onMove = (e) => {
       pointer = { x: e.clientX, y: e.clientY, type: e.pointerType, clientX: e.clientX, clientY: e.clientY }; pointerDirty = true;
@@ -855,6 +961,10 @@ export default function Venue3D({
         }
         paintSeat(kSeat, true);
         say(describeSeat(props.current.stateOf(kSeat.key, kSeat), kSeat, entry));
+      } else if (e.key === 'Enter' && kSeat && kSeat.sectionId === entry.sec.id && entry.whole) {
+        e.preventDefault();
+        const t = entry.tableByKey.get(kSeat.tableKey); paintSeat(kSeat, false); kSeat = null;
+        if (t) await chooseTable(entry, t);
       } else if (e.key === 'Enter' && kSeat && kSeat.sectionId === entry.sec.id) {
         e.preventDefault();
         const st = props.current.stateOf(kSeat.key, kSeat), s = kSeat;
@@ -938,6 +1048,7 @@ export default function Venue3D({
       if (!e.mesh) continue;
       for (const s of e.seats) { const st = stateOf(s.key, s); c.set(colorOf(e.sec, st)); e.mesh.setColorAt(s.idx, c); if (st === 'mine') held.push({ e, s }); }
       e.mesh.instanceColor.needsUpdate = true;
+      if (e.tableMesh) { for (const t of e.tables) { c.set(tableColor(colorOf, stateOf, e, t)); e.tableMesh.setColorAt(t.idx, c); } e.tableMesh.instanceColor.needsUpdate = true; }
     }
     ctx.heldSeats = held; // pulsed by the render loop: held for you, not paid yet
   }, [ready, stateOf, colorOf]);
@@ -1061,8 +1172,10 @@ export default function Venue3D({
   useEffect(() => { onSeatCard?.(cardKey); }, [cardKey, onSeatCard]);
   const seatLabel = inSeat ? (seatEntry.seat.tableKey ? `${seatEntry.seat.row} · Seat ${seatEntry.seat.number}` : `Row ${seatEntry.seat.row} · Seat ${seatEntry.seat.number}`) : '';
   const focusedName = focusId ? layout.sections.find((s) => s.id === focusId)?.name : '';
-  const hint = view.mode === 'overview' ? (touch ? `Tap a ${words.part} to fly in · drag to rotate · pinch to zoom` : `Hover a ${words.part} for prices · click to fly in · drag to rotate`)
-    : view.mode === 'section' ? `${touch ? 'Tap' : 'Click'} a coloured seat to reserve it for 10 minutes`
+  const aPart = `${/^[aeiou]/i.test(words.part) ? 'an' : 'a'} ${words.part}`;
+  const wholeTables = view.mode === 'section' && focusId && (() => { const sec = layout.sections.find((x) => x.id === focusId); return sec?.booking === 'tables' && tablesOf(sec).mode === 'whole'; })();
+  const hint = view.mode === 'overview' ? (touch ? `Tap ${aPart} to fly in · drag to rotate · pinch to zoom` : `Hover ${aPart} for prices · click to fly in · drag to rotate`)
+    : view.mode === 'section' ? (wholeTables ? `${touch ? 'Tap' : 'Click'} a table to reserve all its seats for 10 minutes` : `${touch ? 'Tap' : 'Click'} a coloured seat to reserve it for 10 minutes`)
       : view.mode === 'box' ? 'Hospitality box view · drag to look around' : 'Your view from this seat · drag to look around';
 
   return (
