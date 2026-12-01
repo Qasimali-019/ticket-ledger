@@ -12,6 +12,7 @@ import { previewAdapter } from '../components/venue/adapters';
 import EditorOverlay from '../components/venue/editor/EditorOverlay';
 import SectionInspector from '../components/venue/editor/SectionInspector';
 import MiniPlan from '../components/venue/editor/MiniPlan';
+import { venue3dKind } from '../components/venue/venue3dKind';
 import { ColorField, ConfirmDialog, NumberField, Segmented, SelectField, TextField } from '../components/venue/editor/fields';
 import { formatPkr, generated, tierPalette } from '../components/venue/venueTheme';
 import { ACCEPT_ATTR, readImageSize } from '../utils/eventImageSpecs';
@@ -966,7 +967,7 @@ export default function VenueEditor() {
                     </>
                   )}
                 </section>
-                {layout.feature?.kind === 'cricket' && (() => {
+                {venue3dKind(layout) === 'stadium' && (() => {
                   const v3 = view3dOf(layout);
                   // Typed text is kept as typed (spaces included); the 3D view trims it when drawing
                   const setV3 = (patch, key) => update({ ...layout, view3d: { ...v3, teamName: layout.view3d?.teamName ?? '', ...patch } }, key);
@@ -983,6 +984,7 @@ export default function VenueEditor() {
                         <ColorField label="Second colour" value={v3.teamColors[1]} onChange={(c) => setV3({ teamColors: [v3.teamColors[0], c] }, 'v3-c2')} />
                       </div>
                       <Segmented label="Seat colours" value={v3.seatColors} onChange={(seatColors) => setV3({ seatColors })} options={[{ value: 'tiers', label: 'By ticket type' }, { value: 'team', label: 'Team colours' }]} />
+                      {layout.feature?.kind === 'cricket' && (
                       <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                         <p className="text-[11px] text-slate-600">
                           <strong className="text-slate-800">Sight screens.</strong>{' '}
@@ -994,6 +996,7 @@ export default function VenueEditor() {
                           <button type="button" className="tl-vm-btn" disabled={!possible} onClick={() => update(applySightScreens(layout, true))}>Block seats behind the sight screens</button>
                         )}
                       </div>
+                      )}
                     </section>
                   );
                 })()}

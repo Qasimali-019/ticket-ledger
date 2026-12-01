@@ -6,7 +6,7 @@ import { ArrowLeft, Box, List, Map as MapIcon, Menu, Minus, Plus, RefreshCw, Use
 import { tablesOf } from '@venue-core';
 import VenueMap from './VenueMap';
 import MyTicketsPanel, { MyTicketsButton, MyTicketsFab } from './BookingSummary';
-import { VENUE_WORDS, venue3dKind } from './venue3dKind';
+import { venue3dKind, venueWords } from './venue3dKind';
 import SeatPopover from './SeatPopover';
 import { getEventVisual } from '../../utils/eventMedia';
 import { SEAT_STATES, formatPkr, generated, geometryBox, reducedMotion, tierPalette } from './venueTheme';
@@ -540,10 +540,10 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     navigate(`/events/${eventId}/checkout`, { state: { eventId, from: 'seats' } });
   };
 
-  // ---------- 3D view: cricket grounds (stadium) and seated stage / screen venues (hall) ----------
+  // ---------- 3D view: cricket and football grounds (stadium) and seated stage / screen venues (hall) ----------
   const kind3d = venue3dKind(layout);
   const has3d = Boolean(kind3d && canWebGL());
-  const words = VENUE_WORDS[kind3d || 'stadium'];
+  const words = venueWords(layout);
   const [view3d, setView3d] = useState(() => {
     try {
       return localStorage.getItem(VIEW_KEY) !== '2d';

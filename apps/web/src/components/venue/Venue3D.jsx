@@ -8,7 +8,8 @@ import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
 import { canvasTex, gradientTex, quad, toGeo } from './scene3dUtils';
 import { buildHallShell, buildHallStage, theatreSeatGeometry } from './hallScene';
-import { VENUE_WORDS, venue3dKind } from './venue3dKind';
+import { buildFootballPitch } from './fieldScene';
+import { venue3dKind, venueWords } from './venue3dKind';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import './venue3d.css';
 
@@ -170,7 +171,10 @@ function buildBoxShell(scene, sec, seats, W, lv, n, mats) {
   return ceil;
 }
 
-/** The ground in the middle: a cricket oval with pitch, creases, stumps, rope, 30-yard circle and sight screens. */
+/**
+ * The ground in the middle: a cricket oval with pitch, creases, stumps, rope, 30-yard circle and sight screens,
+ * or a football pitch with its markings, goals and corner flags (fieldScene.js).
+ */
 function buildFeature(scene, feature, W, S, mats) {
   if (!feature || !feature.kind || feature.kind === 'none' || !Number.isFinite(feature.x)) return;
   const rot = -(Number(feature.rotation) || 0) * DEG;
@@ -206,6 +210,8 @@ function buildFeature(scene, feature, W, S, mats) {
       const sc = new THREE.Mesh(new THREE.BoxGeometry(rx * 0.3, rz * 0.12, rz * 0.012), mats.white);
       sc.position.set(0, rz * 0.06, s * rz * 0.975); sc.castShadow = true; sc.receiveShadow = true; g.add(sc);
     }
+  } else if (feature.kind === 'football') {
+    buildFootballPitch(g, rx, rz, mats);
   } else {
     const color = { football: 0x3f9b3d, hockey: 0x2f7fc1, court: 0xc98a4b, stage: 0x2b2f36 }[feature.kind] || 0x6b7280;
     const m = flat(new THREE.PlaneGeometry(rx * 2, rz * 2), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), 0.03);
@@ -599,9 +605,9 @@ export default function Venue3D({
   const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
 
   const v3 = useMemo(() => view3dOf(layout), [layout]);
-  // Cricket ground or indoor hall (theatre, auditorium, conference room): same seats and booking, different room
+  // Ground (cricket, football) or indoor hall (theatre, auditorium, conference room): same seats and booking, different room
   const kind = venue3dKind(layout) || 'stadium';
-  const words = VENUE_WORDS[kind];
+  const words = venueWords(layout);
   // Seat colour for a ticket type: its own colour, or the team colour when the organizer chose team colours
   // Ticket types sold only in hospitality boxes show as leather seats
   const boxOnlyTiers = useMemo(() => {
