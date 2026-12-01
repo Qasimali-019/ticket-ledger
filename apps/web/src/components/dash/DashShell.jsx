@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ErrorHostContext } from '../error/errorHost';
 import { Link, NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, ChevronDown, TrendingDown, TrendingUp } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -87,7 +88,7 @@ const CONSOLES = {
 };
 
 /** The console for this person: by organization permissions for members, by account role otherwise. */
-function consoleFor(user) {
+export function consoleFor(user) {
   if (!user) return null;
   // Admins see the console links their admin role allows
   if (user.role === 'SUPER_ADMIN') {
@@ -231,12 +232,16 @@ export default function DashShell({ children }) {
   const pageRef = useRef(null);
   const console_ = consoleFor(user);
   const pending = usePendingCounts(user?.role === 'SUPER_ADMIN', pathname);
+  // An error page (403, 404, not approved) inside: the dark sidebar layout for console users, the page alone otherwise
+  const [errorShown, setErrorShown] = useState(false);
+  const hasConsole = Boolean(console_);
+  const errorHost = useMemo(() => ({ console: hasConsole, take: setErrorShown }), [hasConsole]);
   const current = Object.entries(aliasesFor(user?.role)).find(([from]) => pathname.startsWith(from))?.[1] || pathname;
   // Admin console pages on the dark layout (sidebar instead of the console nav), see ADMIN_DARK
   // ...the gate team's console (My events, Scanner), and for organizers the pages they share with admins or
   // gate staff (Team, Gates, Scanner, My events, Support desk, the insight pages)
   const orgConsole = Boolean(console_) && user?.role !== 'SUPER_ADMIN' && console_ !== CONSOLES.GATE_STAFF;
-  const bare = (user?.role === 'SUPER_ADMIN' && (ADMIN_DARK.test(pathname) || STUDIO_DARK.test(pathname)))
+  const bare = (errorShown && hasConsole) || (user?.role === 'SUPER_ADMIN' && (ADMIN_DARK.test(pathname) || STUDIO_DARK.test(pathname)))
     || (console_ === CONSOLES.GATE_STAFF && /^\/(staff\/events|scanner)\/?$/.test(pathname))
     || (orgConsole && (ORG_SHARED.test(pathname) || STUDIO_DARK.test(pathname)));
   const studio = STUDIO_ROUTES.some((r) => pathname.startsWith(r)) || /^\/organizer\/(create-event|prebook(\/.*)?|events\/(new|[^/]+\/(edit|submit|manage)))\/?$/.test(pathname);
@@ -263,8 +268,11 @@ export default function DashShell({ children }) {
     };
   }, [bare]);
 
+  if (errorShown && !hasConsole) return <ErrorHostContext.Provider value={errorHost}>{children}</ErrorHostContext.Provider>;
+
   if (bare) {
     return (
+      <ErrorHostContext.Provider value={errorHost}>
       <div className="tl-home tl-dash tl-aov-root">
         <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone="dark" />
         <div ref={pageRef} className="tl-aov-shell">
@@ -281,10 +289,12 @@ export default function DashShell({ children }) {
           </main>
         </div>
       </div>
+      </ErrorHostContext.Provider>
     );
   }
 
   return (
+    <ErrorHostContext.Provider value={errorHost}>
     <div className={`tl-home tl-dash${studio ? ' tl-dash--studio' : ''}`}>
       <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone="light" />
       <div ref={pageRef}>
@@ -316,6 +326,7 @@ export default function DashShell({ children }) {
         <SiteFooter />
       </div>
     </div>
+    </ErrorHostContext.Provider>
   );
 }
 

@@ -96,6 +96,7 @@ import { DialogProvider } from './components/ui/DialogProvider';
 import { WishlistProvider } from './context/WishlistContext';
 import Wishlist from './pages/Wishlist';
 import NotFound from './pages/NotFound';
+import RouteErrorBoundary from './components/error/ErrorBoundary';
 import ComingSoon from './pages/ComingSoon';
 import Legal from './pages/Legal';
 import About from './pages/About';
@@ -110,13 +111,12 @@ function SiteChrome({ children }) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   // Every page brings its own header and footer, except these, which get the site's (logo, cart,
-  // notifications, profile, menu): the suspended notice, the customer pages' access notice for other
-  // roles, and account pages while signed out (on their way to sign in).
-  const customerOnly = /^\/(resale|wallet|my-nfts|my-bookings)\/?$/.test(pathname) && !['CUSTOMER', 'SUPER_ADMIN'].includes(user?.role);
+  // notifications, profile, menu): the suspended notice and account pages while signed out (on their way to
+  // sign in). The customer pages' access notice for other roles is an error page with its own header.
   const accountSignedOut = /^\/(profile|notifications)\/?$/.test(pathname) && !user;
   // Help & support pages (not the agents' desk) use the site's header and footer too
   const legal = /^\/(terms|privacy|about|contact)\/?$/.test(pathname) || (/^\/support(\/[^/]+)?\/?$/.test(pathname) && !/^\/support\/desk/.test(pathname)) || /^\/gifts\/[^/]+\/?$/.test(pathname);
-  return pathname === '/suspended' || customerOnly || accountSignedOut || legal ? children : null;
+  return pathname === '/suspended' || accountSignedOut || legal ? children : null;
 }
 
 /** Site header for pages without their own: light, except on the dark pages (Help & support, legal, About, Contact). */
@@ -218,6 +218,7 @@ export default function App() {
           {/* Pages without their own chrome get the site header (logo, cart, notifications, profile, menu) */}
           <SiteChrome><ChromeHeader /></SiteChrome>
           <main className="flex-1 w-full">
+            <RouteErrorBoundary>
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/events" element={<Events />} />
@@ -315,9 +316,13 @@ export default function App() {
               <Route path="/admin/abandoned-intents" element={<DashShell><ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ORGANIZER']} permission={'attendee.view'}><AdminInsightRoute page="abandoned"><AbandonedIntentDashboard /></AdminInsightRoute></ProtectedRoute></DashShell>} />
               <Route path="/organizer/abandoned-intents" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'attendee.view'}><AbandonedIntentDashboard /></ProtectedRoute></DashShell>} />
 
+              {/* Unknown console addresses: the 404 inside the console (sidebar layout) for its members */}
+              <Route path="/admin/*" element={<DashShell><NotFound /></DashShell>} />
+              <Route path="/organizer/*" element={<DashShell><NotFound /></DashShell>} />
               {/* Safe catch-all fallback */}
               <Route path="*" element={<NotFound />} />
             </Routes>
+            </RouteErrorBoundary>
           </main>
           <SiteChrome><div className="tl-home tl-chrome"><SiteFooter /></div></SiteChrome>
           <HoldBar />

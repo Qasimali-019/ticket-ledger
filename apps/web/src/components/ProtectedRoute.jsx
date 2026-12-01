@@ -1,8 +1,14 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ShieldAlert } from 'lucide-react';
 import { activeOrg, can } from '../lib/permissions';
+import ErrorPage from './error/ErrorPage';
+
+const ACCOUNT_LABELS = { CUSTOMER: 'a customer', ORGANIZER: 'an organizer', SUPER_ADMIN: 'an admin', GATE_STAFF: 'gate staff' };
+const ROLE_WORDS = { CUSTOMER: 'customers', ORGANIZER: 'organizers', SUPER_ADMIN: 'TicketLedger admins', GATE_STAFF: 'gate staff' };
+// "event.pricing" → "Event pricing"
+const permissionWords = (p) => p.replace(/[._]/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+const list = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}` : items[0] || '');
 
 /**
  * Route guard. The API enforces the same rules; this only keeps users out of screens they can't use.
@@ -34,19 +40,20 @@ export default function ProtectedRoute({ children, allowedRoles, permission, req
     : roleListed;
   const byPermission = Boolean(permission) && user.role !== 'SUPER_ADMIN' && can(user, permission);
   if ((allowedRoles || permission) && !byRole && !byPermission) {
+    const org = activeOrg(user);
+    // Organization members miss a permission their owner can grant; everyone else is the wrong kind of account
+    const byOrg = Boolean(permission) && Boolean(org);
     return (
-      <div className="max-w-2xl mx-auto my-12 p-8 bg-slate-900 border border-rose-900/50 rounded-xl text-center">
-        <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-400 mx-auto flex items-center justify-center mb-4">
-          <ShieldAlert className="w-6 h-6" />
-        </div>
-        <h2 className="text-xl font-bold text-white mb-2">Access Denied (403 Forbidden)</h2>
-        <p className="text-sm text-slate-400 mb-6">
-          Your account role (<span className="text-emerald-400 font-mono font-semibold">{user.role}</span>) does not have permission to view this section.
-        </p>
-        <p className="text-xs text-slate-500">
-          {permission ? `Ask an organization admin for: ${[permission].flat().join(' or ')}` : `Required roles: ${(allowedRoles || []).join(', ')}`}
-        </p>
-      </div>
+      <ErrorPage
+        kind="403"
+        text={byOrg
+          ? `Your role at ${org.name || 'your organization'} doesn’t include this page. Ask your organization’s owner or an admin to give you access.`
+          : `This page is for ${list((allowedRoles || []).map((r) => ROLE_WORDS[r] || r.toLowerCase()))}.`}
+        details={[
+          byOrg ? `Your role: ${org.roleLabel || org.role}` : `Signed in as ${ACCOUNT_LABELS[user.role] || user.role.toLowerCase()}`,
+          byOrg && `Needs: ${list([permission].flat().map(permissionWords))}`,
+        ]}
+      />
     );
   }
 
@@ -55,9 +62,10 @@ export default function ProtectedRoute({ children, allowedRoles, permission, req
     if (user.role === 'ORGANIZER' && !activeOrg(user)) return <Navigate to="/company" replace />;
     if (user.role === 'ORGANIZER' && activeOrg(user)?.role === 'OWNER') return <Navigate to="/company" replace />;
     return (
-      <div className="max-w-2xl mx-auto my-12 p-8 bg-white border border-slate-200 rounded-xl text-center text-sm text-slate-600">
-        {user.companyName || 'Your organization'} isn’t approved by TicketLedger yet, so this screen isn’t available.
-      </div>
+      <ErrorPage
+        kind="review"
+        text={`${user.companyName || activeOrg(user)?.name || 'Your organization'} isn’t approved by TicketLedger yet, so this screen isn’t available. It opens as soon as it’s approved.`}
+      />
     );
   }
 
