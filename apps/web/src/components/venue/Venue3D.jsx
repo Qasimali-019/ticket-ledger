@@ -8,7 +8,8 @@ import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
 import { canvasTex, gradientTex, quad, toGeo } from './scene3dUtils';
 import { buildHallShell, buildHallStage, theatreSeatGeometry } from './hallScene';
-import { buildFootballPitch, buildHockeyPitch } from './fieldScene';
+import { buildCourt, buildFootballPitch, buildHockeyPitch } from './fieldScene';
+import { buildArenaShell } from './arenaScene';
 import { venue3dKind, venueWords } from './venue3dKind';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import './venue3d.css';
@@ -173,7 +174,7 @@ function buildBoxShell(scene, sec, seats, W, lv, n, mats) {
 
 /**
  * The ground in the middle: a cricket oval with pitch, creases, stumps, rope, 30-yard circle and sight screens,
- * or a football or hockey pitch with its markings, goals and corner flags (fieldScene.js).
+ * a football or hockey pitch with its markings, goals and corner flags, or a kabaddi court (fieldScene.js).
  */
 function buildFeature(scene, feature, W, S, mats) {
   if (!feature || !feature.kind || feature.kind === 'none' || !Number.isFinite(feature.x)) return;
@@ -214,6 +215,8 @@ function buildFeature(scene, feature, W, S, mats) {
     buildFootballPitch(g, rx, rz, mats);
   } else if (feature.kind === 'hockey') {
     buildHockeyPitch(g, rx, rz, mats);
+  } else if (feature.kind === 'court') {
+    buildCourt(g, rx, rz, mats);
   } else {
     const color = { football: 0x3f9b3d, hockey: 0x2f7fc1, court: 0xc98a4b, stage: 0x2b2f36 }[feature.kind] || 0x6b7280;
     const m = flat(new THREE.PlaneGeometry(rx * 2, rz * 2), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), 0.03);
@@ -343,13 +346,14 @@ function startsLowDetail(layout) {
 
 export function buildScene(host, layout, { low = false, board = null, kind = 'stadium' } = {}) {
   const hall = kind === 'hall'; // theatre / auditorium / conference room instead of a ground
+  const arena = kind === 'arena'; // indoor arena round a court or ring
   const renderer = new THREE.WebGLRenderer({ antialias: !low });
   renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = !low; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = hall ? gradientTex('#1c1412', '#070505') : gradientTex('#3c82d4', '#d8e9f6');
+  scene.background = hall ? gradientTex('#1c1412', '#070505') : arena ? gradientTex('#141a24', '#05070a') : gradientTex('#3c82d4', '#d8e9f6');
 
   // Plan units → world: one seat pitch ≈ one world unit; seats and people are drawn ~1.5× life size so the
   // plan's proportions (pitch vs stands) stay exactly as the organizer drew them
@@ -368,12 +372,12 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxPolarAngle = 1.47;
   controls.minDistance = 4; controls.maxDistance = R * 5; controls.screenSpacePanning = false;
-  scene.fog = hall ? new THREE.Fog(0x0b0807, R * 3, R * 9) : new THREE.Fog(0xd8e9f6, R * 4, R * 10);
+  scene.fog = hall ? new THREE.Fog(0x0b0807, R * 3, R * 9) : arena ? new THREE.Fog(0x07090c, R * 3, R * 9) : new THREE.Fog(0xd8e9f6, R * 4, R * 10);
 
-  const hemi = hall ? new THREE.HemisphereLight(0xffe8d2, 0x2a1a14, 0.85) : new THREE.HemisphereLight(0xd3e8ff, 0x4d6b36, 0.95); scene.add(hemi);
+  const hemi = hall ? new THREE.HemisphereLight(0xffe8d2, 0x2a1a14, 0.85) : arena ? new THREE.HemisphereLight(0xe8eeff, 0x20242c, 0.95) : new THREE.HemisphereLight(0xd3e8ff, 0x4d6b36, 0.95); scene.add(hemi);
   // Indoors the "sun" is the house lighting, from high above the room
-  const sun = new THREE.DirectionalLight(hall ? 0xffe6c8 : 0xfff0d4, hall ? 1.5 : 2.7);
-  if (hall) sun.position.set(R * 0.2, R * 1.8, R * 0.6); else sun.position.set(-R * 1.3, R * 1.25, R * 0.85);
+  const sun = new THREE.DirectionalLight(hall ? 0xffe6c8 : arena ? 0xf4f7ff : 0xfff0d4, hall ? 1.5 : arena ? 1.8 : 2.7);
+  if (hall) sun.position.set(R * 0.2, R * 1.8, R * 0.6); else if (arena) sun.position.set(R * 0.15, R * 2, R * 0.35); else sun.position.set(-R * 1.3, R * 1.25, R * 0.85);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -R * 1.5, right: R * 1.5, top: R * 1.5, bottom: -R * 1.5, near: 1, far: R * 5 });
@@ -401,6 +405,10 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
     // Carpeted steps and floors; the stage, its curtains or screen, and the lighting truss
     mats.concrete.color.set(0x4a1f26); mats.platform.color.set(0x4a1f26);
     stage = buildHallStage(scene, layout, W, S, mats, board);
+  } else if (arena) {
+    // Dark concrete stands under the arena lights; the court in the middle
+    mats.concrete.color.set(0x4b5260); mats.platform.color.set(0x4b5260);
+    buildFeature(scene, f, W, S, mats);
   } else {
     const ground = new THREE.Mesh(new THREE.CircleGeometry(R * 9, 64).rotateX(-Math.PI / 2), mats.grass); ground.position.y = -0.05; ground.receiveShadow = true; scene.add(ground);
     const paving = new THREE.Mesh(new THREE.CircleGeometry(R * 1.14, 128).rotateX(-Math.PI / 2), mats.paving); paving.receiveShadow = true; scene.add(paving);
@@ -466,6 +474,23 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
       // House lights up, or dimmed for the show (stage spotlights on)
       lighting: { day: { sun: 1.5, hemi: 0.85, flood: 0.5, fog: 0x0b0807 }, night: { sun: 0.1, hemi: 0.16, flood: 4, fog: 0x050303 } },
       sky: { day: scene.background, night: gradientTex('#070404', '#000000') },
+    };
+  }
+
+  if (arena) {
+    const shell = buildArenaShell(scene, sections, mats, R, board);
+    const boxLight = new THREE.PointLight(0xffe2b8, 0, 12, 2); scene.add(boxLight);
+    const labels = buildLabels(scene, sections);
+    const setLow = () => {
+      renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; sun.castShadow = false;
+      scene.traverse((o) => { const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((x) => { x.needsUpdate = true; }); });
+    };
+    return {
+      kind, renderer, scene, camera, controls, sun, hemi, floods: shell.spots, glow: shell.glow, sections, terraces, R, P, boxLight, labels, setLow, low,
+      overviewPose: null, seatLook: new THREE.Vector3(0, 1, 0),
+      // Arena lights up, or dimmed with spotlights on the court for the show
+      lighting: { day: { sun: 1.8, hemi: 0.95, flood: 0, fog: 0x07090c }, night: { sun: 0.1, hemi: 0.14, flood: 5, fog: 0x030405 } },
+      sky: { day: scene.background, night: gradientTex('#05070a', '#000000') },
     };
   }
 
@@ -607,7 +632,7 @@ export default function Venue3D({
   const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
 
   const v3 = useMemo(() => view3dOf(layout), [layout]);
-  // Ground (cricket, football) or indoor hall (theatre, auditorium, conference room): same seats and booking, different room
+  // Ground (cricket, football, hockey), indoor arena (court) or hall (theatre, auditorium, conference room): same seats and booking, different room
   const kind = venue3dKind(layout) || 'stadium';
   const words = venueWords(layout);
   // Seat colour for a ticket type: its own colour, or the team colour when the organizer chose team colours
@@ -676,7 +701,7 @@ export default function Venue3D({
       const t = lookBase.clone().sub(eye); sph.setFromVector3(t); sph.phi = THREE.MathUtils.clamp(sph.phi + pitch, 0.25, Math.PI - 0.25); t.setFromSpherical(sph);
       flyTo(eye, eye.clone().add(t), { lift: 2 });
     };
-    // Night match (ground) or show lighting (hall)
+    // Night match (ground) or show lighting (hall, arena)
     ctx.setNight = (on) => {
       const L = on ? ctx.lighting.night : ctx.lighting.day;
       scene.background = on ? ctx.sky.night : ctx.sky.day; scene.fog.color.set(L.fog);
@@ -1057,7 +1082,7 @@ export default function Venue3D({
         </div>
       )}
       <button type="button" className="tl-v3-pill tl-v3-night" onClick={() => setNight((n) => !n)} aria-pressed={night}>
-        {kind === 'hall'
+        {kind !== 'stadium'
           ? <>{night ? <Lightbulb className="w-4 h-4" aria-hidden="true" /> : <Sparkles className="w-4 h-4" aria-hidden="true" />} {night ? 'House lights' : 'Show lighting'}</>
           : <>{night ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />} {night ? 'Day match' : 'Night match'}</>}
       </button>

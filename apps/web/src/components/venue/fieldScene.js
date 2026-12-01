@@ -200,3 +200,35 @@ export function buildHockeyPitch(g, rx, rz, mats) {
   addGoals(inner, hx, { gw: 3.66 * u, gh: 2.14 * u, gd: 1.2 * u, pr: Math.max(0.05 * u, 0.035), boards: 0.46 * u }, mats);
   cornerFlags(inner, hx, hz, Math.max(1.2 * u, 0.7), 0xf97316, mats);
 }
+
+/**
+ * A kabaddi court (13 × 10 m, lobbies included) on a raised mat with an apron: end lines, the mid line, both
+ * baulk and bonus lines, and the lobby strips along the sides. Sits in the indoor arena (arenaScene.js).
+ */
+export function buildCourt(g, rx, rz, mats) {
+  let inner;
+  ({ inner, rx, rz } = alongLength(g, rx, rz));
+  const u = Math.min((rx * 2 * 0.8) / 13, (rz * 2 * 0.8) / 10);
+  const hx = 6.5 * u, hz = 5 * u, lobby = 1 * u, mh = Math.max(0.08 * u, 0.06); // mat thickness
+  const mat = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+  const slab = (w, d, h, color, y, z = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color)); m.position.set(0, y + h / 2, z); m.receiveShadow = true; m.castShadow = true; inner.add(m); return m; };
+  slab(rx * 2, rz * 2, mh, 0x1e3a6e, 0.01); // apron over the whole feature
+  slab(hx * 2, (hz - lobby) * 2, 0.02, 0xe07b2a, 0.01 + mh); // playing area
+  for (const s of [-1, 1]) slab(hx * 2, lobby, 0.02, 0x1f63b0, 0.01 + mh, s * (hz - lobby / 2)); // lobbies
+
+  const y = 0.01 + mh + 0.03, lw = Math.max(0.05 * u, 0.04), L = mats.line;
+  stripe(inner, L, lw, -hx, -hz, hx, -hz, y); stripe(inner, L, lw, -hx, hz, hx, hz, y);
+  stripe(inner, L, lw, -hx, -hz, -hx, hz, y); stripe(inner, L, lw, hx, -hz, hx, hz, y);
+  for (const z of [-(hz - lobby), hz - lobby]) stripe(inner, L, lw, -hx, z, hx, z, y); // lobby lines
+  stripe(inner, L, lw * 1.6, 0, -hz, 0, hz, y); // mid line
+  for (const s of [-1, 1]) {
+    stripe(inner, L, lw, s * 3.75 * u, -(hz - lobby), s * 3.75 * u, hz - lobby, y); // baulk line
+    stripe(inner, L, lw, s * 4.75 * u, -(hz - lobby), s * 4.75 * u, hz - lobby, y); // bonus line
+  }
+  // Team benches behind the end lines
+  const bench = mat(0x2b2f36);
+  for (const s of [-1, 1]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.5 * u, 0.45 * u, 6 * u), bench);
+    b.position.set(s * Math.min(rx - 0.4 * u, hx + 2.5 * u), 0.01 + mh + 0.225 * u, 0); b.castShadow = true; inner.add(b);
+  }
+}
