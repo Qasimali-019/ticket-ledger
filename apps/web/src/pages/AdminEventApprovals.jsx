@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Armchair, Building2, CalendarCheck, CalendarClock, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Eye, HelpCircle, Info, Mail, MapPin, MessageSquare, RefreshCw, Send, Tag, Ticket, XCircle } from 'lucide-react';
 import { getEventVisual } from '../utils/eventMedia';
 import { PageHero, AovFooter } from './AdminOverview';
@@ -41,6 +42,8 @@ const PROMO_STATUS = { REVIEW: 'REQUESTED', APPROVED: 'APPROVED', REJECTED: 'REJ
 const CHANGE_STATUS = { REVIEW: 'PENDING', APPROVED: 'APPROVED', REJECTED: 'REJECTED' };
 // ?tab=promotions | changes | refunds | issuance (links in admin emails)
 const TAB_PARAM = { promotions: 'PROMOTIONS', changes: 'CHANGES', refunds: 'REFUNDS', issuance: 'ISSUANCE' };
+// ?status=waiting | approved | rejected (with ?event=, the state the linked request is in)
+const STATUS_PARAM = { review: 'REVIEW', waiting: 'WAITING', approved: 'APPROVED', rejected: 'REJECTED' };
 // Request types with their own list (no review-state tabs)
 const QUEUES = ['REFUNDS', 'ISSUANCE'];
 
@@ -271,8 +274,22 @@ function ReviewCard({ event, onReviewed }) {
  * request type. The organizer is emailed at every step.
  */
 export default function AdminEventApprovals() {
-  const [type, setType] = useState(() => TAB_PARAM[new URLSearchParams(window.location.search).get('tab')] || 'ALL');
-  const [status, setStatus] = useState('REVIEW');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [type, setType] = useState(() => TAB_PARAM[searchParams.get('tab')] || 'ALL');
+  const [status, setStatus] = useState(() => STATUS_PARAM[searchParams.get('status')] || 'REVIEW');
+  // ?event=<id> (Review buttons, notifications): only that event's request, until "Show all requests"
+  const focusId = searchParams.get('event') || '';
+  useEffect(() => {
+    const t = TAB_PARAM[searchParams.get('tab')];
+    if (t) setType(t);
+    const s = STATUS_PARAM[searchParams.get('status')];
+    if (s) setStatus(s);
+  }, [searchParams]);
+  const showAll = () => {
+    const next = new URLSearchParams(searchParams);
+    ['event', 'status'].forEach((k) => next.delete(k));
+    setSearchParams(next, { replace: true });
+  };
   const [changes, setChanges] = useState([]);
   const [events, setEvents] = useState([]);
   const [counts, setCounts] = useState({});
@@ -310,7 +327,13 @@ export default function AdminEventApprovals() {
     load();
   }, [load]);
 
-  const shown = useMemo(() => (isEvents && type !== 'ALL' ? events.filter((ev) => kindOf(ev) === type) : events), [events, type, isEvents]);
+  const shown = useMemo(() => {
+    if (focusId) return events.filter((ev) => ev.id === focusId);
+    return isEvents && type !== 'ALL' ? events.filter((ev) => kindOf(ev) === type) : events;
+  }, [events, type, isEvents, focusId]);
+  const shownChanges = useMemo(() => (focusId ? changes.filter((c) => (c.event?.id || c.eventId) === focusId) : changes), [changes, focusId]);
+  const focused = Boolean(focusId) && !QUEUES.includes(type);
+  const focusName = shown[0]?.name || shownChanges[0]?.event?.name;
 
   // Counts on the status tabs, for the chosen request type
   const tabCount = (value) => {
@@ -371,6 +394,14 @@ export default function AdminEventApprovals() {
       {type === 'PROMOTIONS' && <p className="tl-eva-hint">Organizers ask for their event to be listed first, or to fill the home page hero with their promo video. Approved promotions show only while the event is on sale.</p>}
       {type === 'CHANGES' && <p className="tl-eva-hint">Organizers moving an approved event to a new date, time or venue. Approving moves it; if tickets are sold it emails every holder and opens a refund window for anyone who can’t make the new date.</p>}
 
+      {/* Opened on one request: say so, and offer the whole queue */}
+      {focused && (
+        <div className="tl-eva-focus">
+          <span>{focusName ? <>Showing the request for <b>{focusName}</b> only.</> : 'Showing one request only.'}</span>
+          <button type="button" className="tl-aov-pill" onClick={showAll}>Show all requests</button>
+        </div>
+      )}
+
       {notice && <Notice tone="good" icon={CheckCircle2}>{notice}</Notice>}
       {error && <Notice tone="bad" icon={XCircle}>{error}</Notice>}
 
@@ -383,15 +414,16 @@ export default function AdminEventApprovals() {
         }} />
       ) : loading ? (
         <p className="tl-eva-hint">Loading…</p>
-      ) : (type === 'CHANGES' ? changes : shown).length === 0 ? (
+      ) : (type === 'CHANGES' ? shownChanges : shown).length === 0 ? (
         <div className="tl-eva-empty">
           <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
-          <h2>{activeStatus === 'REVIEW' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2>
-          {isEvents && type !== 'ALL' && events.length > 0 && <p>Other request types have {events.length} here. Set Request type to All to see them.</p>}
+          <h2>{focused ? 'This request isn’t in this list' : activeStatus === 'REVIEW' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2>
+          {focused && <p>It may already be decided, or waiting for the organizer. Try the other tabs, or show all requests.</p>}
+          {!focused && isEvents && type !== 'ALL' && events.length > 0 && <p>Other request types have {events.length} here. Set Request type to All to see them.</p>}
         </div>
       ) : type === 'CHANGES' ? (
         <div className="tl-ap-list">
-          {changes.map((c) => <ScheduleChangeCard key={c.id} change={c} onReviewed={reviewed} />)}
+          {shownChanges.map((c) => <ScheduleChangeCard key={c.id} change={c} onReviewed={reviewed} />)}
         </div>
       ) : (
         <div className="tl-eva-list">

@@ -122,7 +122,7 @@ function toRequests({ companies, events, promotions, changes }) {
     by: { name: e.company?.companyName || 'Organizer', email: e.company?.email },
     at: e.heroRequestedAt || e.priorityRequestedAt || e.updatedAt,
     status: 'PENDING',
-    reviewTo: '/admin/event-approvals?tab=promotions',
+    reviewTo: `/admin/event-approvals?tab=promotions&event=${e.id}`,
   }));
   changes.forEach((ch) => rows.push({
     key: `chg-${ch.id}`,
@@ -134,7 +134,7 @@ function toRequests({ companies, events, promotions, changes }) {
     by: { name: ch.event?.company?.companyName || 'Organizer', email: ch.event?.company?.email },
     at: ch.createdAt,
     status: 'PENDING',
-    reviewTo: '/admin/event-approvals?tab=changes',
+    reviewTo: `/admin/event-approvals?tab=changes${ch.event?.id || ch.eventId ? `&event=${ch.event?.id || ch.eventId}` : ''}`,
   }));
   // Waiting for a decision first, then the newest
   const rank = (s) => (s === 'PENDING' ? 0 : s === 'WAITING' ? 1 : 2);
@@ -329,7 +329,7 @@ export default function AdminCompanies({ scope = 'requests' }) {
       if (pending) {
         return (
           <>
-            <Link to="/admin/event-approvals" className="tl-apv-btn is-primary">Review</Link>
+            <Link to={`/admin/event-approvals?event=${e.id}`} className="tl-apv-btn is-primary">Review</Link>
             {e.stage !== 'LAUNCH' && (
               <button type="button" className="tl-apv-btn" onClick={() => setRejectModal({ open: true, kind: 'event', id: e.id, name: e.name, reason: '' })} disabled={busy === e.id}>Reject</button>
             )}
@@ -337,7 +337,7 @@ export default function AdminCompanies({ scope = 'requests' }) {
         );
       }
       return (
-        <Link to={r.status === 'APPROVED' ? `/events/${e.id}` : '/admin/event-approvals'} className="tl-apv-btn is-view"><Eye className="w-4 h-4" aria-hidden="true" /> View</Link>
+        <Link to={r.status === 'APPROVED' ? `/events/${e.id}` : `/admin/event-approvals?event=${e.id}&status=${r.status === 'WAITING' ? 'waiting' : 'rejected'}`} className="tl-apv-btn is-view"><Eye className="w-4 h-4" aria-hidden="true" /> View</Link>
       );
     }
     return <Link to={r.reviewTo} className="tl-apv-btn is-primary">Review</Link>;

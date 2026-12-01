@@ -301,7 +301,7 @@ export async function requestReschedule({ event, actor, input }) {
     type: 'ADMIN_SCHEDULE_CHANGE_REQUEST',
     title: `Date change to review: ${event.name}`,
     message: `${event.company.companyName} wants to move “${event.name}” from ${slotText(event)} to ${slotText({ ...next, date: change.newDate, time: change.newTime })}. ${holders ? `${holders} ticket${holders === 1 ? '' : 's'} sold.` : 'No tickets sold yet.'} Reason: ${reason}`,
-    link: '/admin/event-approvals?tab=changes',
+    link: `/admin/event-approvals?tab=changes&event=${event.id}`,
   });
   await prisma.notification.create({
     data: {

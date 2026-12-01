@@ -30,6 +30,7 @@ export async function noticeSubmitted(event, company, db = prisma) {
         type: 'EVENT_REVIEW_REQUEST',
         title: `New reservation request: ${event.name} (${formatPktDate(occupiedInterval(event).start)})`,
         message: `${company.companyName} requested to reserve ${slot} for "${event.name}". Approve it to confirm the reservation, or reject it with a reason.`,
+        link: adminLink(event),
       },
       db,
     );
@@ -48,6 +49,7 @@ export async function noticeSubmitted(event, company, db = prisma) {
       type: 'EVENT_REVIEW_REQUEST',
       title: `New event to review: ${event.name}`,
       message: `${company.companyName} sent "${event.name}" (${slot}) for approval. Please review it and approve or reject it.`,
+      link: adminLink(event),
     },
     db,
   );
@@ -100,7 +102,8 @@ export async function noticeReviewed(event, company, { approve, comment, reviewe
 }
 
 const organizerLink = (event) => `/organizer/events/${event.id}/submit`;
-const adminLink = '/admin/event-approvals';
+// Opens Event Approvals on this one request (in the given review state), not the whole queue
+const adminLink = (event, status) => `/admin/event-approvals?event=${event.id}${status ? `&status=${status}` : ''}`;
 const stageName = (event, stage) => (stage === 'LAUNCH' ? 'final approval' : isPrebook(event) ? 'reservation request' : 'approval');
 
 /** An admin asked a question or suggested another slot instead of deciding. `suggested`: { startsAt, endsAt } or null. */
@@ -120,7 +123,7 @@ export async function noticeChangesRequested(event, company, { comment, suggeste
       type: 'ADMIN_EVENT_CHANGES_REQUESTED',
       title: `Waiting on organizer: ${event.name}`,
       message: `${reviewerEmail} asked ${company.companyName} about "${event.name}": ${sentence(comment)}${suggested ? ` Suggested: ${slotText({ ...event, ...suggested })}.` : ''}`,
-      link: adminLink,
+      link: adminLink(event, 'waiting'),
     },
     db,
   );
@@ -133,7 +136,7 @@ export async function noticeReplied(event, company, { message, accepted, stage }
       type: 'EVENT_REVIEW_REPLY',
       title: `Organizer replied: ${event.name}`,
       message: `${company.companyName} replied about "${event.name}"${accepted ? ` and accepted the suggested slot (${slotText(event)})` : ''}: ${sentence(message)} It is waiting for your ${stageName(event, stage)} decision again.`,
-      link: adminLink,
+      link: adminLink(event),
     },
     db,
   );
@@ -155,7 +158,7 @@ export async function noticeLaunchSubmitted(event, company, db = prisma) {
       type: 'EVENT_REVIEW_REQUEST',
       title: `Ready to go live: ${event.name} (${formatPktDate(occupiedInterval(event).start)})`,
       message: `${company.companyName} finished tickets, prices and seating for the reserved date ${slotText(event)}. Approve it to show it publicly and open sales, or ask for changes.`,
-      link: adminLink,
+      link: adminLink(event),
     },
     db,
   );
@@ -176,5 +179,5 @@ export async function noticeLaunchApproved(event, company, { comment, reviewerEm
   await db.notification.create({
     data: { userId: company.userId, type: 'EVENT_APPROVED', title: `“${event.name}” is approved and on sale`, message: `Final approval given: ${slotText(event)} is now public and tickets are on sale.${note}`, link: `/events/${event.id}` },
   });
-  await notifyAdmins({ type: 'ADMIN_EVENT_APPROVED', title: `Live: ${event.name}`, message: `${reviewerEmail} gave final approval to "${event.name}" by ${company.companyName} (${slotText(event)}). It is now public.${note}`, link: adminLink }, db);
+  await notifyAdmins({ type: 'ADMIN_EVENT_APPROVED', title: `Live: ${event.name}`, message: `${reviewerEmail} gave final approval to "${event.name}" by ${company.companyName} (${slotText(event)}). It is now public.${note}`, link: adminLink(event, 'approved') }, db);
 }
