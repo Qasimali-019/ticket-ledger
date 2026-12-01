@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { activeOrg, can, ORG_PAGE_PERMISSIONS } from '../lib/permissions';
 import { useAuth } from '../context/AuthContext';
 import BasicShell from '../components/basic/BasicShell';
 import { useDialog } from '../components/ui/DialogProvider';
@@ -78,6 +79,15 @@ export default function Profile() {
 
   // Navigation tabs matching Eventfrog structure
   const location = useLocation();
+  const navigate = useNavigate();
+  // ?returnTo=/organizer/events/…/submit: where a refused approval request was made (set by ProfileGate).
+  // Only paths inside the app are followed.
+  const returnTo = (() => {
+    const r = new URLSearchParams(location.search).get('returnTo') || '';
+    return r.startsWith('/') && !r.startsWith('//') ? r : '';
+  })();
+  // Members of an organization: the organization on their profile is the one they belong to
+  const memberOrg = activeOrg(authUser);
   // ?tab=my-data opens a tab directly (the "Complete profile" prompts link here)
   const [activeTab, setActiveTab] = useState(() => new URLSearchParams(location.search).get('tab') || 'overview');
   useEffect(() => {
@@ -241,6 +251,8 @@ export default function Profile() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Upload failed');
       setAvatarUrl(mediaUrl(data.data.avatarUrl));
+      // Counts towards completeness straight away (the picture may be the last missing item)
+      setProfile((p) => (p ? { ...p, avatarUrl: data.data.avatarUrl } : p));
       setMessage({ text: 'Profile picture updated.', type: 'success' });
     } catch (err) {
       setMessage({ text: err.message, type: 'error' });
@@ -272,14 +284,16 @@ export default function Profile() {
           phone,
           city,
           salutation,
-          organisation: organisation.trim(),
+          // Organization members don't edit this here: it shows the organization they belong to
+          ...(memberOrg ? {} : { organisation: organisation.trim() }),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Update failed');
 
       setMessage({ text: 'Profile details saved successfully!', type: 'success' });
-      dialog.alert({ tone: 'success', title: 'Details saved', message: 'Your profile details were updated. We’ve sent a confirmation to your email.' });
+      // Sent here by a refused request: the "go back" prompt follows instead, once the profile is complete
+      if (!returnTo) dialog.alert({ tone: 'success', title: 'Details saved', message: 'Your profile details were updated. We’ve sent a confirmation to your email.' });
       await loadProfile();
       await loadHistory();
     } catch (err) {
@@ -428,6 +442,22 @@ export default function Profile() {
     ['City', Boolean(profile.city)],
   ] : [];
   const profileDone = profileChecks.filter(([, ok]) => ok).length;
+  const profileComplete = Boolean(profile) && profileDone === profileChecks.length;
+  // Sent here from an approval request: once the profile turns complete, offer to go straight back
+  const wasIncomplete = useRef(false);
+  useEffect(() => {
+    if (!profile) return;
+    if (!profileComplete) { wasIncomplete.current = true; return; }
+    if (!returnTo || !wasIncomplete.current) return;
+    wasIncomplete.current = false;
+    dialog.confirm({
+      tone: 'success',
+      title: 'Your profile is complete',
+      message: 'You can now send your request for approval. Go back to where you left off?',
+      confirmLabel: 'Go back',
+      cancelLabel: 'Stay here',
+    }).then((go) => { if (go) navigate(returnTo); });
+  }, [profile, profileComplete, returnTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const roleLabel = { CUSTOMER: 'Customer', ORGANIZER: 'Organizer', SUPER_ADMIN: 'Admin', GATE_STAFF: 'Gate staff' }[profile?.role] || 'Member';
   const initials = (profile?.name || profile?.email || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const SETTINGS_TABS = [
@@ -551,6 +581,18 @@ export default function Profile() {
                   Complete your profile with all the required data. You can change your details at any time.
                 </p>
               </div>
+
+              {/* Sent here by a refused approval request: the way back */}
+              {returnTo && (
+                <div className="rounded-3xl border border-slate-200/90 bg-white p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-xs text-slate-700">
+                    {profileComplete ? 'Your profile is complete. Go back and send your request.' : 'Finish your profile, then go back and send your request.'}
+                  </p>
+                  <button type="button" onClick={() => navigate(returnTo)} className="text-xs font-bold text-white bg-[#008459] hover:bg-[#006e4a] rounded-xl px-3.5 py-2 transition">
+                    Back to where you left off
+                  </button>
+                </div>
+              )}
 
               {/* Completeness: required for organizers and gate staff before any approval request */}
               {profile && (
@@ -695,13 +737,32 @@ export default function Profile() {
                     <label className="block font-bold text-slate-800">
                       Organisation
                     </label>
-                    <input
-                      type="text"
-                      value={organisation}
-                      onChange={(e) => setOrganisation(e.target.value)}
-                      placeholder="Company / Organization / Freelance"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
-                    />
+                    {memberOrg ? (
+                      <>
+                        {/* The organization this account belongs to: what admins and attendees see on events */}
+                        <input
+                          type="text"
+                          value={memberOrg.name || ''}
+                          readOnly
+                          aria-describedby="tl-profile-org-note"
+                          className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-700 cursor-not-allowed"
+                        />
+                        <p id="tl-profile-org-note" className="text-[11px] text-slate-500">
+                          Your organization’s details are shown on your events.{' '}
+                          {can(authUser, ORG_PAGE_PERMISSIONS)
+                            ? <Link to="/organizer/organization" className="font-bold text-[#008459] hover:underline">Edit them on the Organization page</Link>
+                            : 'Your organization’s owner or admin can change them.'}
+                        </p>
+                      </>
+                    ) : (
+                      <input
+                        type="text"
+                        value={organisation}
+                        onChange={(e) => setOrganisation(e.target.value)}
+                        placeholder="Company / Organization / Freelance"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
+                      />
+                    )}
                   </div>
 
                   {/* First name* */}

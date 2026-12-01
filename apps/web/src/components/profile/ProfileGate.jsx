@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { UserRoundPen, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -37,7 +37,10 @@ export default function ProfileGate() {
   const { user, isAuthenticated } = useAuth();
   const dialog = useDialog();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // Where the refused request was made, so the profile form can send the person back once it is complete
+  const here = useRef('');
+  here.current = `${pathname}${search}`;
   const [nudge, setNudge] = useState(null); // { missing, required }
 
   // Refused approval request
@@ -51,7 +54,9 @@ export default function ProfileGate() {
         confirmLabel: 'Complete profile',
         cancelLabel: 'Later',
       });
-      if (go) navigate(PROFILE_FORM);
+      if (!go) return;
+      const back = here.current.startsWith('/profile') ? '' : `&returnTo=${encodeURIComponent(here.current)}`;
+      navigate(`${PROFILE_FORM}${back}`);
     };
     window.addEventListener(PROFILE_INCOMPLETE_EVENT, onIncomplete);
     return () => window.removeEventListener(PROFILE_INCOMPLETE_EVENT, onIncomplete);

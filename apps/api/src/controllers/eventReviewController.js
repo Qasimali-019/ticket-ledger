@@ -139,14 +139,18 @@ export const submitEventForReview = async (req, res) => {
     }
 
     // A rejected request released its slot, so the venue is checked again before it is held for review
+    // Moved only from a submittable state, so a double click or a second tab can't send it twice
     const updated = await prisma.$transaction(async (tx) => {
       await assertSlotStillFree(tx, event);
-      await logMessage(tx, event, req.user, { stage: 'RESERVATION', kind: 'SUBMITTED' });
-      return tx.event.update({
-        where: { id: event.id },
+      const moved = await tx.event.updateMany({
+        where: { id: event.id, status: { in: SUBMITTABLE } },
         data: { status: 'PENDING_APPROVAL', submittedAt: new Date(), reviewRequest: null, suggestedStartsAt: null, suggestedEndsAt: null },
       });
+      if (!moved.count) return null;
+      await logMessage(tx, event, req.user, { stage: 'RESERVATION', kind: 'SUBMITTED' });
+      return tx.event.findUnique({ where: { id: event.id } });
     });
+    if (!updated) return res.status(409).json({ success: false, message: 'This event is already waiting for admin approval.' });
 
     await noticeSubmitted(updated, event.company);
     await prisma.auditLog.create({
