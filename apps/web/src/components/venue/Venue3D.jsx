@@ -8,7 +8,7 @@ import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
 import { canvasTex, gradientTex, quad, toGeo } from './scene3dUtils';
 import { buildHallShell, buildHallStage, theatreSeatGeometry } from './hallScene';
-import { buildFootballPitch } from './fieldScene';
+import { buildFootballPitch, buildHockeyPitch } from './fieldScene';
 import { venue3dKind, venueWords } from './venue3dKind';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import './venue3d.css';
@@ -173,7 +173,7 @@ function buildBoxShell(scene, sec, seats, W, lv, n, mats) {
 
 /**
  * The ground in the middle: a cricket oval with pitch, creases, stumps, rope, 30-yard circle and sight screens,
- * or a football pitch with its markings, goals and corner flags (fieldScene.js).
+ * or a football or hockey pitch with its markings, goals and corner flags (fieldScene.js).
  */
 function buildFeature(scene, feature, W, S, mats) {
   if (!feature || !feature.kind || feature.kind === 'none' || !Number.isFinite(feature.x)) return;
@@ -212,6 +212,8 @@ function buildFeature(scene, feature, W, S, mats) {
     }
   } else if (feature.kind === 'football') {
     buildFootballPitch(g, rx, rz, mats);
+  } else if (feature.kind === 'hockey') {
+    buildHockeyPitch(g, rx, rz, mats);
   } else {
     const color = { football: 0x3f9b3d, hockey: 0x2f7fc1, court: 0xc98a4b, stage: 0x2b2f36 }[feature.kind] || 0x6b7280;
     const m = flat(new THREE.PlaneGeometry(rx * 2, rz * 2), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), 0.03);

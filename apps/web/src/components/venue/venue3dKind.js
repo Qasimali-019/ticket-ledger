@@ -1,10 +1,10 @@
 /**
  * Which 3D scene a venue plan gets, or null for the 2D plan only.
- *   'stadium': cricket and football grounds (playing area, stands, roofs, floodlights)
+ *   'stadium': cricket, football and hockey grounds (playing area, stands, roofs, floodlights)
  *   'hall':    theatres, auditoriums and conference rooms: a stage or a screen with seated sections
  * `plan` is the layout data (sections + feature).
  */
-export const STADIUM_FEATURES = ['cricket', 'football'];
+export const STADIUM_FEATURES = ['cricket', 'football', 'hockey'];
 
 export function venue3dKind(plan) {
   const kind = plan?.feature?.kind;
