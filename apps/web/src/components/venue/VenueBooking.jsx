@@ -540,7 +540,7 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     navigate(`/events/${eventId}/checkout`, { state: { eventId, from: 'seats' } });
   };
 
-  // ---------- 3D view: cricket, football and hockey grounds (stadium), court arenas (arena) and seated stage / screen venues (hall) ----------
+  // ---------- 3D view: cricket, football and hockey grounds (stadium), court and ring arenas (arena) and seated stage / screen venues (hall) ----------
   const kind3d = venue3dKind(layout);
   const has3d = Boolean(kind3d && canWebGL());
   const words = venueWords(layout);

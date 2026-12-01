@@ -232,3 +232,89 @@ export function buildCourt(g, rx, rz, mats) {
     b.position.set(s * Math.min(rx - 0.4 * u, hx + 2.5 * u), 0.01 + mh + 0.225 * u, 0); b.castShadow = true; inner.add(b);
   }
 }
+
+/** A round bar from a to b (THREE.Vector3), for ropes and rails. */
+function rod(g, a, b, r, mat) {
+  const len = a.distanceTo(b);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  m.castShadow = true;
+  g.add(m);
+  return m;
+}
+
+/**
+ * A boxing ring for the indoor arena: raised platform with a printed skirt, canvas with the logo, corner posts
+ * (red, blue and two white neutral corners) with pads, four ropes, steps at the red and blue corners and an
+ * officials' table at ringside. Its footprint follows the organizer's feature; heights are at the scene's human
+ * scale (seats are drawn 1.5× life size), so the ring stands as high as people around it expect.
+ * Returns the height of the canvas, which the seat views look towards.
+ */
+export function buildRing(g, rx, rz, mats) {
+  const half = Math.min(rx, rz) * 0.7; // platform half size; the rest of the feature is ringside floor
+  const H = 1.5, inset = half * 0.12, q = half - inset; // canvas height, ropes' square half size
+  const k = 1.5; // world units per metre for heights
+
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(rx * 2, rz * 2).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1b1d24, roughness: 0.9 }));
+  floor.position.y = 0.012; floor.receiveShadow = true; g.add(floor);
+
+  const skirtTex = canvasTex(1024, 128, (c, w, h) => {
+    c.fillStyle = '#101828'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#00ed72'; c.fillRect(0, 0, w, 8); c.fillRect(0, h - 8, w, 8);
+    c.fillStyle = '#ffffff'; c.font = '800 64px system-ui, Segoe UI, Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('TICKETLEDGER', w / 2, h / 2 + 3);
+  });
+  const canvasTop = canvasTex(1024, 1024, (c, w, h) => {
+    c.fillStyle = '#d7dde6'; c.fillRect(0, 0, w, h);
+    for (let n = 0; n < 6000; n++) { c.fillStyle = `rgba(${n % 2 ? '255,255,255' : '40,50,70'},0.05)`; c.fillRect(Math.random() * w, Math.random() * h, 3, 3); }
+    c.strokeStyle = 'rgba(16,24,40,0.85)'; c.lineWidth = 14; c.beginPath(); c.arc(w / 2, h / 2, w * 0.17, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = '#16a34a'; c.font = '800 64px system-ui, Segoe UI, Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('TICKET', w / 2, h / 2 - 34); c.fillStyle = '#101828'; c.fillText('LEDGER', w / 2, h / 2 + 36);
+  });
+  const skirt = new THREE.MeshStandardMaterial({ map: skirtTex, roughness: 0.8 });
+  const top = new THREE.MeshStandardMaterial({ map: canvasTop, roughness: 0.85 });
+  const platform = new THREE.Mesh(new THREE.BoxGeometry(half * 2, H, half * 2), [skirt, skirt, top, skirt, skirt, skirt]);
+  platform.position.y = H / 2; platform.castShadow = true; platform.receiveShadow = true; g.add(platform);
+
+  // Corner posts with pads: red and blue corners opposite each other, white neutral corners between
+  const corners = [[-q, -q, 0xdc2626], [q, -q, 0xf1f5f9], [q, q, 0x1d4ed8], [-q, q, 0xf1f5f9]];
+  const postH = 1.6 * k;
+  for (const [x, z, color] of corners) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * k, 0.09 * k, postH, 12), mats.metal);
+    post.position.set(x, H + postH / 2, z); post.castShadow = true; g.add(post);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.28 * k, 1.25 * k, 0.28 * k), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+    pad.position.set(x - Math.sign(x) * 0.12 * k, H + 0.75 * k, z - Math.sign(z) * 0.12 * k); pad.rotation.y = Math.PI / 4; pad.castShadow = true; g.add(pad);
+  }
+  // Four ropes (the top one red), held by the posts
+  const ropeWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+  const ropeRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+  [0.4, 0.8, 1.2, 1.5].forEach((hm, i) => {
+    const y = H + hm * k, mat = i === 3 ? ropeRed : ropeWhite;
+    for (let c = 0; c < 4; c++) {
+      const [ax, az] = corners[c], [bx, bz] = corners[(c + 1) % 4];
+      rod(g, new THREE.Vector3(ax, y, az), new THREE.Vector3(bx, y, bz), 0.035 * k, mat);
+    }
+  });
+
+  // Steps up at the red and blue corners
+  const stepMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.7 });
+  for (const s of [-1, 1]) {
+    const steps = new THREE.Group(); steps.position.set(s * (half + 0.5 * k), 0, s * (half - 0.9 * k)); g.add(steps);
+    for (let i = 0; i < 3; i++) {
+      const h = (H * (i + 1)) / 3;
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.35 * k, h, 1.1 * k), stepMat);
+      st.position.set(-s * (i - 1) * 0.35 * k, h / 2, 0); st.castShadow = true; st.receiveShadow = true; steps.add(st);
+    }
+  }
+  // Officials' table along one side, between the ring and the ringside seats
+  const gap = Math.min(rx, rz) - half;
+  if (gap > 1.2 * k) {
+    const tw = half * 1.1, tz = half + gap * 0.55;
+    const table = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.75 * k, 0.6 * k), new THREE.MeshStandardMaterial({ color: 0x101828, roughness: 0.6 }));
+    table.position.set(0, 0.375 * k, tz); table.castShadow = true; g.add(table);
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.14 * k, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), mats.gold);
+    bell.position.set(tw * 0.38, 0.75 * k, tz); g.add(bell);
+  }
+  return H;
+}

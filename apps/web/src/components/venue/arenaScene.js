@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { canvasTex } from './scene3dUtils';
 
 /**
- * Indoor arena for the 3D view (venue3dKind 'arena'): courts now, rings next. Like the stadium, the stands
+ * Indoor arena for the 3D view (venue3dKind 'arena'): courts and boxing rings. Like the stadium, the stands
  * come from the organizer's sections and the playing area from the plan's feature (fieldScene.js); this file
  * builds the building around them, sized to the sections: floor, walls, ceiling, a centre-hung scoreboard
  * and the show lights.

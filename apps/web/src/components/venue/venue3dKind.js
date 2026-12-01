@@ -1,12 +1,12 @@
 /**
  * Which 3D scene a venue plan gets, or null for the 2D plan only.
  *   'stadium': cricket, football and hockey grounds (playing area, stands, roofs, floodlights)
- *   'arena':   indoor arenas round a court (kabaddi and other court sports)
+ *   'arena':   indoor arenas round a court (kabaddi) or a boxing ring
  *   'hall':    theatres, auditoriums and conference rooms: a stage or a screen with seated sections
  * `plan` is the layout data (sections + feature).
  */
 export const STADIUM_FEATURES = ['cricket', 'football', 'hockey'];
-export const ARENA_FEATURES = ['court'];
+export const ARENA_FEATURES = ['court', 'ring'];
 
 export function venue3dKind(plan) {
   const kind = plan?.feature?.kind;

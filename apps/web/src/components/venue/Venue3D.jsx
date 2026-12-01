@@ -8,7 +8,7 @@ import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
 import { canvasTex, gradientTex, quad, toGeo } from './scene3dUtils';
 import { buildHallShell, buildHallStage, theatreSeatGeometry } from './hallScene';
-import { buildCourt, buildFootballPitch, buildHockeyPitch } from './fieldScene';
+import { buildCourt, buildFootballPitch, buildHockeyPitch, buildRing } from './fieldScene';
 import { buildArenaShell } from './arenaScene';
 import { venue3dKind, venueWords } from './venue3dKind';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
@@ -174,7 +174,7 @@ function buildBoxShell(scene, sec, seats, W, lv, n, mats) {
 
 /**
  * The ground in the middle: a cricket oval with pitch, creases, stumps, rope, 30-yard circle and sight screens,
- * a football or hockey pitch with its markings, goals and corner flags, or a kabaddi court (fieldScene.js).
+ * a football or hockey pitch with its markings, goals and corner flags, a kabaddi court or a boxing ring (fieldScene.js).
  */
 function buildFeature(scene, feature, W, S, mats) {
   if (!feature || !feature.kind || feature.kind === 'none' || !Number.isFinite(feature.x)) return;
@@ -217,6 +217,8 @@ function buildFeature(scene, feature, W, S, mats) {
     buildHockeyPitch(g, rx, rz, mats);
   } else if (feature.kind === 'court') {
     buildCourt(g, rx, rz, mats);
+  } else if (feature.kind === 'ring') {
+    buildRing(g, rx, rz, mats);
   } else {
     const color = { football: 0x3f9b3d, hockey: 0x2f7fc1, court: 0xc98a4b, stage: 0x2b2f36 }[feature.kind] || 0x6b7280;
     const m = flat(new THREE.PlaneGeometry(rx * 2, rz * 2), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), 0.03);
@@ -346,7 +348,7 @@ function startsLowDetail(layout) {
 
 export function buildScene(host, layout, { low = false, board = null, kind = 'stadium' } = {}) {
   const hall = kind === 'hall'; // theatre / auditorium / conference room instead of a ground
-  const arena = kind === 'arena'; // indoor arena round a court or ring
+  const arena = kind === 'arena'; // indoor arena round a court or a boxing ring
   const renderer = new THREE.WebGLRenderer({ antialias: !low });
   renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = !low; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -487,7 +489,7 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
     };
     return {
       kind, renderer, scene, camera, controls, sun, hemi, floods: shell.spots, glow: shell.glow, sections, terraces, R, P, boxLight, labels, setLow, low,
-      overviewPose: null, seatLook: new THREE.Vector3(0, 1, 0),
+      overviewPose: null, seatLook: new THREE.Vector3(0, f?.kind === 'ring' ? 2.8 : 1, 0), // a seat looks at the fighters on the raised canvas
       // Arena lights up, or dimmed with spotlights on the court for the show
       lighting: { day: { sun: 1.8, hemi: 0.95, flood: 0, fog: 0x07090c }, night: { sun: 0.1, hemi: 0.14, flood: 5, fog: 0x030405 } },
       sky: { day: scene.background, night: gradientTex('#05070a', '#000000') },
@@ -632,7 +634,7 @@ export default function Venue3D({
   const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
 
   const v3 = useMemo(() => view3dOf(layout), [layout]);
-  // Ground (cricket, football, hockey), indoor arena (court) or hall (theatre, auditorium, conference room): same seats and booking, different room
+  // Ground (cricket, football, hockey), indoor arena (court, ring) or hall (theatre, auditorium, conference room): same seats and booking, different room
   const kind = venue3dKind(layout) || 'stadium';
   const words = venueWords(layout);
   // Seat colour for a ticket type: its own colour, or the team colour when the organizer chose team colours
