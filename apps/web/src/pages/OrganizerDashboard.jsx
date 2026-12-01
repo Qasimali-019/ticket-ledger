@@ -504,6 +504,8 @@ export default function OrganizerDashboard() {
   const { user, token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // Sidebar > Events: the events table on its own page, same design as on the overview
+  const eventsOnly = searchParams.get('tab') === 'events';
   const [selectedEventId, setSelectedEventId] = useState(searchParams.get('eventId') || 'ALL');
   const [dashboardData, setDashboardData] = useState(null);
   const [allTiers, setAllTiers] = useState(null); // tier breakdown for every event (per-event row totals)
@@ -686,27 +688,29 @@ export default function OrganizerDashboard() {
   return (
     <div className="tl-oev">
       <DashHead
-        title={selectedEvent ? 'Event stats' : 'Your events'}
+        title={eventsOnly ? 'Events' : selectedEvent ? 'Event stats' : 'Your events'}
         note={
-          selectedEvent
+          eventsOnly
+            ? 'Every event you run: search, filter, open, edit, set up seating or send for review.'
+            : selectedEvent
             ? `${selectedEvent.name}. Sales, gate check-ins and attendance for this event only.`
             : 'Monitor performance, manage your events and track real-time activity.'
         }
         actions={(
           <>
-            {selectedEvent && (
+            {selectedEvent && !eventsOnly && (
               <button type="button" className="tl-aov-pill tl-oev-back" onClick={() => changeEvent('ALL')}>
                 <X className="w-3.5 h-3.5" aria-hidden="true" /> All events
               </button>
             )}
-            <label className="tl-aov-select tl-oev-range">
+            {!eventsOnly && <label className="tl-aov-select tl-oev-range">
               <CalendarDays className="w-4 h-4 tl-oev-range-icon" aria-hidden="true" />
               <span className="sr-only">Period</span>
               <select value={range} onChange={(e) => setRange(Number(e.target.value))}>
                 {RANGES.map((r) => <option key={r.days} value={r.days}>{r.label}</option>)}
               </select>
               <ChevronDown className="w-4 h-4" aria-hidden="true" />
-            </label>
+            </label>}
             <button type="button" className="tl-aov-iconbtn" onClick={fetchDashboard} disabled={refreshing} aria-label="Refresh" title="Refresh">
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'tl-dash-spin' : ''}`} aria-hidden="true" />
             </button>
@@ -720,6 +724,7 @@ export default function OrganizerDashboard() {
       />
 
       {error && <Notice tone="bad" icon={AlertTriangle}>{error}</Notice>}
+      {!eventsOnly && (<>
       {/* Payouts wait until a few days after each event, so refunds for cancellations can always be paid */}
       {!loading && finance && (metrics.payoutHeldPkr > 0 || metrics.payoutReleasablePkr > 0) && (
         <Notice tone="good" icon={Info}>
@@ -852,6 +857,7 @@ export default function OrganizerDashboard() {
           </ul>
         </section>
       </div>
+      </>)}
 
       {/* Every event, as a table with search, filter and a menu per row */}
       <section ref={tableRef} className="tl-oev-card tl-oev-events" aria-labelledby="tl-oev-all">
@@ -948,7 +954,7 @@ export default function OrganizerDashboard() {
       </section>
 
       {/* Ticket tiers (gate staff are managed under Team > Gate staff) */}
-      <section className="tl-oev-card">
+      {!eventsOnly && <section className="tl-oev-card">
           <CardHead icon={Ticket} title="Ticket tiers">
             <span className="tl-oev-card-sub">{tierBreakdown.length} tiers{selectedEvent ? '' : ' across all events'} · best sellers first</span>
           </CardHead>
@@ -986,7 +992,7 @@ export default function OrganizerDashboard() {
             </div>
           )}
           <Pager page={tierPageNow} total={sortedTiers.length} onPage={setTierPage} label="Ticket tiers" />
-      </section>
+      </section>}
     </div>
   );
 }

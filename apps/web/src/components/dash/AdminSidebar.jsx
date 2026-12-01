@@ -58,6 +58,7 @@ export const ICONS = {
   '/staff/events': CalendarCheck,
   // Organizer studio links (shown when an organizer is on a shared page)
   '/organizer/dashboard': LayoutGrid,
+  '/organizer/dashboard?tab=events': CalendarDays,
   '/organizer/events/new': CalendarPlus,
   '/organizer/prebook': CalendarClock,
   '/organizer/team': Users,

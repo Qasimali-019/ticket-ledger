@@ -60,6 +60,8 @@ const CONSOLES = {
     label: 'Organizer studio',
     links: [
       { to: '/organizer/dashboard', label: 'Overview', permission: 'event.view' },
+      // The overview's events table on its own page
+      { to: '/organizer/dashboard?tab=events', label: 'Events', permission: 'event.view' },
       { to: '/organizer/events/new', label: 'Create event', permission: 'event.create' },
       { to: '/organizer/prebook', label: 'Prebookings', permission: 'event.create' },
       // Team page (members, invitations, roles, gate staff, activity), opened on its Gate staff tab
