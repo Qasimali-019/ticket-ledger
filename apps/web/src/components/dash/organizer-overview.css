@@ -224,12 +224,21 @@
 .tl-oev-badge[data-tone='warn'] { border-color: rgba(250, 204, 21, 0.5); background: rgba(250, 204, 21, 0.14); color: #fde68a; }
 .tl-oev-badge[data-tone='bad'] { border-color: rgba(251, 113, 133, 0.5); background: rgba(251, 113, 133, 0.14); color: #fda4af; }
 
-.tl-oev-row-actions { display: inline-flex; align-items: center; gap: 6px; }
+/* Actions column: as narrow as its buttons, which never wrap (cells elsewhere may wrap, see index.css) */
+.tl-oev-table td.is-end:last-child { width: 1%; }
+.tl-oev-row-actions { display: inline-flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .tl-oev-view {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
+  justify-content: center;
+  min-width: 64px;
   min-height: 30px;
   padding: 0 14px;
+  line-height: 1;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  text-align: center;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.3);
   color: #fff;
@@ -301,6 +310,44 @@
   .tl-oev-card { padding: 16px; }
   .tl-oev-tools { width: 100%; }
   .tl-oev-search { flex: 1 1 100%; width: auto; }
+}
+/* Dates, counts and money never break mid-word; headings wrap only between words (index.css lets cells wrap) */
+.tl-oev-table .is-nowrap { white-space: nowrap !important; overflow-wrap: normal !important; }
+.tl-oev-table th { overflow-wrap: normal !important; }
+
+/* Tablets and laptops with the sidebar open: too narrow for seven columns, so each row is a two-column card
+   (name across the top, labelled details, buttons at the bottom). Phones get the one-column card (index.css). */
+@media screen and (min-width: 721px) and (max-width: 1100px) {
+  .tl-oev-table-wrap :is(table, tbody) { display: block; width: 100%; }
+  .tl-oev-table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tl-oev-table-wrap tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; padding: 14px 6px; border-bottom: 1px solid var(--aov-line); }
+  .tl-oev-table-wrap tr:last-child { border-bottom: 0; }
+  .tl-oev-table-wrap td { display: flex; align-items: center; gap: 4px 12px; min-width: 0; padding: 0 !important; border: 0 !important; text-align: left !important; }
+  .tl-oev-table-wrap td[data-label]:not([data-label=''])::before {
+    content: attr(data-label);
+    flex: 0 0 104px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--aov-dim);
+  }
+  .tl-oev-table-wrap td:first-child { grid-column: 1 / -1; }
+  .tl-oev-table-wrap td:first-child::before { display: none; }
+  .tl-oev-table-wrap td.is-end:last-child { grid-column: 1 / -1; width: auto; }
+  .tl-oev-table-wrap td.is-end:last-child::before { display: none; }
+  .tl-oev-ev { min-width: 0; }
+  .tl-oev-venue { min-width: 0; }
+  .tl-oev-row-actions { justify-content: flex-start; }
+  .tl-oev-view { min-height: 34px; min-width: 88px; }
+}
+
+/* Phones: each event is a stacked card (index.css); its buttons sit on one row at full width */
+@media (max-width: 720px) {
+  .tl-oev-table td.is-end:last-child { width: 100%; }
+  .tl-oev-row-actions { flex: 1 1 auto; justify-content: flex-start; }
+  .tl-oev-view { min-height: 36px; min-width: 88px; }
+  .tl-oev-kebab { width: 36px; height: 36px; flex-shrink: 0; }
 }
 @media (max-width: 480px) {
   .tl-oev-perf { flex-direction: column; align-items: stretch; }
