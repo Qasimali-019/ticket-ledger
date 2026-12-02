@@ -5,7 +5,7 @@ import { insightPath } from './lib/insightPaths';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
-import Dashboard from './pages/Dashboard';
+import HomeTicket from './pages/HomeTicket';
 import Profile from './pages/Profile';
 import ProfileGate from './components/profile/ProfileGate';
 import TableLabels from './components/ui/TableLabels';
@@ -220,7 +220,7 @@ export default function App() {
           <main className="flex-1 w-full">
             <RouteErrorBoundary>
             <Routes>
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/" element={<HomeTicket />} />
               <Route path="/events" element={<Events />} />
               <Route path="/categories" element={<Categories />} />
               <Route path="/terms" element={<Legal doc="terms" />} />
