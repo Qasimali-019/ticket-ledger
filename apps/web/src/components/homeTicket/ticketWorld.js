@@ -566,7 +566,7 @@ export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneR
     const zoom = smooth(0.02, 0.14, pRaw), zE = 1 - Math.pow(1 - zoom, 3);
     const enter = smooth(0.03, 0.12, p), grip = smooth(0.1, 0.16, p), tense = smooth(0.15, 0.22, p) * (1 - smooth(0.22, 0.4, p));
     const open = smooth(0.22, 0.4, p), away = smooth(0.42, 0.6, p);
-    const born = smooth(0.011, 0.022, pRaw); // the small tickets have gathered in the middle: one ticket appears
+    const born = smooth(0.022, 0.04, pRaw); // the small tickets have gathered in the middle: one ticket appears
     rip.visible = born > 0.001 && away < 0.999;
     if (rip.visible) {
       const whole = p < 0.22;

@@ -52,7 +52,7 @@
 .tl-ht :focus-visible { outline: 3px solid var(--ht-green); outline-offset: 3px; }
 
 /* ---------- Intro + hero ---------- */
-.tl-ht--motion .tl-ht-intro { height: 1150vh; } /* splash → zoom → hands → tear → QR → hero → turn over */ /* … reassemble → hero → one more scroll turns the ticket over */ /* ticket alone → hands → tear → reassemble → hero */
+.tl-ht--motion .tl-ht-intro { height: 640vh; } /* splash → stubs merge → zoom → hands → tear → QR → hero → turn over */
 .tl-ht-intro-tag, .tl-ht-intro-hint {
   position: absolute; left: 50%; z-index: 3; margin: 0; transform: translateX(-50%); white-space: nowrap;
   font: 600 0.78rem/1 'JetBrains Mono', monospace; letter-spacing: 0.22em; text-transform: uppercase; color: var(--ht-green);
@@ -102,7 +102,7 @@
 .tl-ht-poster-name { position: absolute; left: 8px; right: 8px; bottom: 7px; font-size: 0.7rem; font-weight: 700; color: #0a1628; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Statement lines ---------- */
-.tl-ht--motion .tl-ht-lines { height: 400vh; } /* a slow, full turn of the ticket */
+.tl-ht--motion .tl-ht-lines { height: 240vh; } /* one full turn of the ticket */
 .tl-ht-lines-stage { display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(16px, 4vw, 64px); }
 .tl-ht-side { display: grid; gap: 6px; margin: 0; max-width: 34vw; font-weight: 800; font-size: clamp(1.6rem, 3.4vw, 3.2rem); line-height: 1.05; letter-spacing: -0.02em; text-transform: uppercase; }
 .tl-ht-side--r { text-align: right; }
@@ -233,7 +233,7 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 .tl-ht-map-card b { text-transform: uppercase; }
 
 /* ---------- Vortex ---------- */
-.tl-ht--motion .tl-ht-vortex { height: 280vh; }
+.tl-ht--motion .tl-ht-vortex { height: 200vh; }
 .tl-ht-vortex-text {
   position: absolute; left: 50%; bottom: 9%; margin: 0; transform: translateX(-50%); white-space: nowrap;
   font-weight: 800; font-size: clamp(1.8rem, 3.6vw, 3rem); text-transform: uppercase; letter-spacing: -0.02em;
@@ -245,7 +245,7 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 .tl-ht:not(.tl-ht--motion) .tl-ht-vortex { display: none; }
 
 /* ---------- Gallery ---------- */
-.tl-ht--motion .tl-ht-gallery { height: calc(var(--n) * 50vh + 100vh); }
+.tl-ht--motion .tl-ht-gallery { height: calc(var(--n) * 30vh + 100vh); }
 .tl-ht-gallery-stage { display: flex; flex-direction: column; justify-content: center; gap: 28px; padding: calc(var(--tl-header-h, 76px) + 10px) 0 60px; background: radial-gradient(80% 70% at 50% 50%, rgba(5, 13, 28, 0.25), rgba(5, 13, 28, 0.75)); }
 .tl-ht-corner { position: absolute; width: 40px; height: 40px; border: 0 solid rgba(74, 222, 128, 0.55); pointer-events: none; }
 .tl-ht-corner--tl { left: 24px; top: calc(var(--tl-header-h, 76px) + 6px); border-left-width: 2px; border-top-width: 2px; }
@@ -275,17 +275,17 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 
 /* ---------- Floor ---------- */
 .tl-ht-floor { position: relative; }
-.tl-ht--motion .tl-ht-floor { height: 300vh; } /* rows rise, hold, then merge into one seat */
+.tl-ht--motion .tl-ht-floor { height: 210vh; } /* rows rise, then merge into one seat */
 .tl-ht-floor-stage { display: flex; flex-direction: column; align-items: center; padding-top: 14vh; text-align: center; background: radial-gradient(70% 40% at 50% 20%, rgba(34, 224, 107, 0.14), transparent 70%); }
 .tl-ht-yourseat { position: absolute; left: 50%; bottom: 9vh; margin: 0; display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px; background: rgba(9, 28, 36, 0.88); border: 1px solid var(--ht-green); font-weight: 700; white-space: nowrap; box-shadow: 0 0 30px rgba(34, 224, 107, 0.35);
   opacity: calc(clamp(0, calc((var(--ht-floor, 0) - 0.8) * 12), 1) * clamp(0, calc((1 - var(--ht-floor, 0)) * 20), 1)); transform: translate(-50%, calc((1 - clamp(0, calc((var(--ht-floor, 0) - 0.8) * 12), 1)) * 20px)); }
 .tl-ht-yourseat svg, .tl-ht-yourseat b { color: var(--ht-green); }
-.tl-ht-gap { height: 22vh; background: #050d1c; }
+.tl-ht-gap { height: 12vh; background: #050d1c; }
 .tl-ht-floor-title { max-width: 980px; padding: 0 16px; }
 .tl-ht-floor-actions { display: flex; align-items: center; gap: 24px; margin-top: 30px; flex-wrap: wrap; justify-content: center; }
 
 /* ---------- Shatter: the ticket breaks into a ball of tickets ---------- */
-.tl-ht--motion .tl-ht-shatter { height: 240vh; }
+.tl-ht--motion .tl-ht-shatter { height: 190vh; }
 .tl-ht:not(.tl-ht--motion) .tl-ht-shatter { display: none; }
 .tl-ht-rip-kicker, .tl-ht-rip-text { position: absolute; left: 50%; margin: 0; transform: translateX(-50%); white-space: nowrap; text-align: center; }
 .tl-ht-rip-kicker { top: calc(var(--tl-header-h, 76px) + 40px); font: 600 0.78rem/1 'JetBrains Mono', monospace; letter-spacing: 0.24em; text-transform: uppercase; color: var(--ht-green); opacity: clamp(0, calc(var(--ht-shatter, 0) * 6), 1); }
@@ -297,7 +297,7 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 .tl-ht-rip-text em { font-style: normal; color: var(--ht-green); text-shadow: var(--ht-glow); }
 
 /* ---------- Finale: nested frames rushing past (always moving), the ticket above the title ---------- */
-.tl-ht--motion .tl-ht-finale { height: 200vh; }
+.tl-ht--motion .tl-ht-finale { height: 150vh; }
 .tl-ht-finale { position: relative; z-index: 2; background: radial-gradient(60% 50% at 50% 45%, rgba(34, 224, 107, 0.12), transparent 70%), #050d1c; }
 .tl-ht-finale-stage { display: grid; place-items: center; perspective: 900px; overflow: hidden; }
 .tl-ht-frames { position: absolute; inset: 0; transform-style: preserve-3d; transform: scale(calc(1 + var(--ht-tunnel, 0) * 0.35)); }
@@ -355,7 +355,7 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 .tl-ht-stub, .tl-ht-gem { position: absolute; margin-left: calc((100% - var(--box)) / 2); }
 /* On scroll every small ticket (and icon) flies into the main ticket in the middle and merges with it */
 .tl-ht-stub, .tl-ht-gem {
-  --m: clamp(0, calc(var(--ht-intro, 0) * 55), 1);
+  --m: clamp(0, calc(var(--ht-intro, 0) * 28), 1);
   translate: calc(var(--dx) * var(--m)) calc(var(--dy) * var(--m));
   scale: calc(1 - var(--m) * 0.7);
   opacity: calc(1 - clamp(0, calc((var(--m) - 0.7) * 3.4), 1));
