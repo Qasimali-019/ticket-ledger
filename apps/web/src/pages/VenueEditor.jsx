@@ -12,6 +12,7 @@ import { previewAdapter } from '../components/venue/adapters';
 import EditorOverlay from '../components/venue/editor/EditorOverlay';
 import SectionInspector from '../components/venue/editor/SectionInspector';
 import MiniPlan from '../components/venue/editor/MiniPlan';
+import SimpleSeating from '../components/venue/editor/SimpleSeating';
 import { STADIUM_FEATURES } from '../components/venue/venue3dKind';
 import { ColorField, ConfirmDialog, NumberField, Segmented, SelectField, TextField } from '../components/venue/editor/fields';
 import { formatPkr, generated, tierPalette } from '../components/venue/venueTheme';
@@ -137,6 +138,15 @@ export default function VenueEditor() {
   const [showSources, setShowSources] = useState(false);
   const [check, setCheck] = useState(null);
   const [levelFilter, setLevelFilter] = useState('all'); // sections list: all levels or one level
+  // Simple (seats and prices per section) or Advanced (draw, move, block seats); remembered per browser
+  const [mode, setModeState] = useState(() => {
+    try { return localStorage.getItem('tl-ve-mode') || 'simple'; } catch { return 'simple'; }
+  });
+  const setMode = (m) => {
+    setModeState(m);
+    setTool('select');
+    try { localStorage.setItem('tl-ve-mode', m); } catch { /* fine */ }
+  };
   const history = useRef({ past: [], future: [] });
   const coalesce = useRef({ key: null, t: 0 });
   const dragBase = useRef(null);
@@ -703,7 +713,7 @@ export default function VenueEditor() {
         <>
           <SetupStepper current={3} />
           <Banner tone="info" icon={LayoutTemplate}>
-            <p><strong>Step 4 of 5: Seating plan.</strong> Your event is saved privately. Choose a plan, set each section’s seats and price tier, then press <strong>Save &amp; continue</strong> to review your event and send it for approval.</p>
+            <p><strong>Step 4 of 5: Seating plan.</strong> Your event is saved privately. Pick a layout, set how many seats each section has and its price tier, then press <strong>Save &amp; continue</strong> to review your event and send it for approval.</p>
           </Banner>
         </>
       )}
@@ -758,6 +768,25 @@ export default function VenueEditor() {
         </div>
       ) : (
         <>
+        {mode === 'simple' ? (
+          <SimpleSeating
+            layout={layout}
+            palette={palette}
+            tierList={tierList}
+            tierTotals={tierTotals}
+            issuesBySection={issuesBySection}
+            errorCount={errorCount}
+            saved={Boolean(published) && !dirty}
+            selectedId={selectedId}
+            onSelect={(id) => { setSelectedId(id); setFeatureSelected(false); }}
+            onSectionChange={updateSection}
+            onAllTier={(tierId) => update((cur) => ({ ...cur, sections: cur.sections.map((x) => ({ ...x, tierId })) }))}
+            onAddTier={addTier}
+            onChangePlan={() => setShowSources(true)}
+            onAdvanced={() => setMode('advanced')}
+            mapRef={mapRef}
+          />
+        ) : (
         <div className="tl-ve-shell">
           {/* ---------- Left: sections ---------- */}
           <aside className="tl-ve-panel tl-ve-sections" aria-label="Sections">
@@ -841,6 +870,7 @@ export default function VenueEditor() {
                 <button type="button" className="tl-vm-btn" onClick={undo} disabled={!history.current.past.length} aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={redo} disabled={!history.current.future.length} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={() => setShowSources(true)}><LayoutTemplate className="w-4 h-4" aria-hidden="true" /> Change plan</button>
+                <button type="button" className="tl-vm-btn" onClick={() => setMode('simple')}>Simple view</button>
               </div>
             </div>
               {tool === 'draw' && drawPoints.length >= 3 && (
@@ -1021,6 +1051,7 @@ export default function VenueEditor() {
             )}
           </aside>
         </div>
+        )}
 
         {/* ---------- Totals bar ---------- */}
         {totals && (
