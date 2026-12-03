@@ -102,7 +102,7 @@ function eventBadge(event, phase) {
   if (event.prebookDraftId && event.reservedAt && ['PUBLISHED', 'PAUSED'].includes(event.status)) {
     if (event.launchStatus === 'CHANGES_REQUESTED') return ['Reserved · reply needed', 'warn'];
     if (event.launchStatus === 'PENDING') return ['Reserved · in review', 'warn'];
-    if (event.launchStatus !== 'APPROVED') return ['Reserved · setup needed', 'warn'];
+    if (event.launchStatus !== 'APPROVED') return ['Reserved · complete event', 'warn'];
   }
   if (event.status === 'PUBLISHED' && event.isHidden) return ['Hidden', 'warn'];
   if (STATUS_BADGE[event.status]) return STATUS_BADGE[event.status];
@@ -112,6 +112,8 @@ function eventBadge(event, phase) {
 const needsReview = (event) =>
   !['PUBLISHED', 'PAUSED', 'COMPLETED', 'CANCELLED'].includes(event.status) || (event.prebookDraftId && event.reservedAt && event.launchStatus !== 'APPROVED');
 const replyNeeded = (event) => event.reviewRequest === 'CHANGES_REQUESTED' || event.launchStatus === 'CHANGES_REQUESTED';
+// First approval given (date reserved), final approval not asked for yet: the organizer completes the event
+const toComplete = (event) => Boolean(event.prebookDraftId && event.reservedAt && ['PUBLISHED', 'PAUSED'].includes(event.status) && event.launchStatus === 'NONE');
 
 // Per-event totals from the all-events tier breakdown (the API reports tiers with their event name)
 function totalsByEvent(tiers) {
@@ -667,7 +669,9 @@ export default function OrganizerDashboard() {
   const rowActions = (ev) => {
     const promoPending = ev.priorityStatus === 'REQUESTED' || ev.heroStatus === 'REQUESTED';
     return [
-      needsReview(ev) && {
+      // Tickets & pricing, seating plan, then Review & send for the final approval
+      toComplete(ev) && { icon: ClipboardCheck, label: 'Complete event', to: `/organizer/events/${ev.id}/edit?step=3`, title: 'Add tickets, prices and a seating plan, then send it for final approval' },
+      needsReview(ev) && !toComplete(ev) && {
         icon: replyNeeded(ev) ? MessageSquareWarning : ClipboardCheck,
         label: replyNeeded(ev) ? 'Reply to review' : ev.status === 'PENDING_APPROVAL' || ev.launchStatus === 'PENDING' ? 'Review status' : 'Review & send',
         to: `/organizer/events/${ev.id}/submit`,

@@ -73,7 +73,7 @@ function eventState(ev) {
   if (ev.status === 'PENDING_APPROVAL' && ev.reviewRequest === 'CHANGES_REQUESTED') return { tone: 'amber', label: 'Reply needed', note: 'TicketLedger asked you something or suggested another date. Open Review to reply.', reply: true };
   if (ev.reservedAt && ev.launchStatus === 'CHANGES_REQUESTED') return { tone: 'amber', label: 'Reserved · reply needed', note: 'TicketLedger asked about your tickets or seating. Open Review to reply.', reply: true };
   if (ev.reservedAt && ev.launchStatus === 'PENDING') return { tone: 'amber', label: 'Reserved · awaiting final approval', note: 'Tickets and seating were sent. It goes public once an admin approves them.' };
-  if (ev.reservedAt && ev.launchStatus === 'NONE') return { tone: 'green', label: 'Reserved · setup needed', note: 'Add tickets, prices and a seating plan, then send it for final approval.' };
+  if (ev.reservedAt && ev.launchStatus === 'NONE') return { tone: 'green', label: 'Reserved · complete the event', note: 'First approval given. Complete the event (tickets, prices and a seating plan), then send it for final approval. It is shown on the event page once that is approved.' };
   if (ev.status === 'PENDING_APPROVAL') return { tone: 'amber', label: 'Slot held · event in review', note: 'The date was free and is now held for you, so no one else can book it. TicketLedger is reviewing the event itself; once it’s approved, the date is reserved.' };
   if (ev.status === 'DRAFT') return { tone: 'grey', label: 'Withdrawn · not sent', note: 'You took this request back to change it. The slot is still held; send it again when it’s ready.' };
   if (ev.status === 'REJECTED') return { tone: 'rose', label: 'Rejected · not reserved', note: ev.reviewComment ? `Reason: ${ev.reviewComment}` : 'The slot was released.' };
@@ -484,7 +484,7 @@ export default function PrebookForm() {
                     {/* Details and images came from this form, so setup starts at Tickets & pricing */}
                     {ev.reservedAt && !ev._count?.tiers && (
                       <Link to={`/organizer/events/${ev.id}/edit?step=3`} className="tl-wz-btn tl-wz-btn--green" style={{ minHeight: 42 }}>
-                        <Settings2 className="w-4 h-4" /> Set up tickets &amp; seating
+                        <Settings2 className="w-4 h-4" /> Complete event
                       </Link>
                     )}
                     {ev.reservedAt && ev._count?.tiers > 0 && (

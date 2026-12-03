@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Armchair, Building2, CalendarCheck, CalendarClock, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Eye, HelpCircle, Info, Mail, MapPin, MessageSquare, RefreshCw, Send, Tag, Ticket, XCircle } from 'lucide-react';
+import { Armchair, BadgeCheck, Building2, CalendarCheck, CalendarClock, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Eye, HelpCircle, Info, Mail, MapPin, MessageSquare, RefreshCw, Send, Tag, Ticket, XCircle } from 'lucide-react';
 import { getEventVisual } from '../utils/eventMedia';
 import { PageHero, AovFooter } from './AdminOverview';
 import api from '../utils/api';
@@ -59,6 +59,20 @@ const STAGE_INFO = {
   FINAL: { title: 'Final approval', text: 'The date is already reserved. Approving shows it publicly and opens ticket sales.' },
 };
 
+/** Where one request stands, for its tag. */
+function requestStatus(event) {
+  const prebook = Boolean(event.prebookDraftId);
+  if (event.reviewRequest === 'CHANGES_REQUESTED' || event.launchStatus === 'CHANGES_REQUESTED') return { tone: 'amber', label: 'Waiting for organizer' };
+  if (event.stage) return { tone: 'amber', label: 'Waiting for approval' };
+  if (event.status === 'REJECTED') return { tone: 'rose', label: 'Rejected' };
+  return { tone: 'green', label: prebook && kindOf(event) === 'RESERVATION' ? 'Reserved' : 'Approved' };
+}
+/** The admin approval logged for a review stage (RESERVATION = first approval, LAUNCH = final approval). */
+const approvalOf = (event, stage) => [...(event.reviewMessages || [])].reverse().find((m) => m.stage === stage && m.kind === 'APPROVED');
+const byWhom = (m) => (m?.authorEmail ? ` by ${m.authorEmail}` : '');
+// Only an event the public can open has a page worth previewing
+const isPublicNow = (event) => ['PUBLISHED', 'PAUSED', 'COMPLETED'].includes(event.status) && !event.isHidden;
+
 /** One submitted event: its details on the left, the admin's decision on the right. */
 function ReviewCard({ event, onReviewed }) {
   const dialog = useDialog();
@@ -78,13 +92,9 @@ function ReviewCard({ event, onReviewed }) {
   const time = formatEventTime(event.time);
   const needsMessage = choice !== 'APPROVE';
 
-  const status = waitingOnOrganizer
-    ? { tone: 'amber', label: 'Waiting for organizer' }
-    : pending
-      ? { tone: 'amber', label: 'Waiting for approval' }
-      : event.status === 'REJECTED'
-        ? { tone: 'rose', label: 'Rejected' }
-        : { tone: 'green', label: prebook && kind === 'RESERVATION' ? 'Reserved' : 'Approved' };
+  const status = requestStatus(event);
+  const firstApproval = approvalOf(event, 'RESERVATION');
+  const finalApproval = approvalOf(event, 'LAUNCH');
 
   const options = [
     { value: 'APPROVE', label: 'Approve', text: launch ? 'Show this date publicly and open ticket sales.' : prebook ? 'Confirm the requested reservation.' : 'Publish the event and open ticket sales.' },
@@ -164,17 +174,41 @@ function ReviewCard({ event, onReviewed }) {
 
         <hr />
         <dl className="tl-eva-facts">
-          <div className="is-wide">
-            <dt><Send aria-hidden="true" />{pending ? 'Submitted' : 'Reviewed'}</dt>
-            <dd className="is-soft">
-              {pending ? day(event.submittedAt) : `${day(event.reviewedAt)}${event.reviewedBy ? ` by ${event.reviewedBy}` : ''}`}
-            </dd>
-          </div>
+          {event.submittedAt && (
+            <div className="is-wide"><dt><Send aria-hidden="true" />Submitted</dt><dd className="is-soft">{day(event.submittedAt)}</dd></div>
+          )}
+          {/* A prebooked date is approved twice: its reservation, then (with tickets and seating) its final approval */}
+          {prebook ? (
+            <>
+              <div className="is-wide">
+                <dt><CalendarCheck aria-hidden="true" />Reservation approved (1st approval)</dt>
+                <dd className="is-soft">{event.reservedAt ? `${day(event.reservedAt)}${byWhom(firstApproval)}` : 'Not yet'}</dd>
+              </div>
+              <div className="is-wide">
+                <dt><BadgeCheck aria-hidden="true" />Final approval (2nd approval)</dt>
+                <dd className="is-soft">
+                  {event.launchStatus === 'APPROVED' && finalApproval
+                    ? `${day(finalApproval.createdAt)}${byWhom(finalApproval)}`
+                    : ['PENDING', 'CHANGES_REQUESTED'].includes(event.launchStatus) && event.launchSubmittedAt
+                      ? `Not yet · completed event sent ${day(event.launchSubmittedAt)}`
+                      : event.reservedAt ? 'Not yet · organizer is completing the event' : 'Not yet'}
+                </dd>
+              </div>
+            </>
+          ) : event.approvedAt && (
+            <div className="is-wide"><dt><BadgeCheck aria-hidden="true" />Approved</dt><dd className="is-soft">{day(event.approvedAt)}{byWhom(firstApproval)}</dd></div>
+          )}
+          {event.status === 'REJECTED' && (
+            <div className="is-wide"><dt><XCircle aria-hidden="true" />Rejected</dt><dd className="is-soft">{day(event.reviewedAt)}{event.reviewedBy ? ` by ${event.reviewedBy}` : ''}</dd></div>
+          )}
         </dl>
-        <a href={`/events/${event.id}`} target="_blank" rel="noreferrer" className="tl-eva-preview">
-          <Eye className="w-5 h-5" aria-hidden="true" /> <span>Preview event page</span>
-          <ChevronRight className="w-5 h-5" aria-hidden="true" />
-        </a>
+        {/* No preview while the event isn't public: its page doesn't exist for visitors yet */}
+        {isPublicNow(event) && (
+          <a href={`/events/${event.id}`} target="_blank" rel="noreferrer" className="tl-eva-preview">
+            <Eye className="w-5 h-5" aria-hidden="true" /> <span>Open event page</span>
+            <ChevronRight className="w-5 h-5" aria-hidden="true" />
+          </a>
+        )}
 
         <div className="tl-eva-info">
           <Info className="w-5 h-5" aria-hidden="true" />
@@ -254,7 +288,11 @@ function ReviewCard({ event, onReviewed }) {
           <>
             <h2>Decision</h2>
             <p className="tl-eva-sub">
-              {event.status === 'REJECTED' ? 'This request was rejected.' : prebook && kind === 'RESERVATION' ? 'This reservation was confirmed.' : 'This request was approved.'}
+              {event.status === 'REJECTED'
+                ? 'This request was rejected.'
+                : prebook && event.launchStatus === 'APPROVED'
+                  ? 'Final approval given: the date is shown on the event page.'
+                  : prebook ? 'This reservation was confirmed. The organizer now completes the event and sends it for final approval.' : 'This request was approved.'}
             </p>
             <dl className="tl-eva-facts">
               <div className="is-wide"><dt>Reviewed</dt><dd className="is-soft">{day(event.reviewedAt) || '—'}</dd></div>
@@ -264,6 +302,96 @@ function ReviewCard({ event, onReviewed }) {
           </>
         )}
       </aside>
+    </div>
+  );
+}
+
+/**
+ * One prebooking sent with one or more dates: a single request. Opening it lists its dates; each date opens the
+ * usual review card on its own (approve, reject or ask for changes per date), with previous / next.
+ */
+function PrebookRequest({ events, onReviewed }) {
+  const [open, setOpen] = useState(false);
+  const [currentId, setCurrentId] = useState(null);
+  const first = events[0];
+  const title = first.prebookDraft?.title || first.name;
+  const sent = first.prebookDraft?._count?.events ?? events.length;
+  const index = events.findIndex((e) => e.id === currentId);
+  const current = index >= 0 ? events[index] : null;
+  const dates = `${events.length} date${events.length === 1 ? '' : 's'}`;
+
+  // After a decision the date usually leaves this list: move on to the next date of the same request
+  const reviewed = (message) => {
+    const next = events[index + 1] || events[index - 1];
+    setCurrentId(next ? next.id : null);
+    onReviewed(message);
+  };
+
+  return (
+    <div className="tl-eva-group">
+      <article className="tl-eva-card">
+        <div className="tl-eva-top">
+          <div className="tl-eva-top-copy">
+            <div className="tl-eva-tags">
+              <span className="tl-eva-tag is-outline">Prebooking request</span>
+              <span className="tl-eva-tag is-amber">{dates}</span>
+            </div>
+            <h2>{title}</h2>
+            <p className="tl-eva-cat"><Tag className="w-4 h-4" aria-hidden="true" /> {categoryName(first.type, first.categoryLabel)}</p>
+            <p className="tl-eva-company"><Building2 className="w-4 h-4" aria-hidden="true" /> {first.company?.companyName}</p>
+          </div>
+          <div className="tl-eva-photo" aria-hidden="true">
+            <img src={getEventVisual(first).image} alt="" loading="lazy" onError={(e) => e.currentTarget.remove()} />
+          </div>
+        </div>
+        <p className="tl-eva-group-count">
+          <CalendarDays className="w-5 h-5" aria-hidden="true" />
+          <span><b>{dates}</b> prebooked for this event in this list{sent > events.length ? ` (${sent} sent from this prebooking in all)` : ''}.</span>
+        </p>
+        {!open ? (
+          <button type="button" className="tl-eva-preview" onClick={() => setOpen(true)} aria-expanded="false">
+            <CalendarClock className="w-5 h-5" aria-hidden="true" /> <span>Open request</span>
+            <ChevronRight className="w-5 h-5" aria-hidden="true" />
+          </button>
+        ) : (
+          <>
+            <ol className="tl-eva-dates" aria-label={`Dates in ${title}`}>
+              {events.map((e, i) => {
+                const st = requestStatus(e);
+                return (
+                  <li key={e.id}>
+                    <button type="button" className="tl-eva-date" aria-pressed={e.id === currentId} onClick={() => setCurrentId(e.id === currentId ? null : e.id)}>
+                      <span className="tl-eva-date-n">Date {i + 1}</span>
+                      <span className="tl-eva-date-main">
+                        <b>{day(e.startsAt || e.date)}{formatEventTime(e.time) ? ` · ${formatEventTime(e.time)}` : ''}</b>
+                        <small>{e.name !== title ? `${e.name} · ` : ''}{e.venue}</small>
+                      </span>
+                      <span className="tl-eva-date-tags">
+                        <span className={`tl-eva-tag is-${st.tone}`}>{st.label}</span>
+                        <span className="tl-eva-tag is-outline">{KIND_TAG[kindOf(e)]}</span>
+                      </span>
+                      <ChevronRight className="w-5 h-5" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="tl-eva-hint" style={{ margin: '12px 0 0' }}>Open a date to review it. Each date is approved, rejected or asked about on its own.</p>
+            <button type="button" className="tl-aov-pill" style={{ marginTop: 12 }} onClick={() => { setOpen(false); setCurrentId(null); }}>Close request</button>
+          </>
+        )}
+      </article>
+
+      {open && current && (
+        <div className="tl-eva-group-current">
+          <div className="tl-eva-group-nav">
+            <button type="button" className="tl-aov-pill" disabled={index === 0} onClick={() => setCurrentId(events[index - 1].id)}>Previous date</button>
+            <span>Date {index + 1} of {events.length}</span>
+            <button type="button" className="tl-aov-pill" disabled={index === events.length - 1} onClick={() => setCurrentId(events[index + 1].id)}>Next date</button>
+          </div>
+          <ReviewCard key={current.id} event={current} onReviewed={reviewed} />
+        </div>
+      )}
     </div>
   );
 }
@@ -331,6 +459,24 @@ export default function AdminEventApprovals() {
     if (focusId) return events.filter((ev) => ev.id === focusId);
     return isEvents && type !== 'ALL' ? events.filter((ev) => kindOf(ev) === type) : events;
   }, [events, type, isEvents, focusId]);
+  // Prebooked dates from the same prebooking form one request (dates in order); other events stay one card each.
+  // Opened on one event (?event=), its card shows directly.
+  const items = useMemo(() => {
+    const out = [];
+    const groups = new Map();
+    shown.forEach((ev) => {
+      if (!ev.prebookDraftId || focusId || type === 'PROMOTIONS') { out.push({ key: ev.id, event: ev }); return; }
+      let group = groups.get(ev.prebookDraftId);
+      if (!group) {
+        group = { key: `prebook-${ev.prebookDraftId}`, events: [] };
+        groups.set(ev.prebookDraftId, group);
+        out.push(group);
+      }
+      group.events.push(ev);
+    });
+    groups.forEach((g) => g.events.sort((a, b) => new Date(a.startsAt || a.date) - new Date(b.startsAt || b.date)));
+    return out;
+  }, [shown, focusId, type]);
   const shownChanges = useMemo(() => (focusId ? changes.filter((c) => (c.event?.id || c.eventId) === focusId) : changes), [changes, focusId]);
   const focused = Boolean(focusId) && !QUEUES.includes(type);
   const focusName = shown[0]?.name || shownChanges[0]?.event?.name;
@@ -427,9 +573,11 @@ export default function AdminEventApprovals() {
         </div>
       ) : (
         <div className="tl-eva-list">
-          {shown.map((ev) => (type === 'PROMOTIONS'
-            ? <PromotionReviewCard key={ev.id} event={ev} onReviewed={reviewed} />
-            : <ReviewCard key={ev.id} event={ev} onReviewed={reviewed} />))}
+          {items.map((it) => (type === 'PROMOTIONS'
+            ? <PromotionReviewCard key={it.key} event={it.event} onReviewed={reviewed} />
+            : it.events
+              ? <PrebookRequest key={it.key} events={it.events} onReviewed={reviewed} />
+              : <ReviewCard key={it.key} event={it.event} onReviewed={reviewed} />))}
         </div>
       )}
 

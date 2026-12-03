@@ -185,6 +185,8 @@ export const listEventsForReview = async (req, res) => {
         tiers: { orderBy: { price: 'asc' }, select: { id: true, name: true, price: true, totalQuantity: true } },
         _count: { select: { seats: true } },
         reviewMessages: MESSAGES,
+        // Prebooked dates are listed together as one request per prebooking (all dates sent from that form)
+        prebookDraft: { select: { id: true, title: true, _count: { select: { events: true } } } },
       },
       orderBy: status === 'PENDING_APPROVAL' || status === 'WAITING_ORGANIZER' ? { submittedAt: 'asc' } : { reviewedAt: 'desc' },
       take: 100,
