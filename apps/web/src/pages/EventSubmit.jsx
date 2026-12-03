@@ -31,7 +31,7 @@ const CheckRow = ({ ok, title, text, fix }) => (
 );
 
 /**
- * Step 5 of event setup: preview everything attendees will see, check it is complete, and send it to
+ * Step 5 of event setup: review everything attendees will see, check it is complete, and send it to
  * TicketLedger admins for approval. Also shows the review outcome (pending, approved, or the admin's
  * comment on a rejection) and lets a rejected event be resubmitted.
  */
@@ -325,11 +325,14 @@ export default function EventSubmit() {
                     : 'No seating plan saved yet.'}
               </p>
             </div>
-            <div className="tl-rv-preview-actions">
-              <a href={`/events/${event.id}`} target="_blank" rel="noreferrer" className="tl-wz-btn">
-                <Eye className="w-4 h-4" /> Open full event page preview
-              </a>
-            </div>
+            {/* The public page exists only once the event is listed; before that there is nothing to open */}
+            {['PUBLISHED', 'PAUSED'].includes(status) && !event.isHidden && !(reservedDate && launch !== 'APPROVED') && (
+              <div className="tl-rv-preview-actions">
+                <a href={`/events/${event.id}`} target="_blank" rel="noreferrer" className="tl-wz-btn">
+                  <Eye className="w-4 h-4" /> Open the event page
+                </a>
+              </div>
+            )}
           </section>
 
           {event.reviewMessages?.length > 0 && (
