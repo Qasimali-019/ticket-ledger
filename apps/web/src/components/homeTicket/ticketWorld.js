@@ -9,7 +9,7 @@ import { buildTicket, canvasTex, drawQr, qrCardTexture, splitCaps, TICKET, TICKE
  *
  *   stadium  the backdrop of the first screens: stands full of phone lights, sweeping floodlight beams, haze,
  *            and one floodlight the visitor aims with the pointer (it brightens the stands where it points)
- *   intro    two hands hold a ticket with an empty QR slot; scrolling tears it in half, a QR code appears in
+ *   intro    two hands hold a ticket with an empty QR slot; past a point the tear plays in one go: a QR code appears in
  *            the gap, the halves are carried away, and the QR flies onto the hero ticket's stub
  *   hero     the ticket (now with its QR) floats beside the headline, spins through the statement lines and
  *            settles into the centre tile of the bento grid
@@ -168,7 +168,7 @@ function miniTexture() {
 
 const vgrad = (top, bottom) => canvasTex(4, 256, (g, W, H) => { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, top); gr.addColorStop(1, bottom); g.fillStyle = gr; g.fillRect(0, 0, W, H); });
 
-export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneRect } = {}) {
+export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneRect, onTear } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const phone = window.matchMedia('(max-width: 767px)').matches;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.5 : 2));
@@ -517,6 +517,8 @@ export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneR
     if (slow > 0.75) { renderer.setPixelRatio(Math.max(1, renderer.getPixelRatio() - 0.5)); slow = 0; size(); }
   };
   let flipAng = 0;
+  // The tear plays in one go (by time, not scroll) once the hands have a grip; scrolling back puts it together again
+  let tearT = reduce ? 1 : 0, torn = false;
   let raf = 0, running = true, last = performance.now();
   const t0 = last;
 
@@ -564,12 +566,15 @@ export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneR
     // it tears in two → a QR code pops out of the gap → the hands carry the halves away → the hero ticket
     // appears and the QR flies onto its stub
     const zoom = smooth(0.02, 0.14, pRaw), zE = 1 - Math.pow(1 - zoom, 3);
-    const enter = smooth(0.03, 0.12, p), grip = smooth(0.1, 0.16, p), tense = smooth(0.15, 0.22, p) * (1 - smooth(0.22, 0.4, p));
-    const open = smooth(0.22, 0.4, p), away = smooth(0.42, 0.6, p);
+    const enter = smooth(0.02, 0.12, p), grip = smooth(0.1, 0.18, p);
+    tearT = reduce ? 1 : clamp01(tearT + (p >= 0.2 ? dt : -dt * 1.5) / 1.4);
+    if ((tearT >= 0.3) !== torn) { torn = !torn; onTear?.(torn); }
+    const tense = smooth(0, 0.15, tearT) * (1 - smooth(0.15, 0.4, tearT));
+    const open = smooth(0.15, 0.5, tearT), away = smooth(0.58, 1, tearT);
     const born = smooth(0.022, 0.04, pRaw); // the small tickets have gathered in the middle: one ticket appears
     rip.visible = born > 0.001 && away < 0.999;
     if (rip.visible) {
-      const whole = p < 0.22;
+      const whole = tearT < 0.15;
       intact.visible = whole; leftPivot.children[0].visible = rightPivot.children[0].visible = !whole; // the hands stay
       const shakeR = Math.sin(t * 40) * tense * 0.03;
       intact.rotation.z = whole ? Math.sin(t * 40) * tense * 0.01 : 0;
@@ -588,24 +593,23 @@ export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneR
       const vh = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), pxW = vh / (host.clientHeight || window.innerHeight);
       rip.position.set(0, mix(-0.05 * vh, phone ? 0.2 : 0, zE), mix(0, 0, zE) + tilt * 1.5);
       rip.scale.setScalar(Math.max(0.0001, mix((330 * pxW) / TICKET.w, ripScale, zE) * easeOutBack(born)));
-      const bp = bits.geometry.attributes.position, bT = clamp01((p - 0.23) / 0.3);
+      const bp = bits.geometry.attributes.position, bT = clamp01((tearT - 0.17) / 0.6);
       bits.visible = bT > 0 && bT < 1; bits.material.opacity = 1 - bT;
       if (bits.visible) bitSeed.forEach(([x, y, vz, vx, vy], i) => bp.setXYZ(i, (tb[0] + x) * ripScale + vx * bT * (i % 2 ? 1 : -1), y * ripScale + vy * bT - 3 * bT * bT, vz * bT));
       bp.needsUpdate = true;
     } else bits.visible = false;
     const ep = embers.geometry.attributes.position;
-    embers.material.opacity = (1 - smooth(0.6, 0.85, p)) * 0.8;
+    embers.material.opacity = (1 - smooth(0.45, 0.65, p)) * 0.8;
     embers.visible = embers.material.opacity > 0.01;
     if (embers.visible) emberSeed.forEach(([x, y, z, spd], i) => ep.setXYZ(i, x + Math.sin(t * spd + i) * 0.2, ((y + t * spd) % 8) - 4, z));
     ep.needsUpdate = true;
-    const sp = sparks.geometry.attributes.position, sT = clamp01((p - 0.24) / 0.3);
+    const sp = sparks.geometry.attributes.position, sT = clamp01((tearT - 0.2) / 0.6);
     sparks.visible = sT > 0 && sT < 1; sparks.material.opacity = 1 - sT;
     if (sparks.visible) sparkSeed.forEach(([x, y, z, vx, vy, vz], i) => sp.setXYZ(i, tb[0] * ripScale + x * 0.2 + vx * sT * 0.7, y * 0.3 + vy * sT * 0.7 - 3 * sT * sT, 0.3 + vz * sT * 0.5));
     sp.needsUpdate = true;
-    const assembled = p >= 0.5;
 
     // Hero ticket: appears as the halves leave, spins through the lines, settles into the bento
-    hs *= easeOutBack(smooth(0.5, 0.66, p));
+    hs *= easeOutBack(Math.min(smooth(0.26, 0.4, p), smooth(0.5, 1, tearT)));
     const toCentre = smooth(0, 0.35, cur.lines);
     hx = mix(hx, 0, toCentre); hy = mix(hy, 0, toCentre); hs *= mix(1, phone ? 0.85 : 0.82, toCentre);
     const rect = getCoreRect?.();
@@ -619,26 +623,16 @@ export function createTicketWorld(host, { reduce = false, getCoreRect, getPhoneR
     if (sh > 0.002) hs = 0; // the shattering ticket takes over (and the hero ticket does not come back)
     heroRig.position.set(hx, hy + Math.sin(t * 1.2) * 0.05, 0);
     heroRig.scale.setScalar(Math.max(0.0001, hs));
-    // On the hero screen the ticket turns over in a sequence: front (3 s) → turn → the event on its back (3 s) → turn back
-    // One more scroll on the hero screen turns the ticket over to the event on its back (and scrolling up turns it
-    // back); it turns to the front again as the statement lines start
-    // Extra scroll on the hero screen: the ticket turns over and moves to the bottom-right corner (the event on its
-    // back, "Coming up"); the next scroll turns it back to its front and returns it, all before the hero ends
-    const showBack = reduce || cur.lines > 0.002 ? 0 : smooth(0.78, 0.86, p) * (1 - smooth(0.91, 0.98, p));
+    // One more scroll on the hero screen turns the ticket over where it floats, to the event on its back ("Coming
+    // up"); the next scroll turns it back to its front, all before the hero ends
+    const showBack = reduce || cur.lines > 0.002 ? 0 : smooth(0.66, 0.74, p) * (1 - smooth(0.86, 0.94, p));
     flipAng = Math.PI * showBack;
     hero.material[2] = showBack > 0.001 ? heroEventBack : heroLogoBack; // the event only on the hero flip
-    if (showBack > 0 && cur.lines < 0.001) {
-      const vw = window.innerWidth, vh = window.innerHeight;
-      const wide = Math.min(phone ? vw * 0.8 : 420, vw * 0.8);
-      const c = screenToWorld(phone ? vw / 2 : vw - wide / 2 - 64, phone ? vh - wide * 0.28 - 40 : vh - wide * 0.28 - 56);
-      hx = mix(hx, c.x, showBack); hy = mix(hy, c.y, showBack); hs = mix(hs, (wide * c.unit) / TICKET.w, showBack);
-      heroRig.position.set(hx, hy + Math.sin(t * 1.2) * 0.05, 0); heroRig.scale.setScalar(Math.max(0.0001, hs));
-    }
     heroRig.rotation.set(heroRx, ry + flipAng, 0.05 + Math.sin(flipAng) * 0.08);
     heroRig.visible = hs > 0.002;
 
     // The QR: pops out of the tear, then flies onto the hero ticket's stub and rides along with it
-    const qrIn = easeOutBack(smooth(0.26, 0.42, p)), fly = smooth(0.6, 0.76, p), fe = fly * fly * (3 - 2 * fly);
+    const qrIn = easeOutBack(smooth(0.25, 0.55, tearT)), fly = smooth(0.34, 0.5, p) * smooth(0.6, 1, tearT), fe = fly * fly * (3 - 2 * fly);
     qrStart.p.set(tb[0] * ripScale, phone ? 0.2 : 0, 0.4);
     qrStart.q.setFromEuler(e1.set(Math.sin(t * 1.3) * 0.12, Math.sin(t * 0.9) * 0.4, Math.sin(t * 0.7) * 0.06));
     qrStart.s.set(1, 1, 1).multiplyScalar(Math.max(0.0001, qrIn * 0.75 * ripScale));

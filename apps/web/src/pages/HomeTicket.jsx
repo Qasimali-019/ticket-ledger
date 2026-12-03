@@ -29,6 +29,10 @@ const CITY_PINS = {
 
 const LINES_LEFT = ['Made for the nights', 'you’ll talk about.'];
 const LINES_RIGHT = ['Seats you can trust.', 'Tickets you own.'];
+// Left of the ticket while the hero scrolls away and the statement lines come in
+const LEAD_IN = ['Floodlit finals.', 'Qawwali till late.', 'Encores that shake the stands.'];
+// Beside the ball of tickets, one line per stretch of scroll, until the vortex takes over
+const BALL_LINES = ['Every seat, one record.', 'Every scan, checked.', 'Every resale, capped.', 'Every ticket, real.'];
 const TUNNEL_WORDS = ['FIND', 'BOOK', 'OWN'];
 const FRAMES = 9; // nested frames of the closing tunnel
 // The first screen: a big statement with ticket stubs scattered across it (each one a way into the app)
@@ -209,7 +213,7 @@ export default function HomeTicket() {
     import('../components/homeTicket/ticketWorld').then(({ createTicketWorld }) => {
       if (disposed) return;
       try {
-        world = createTicketWorld(host, { reduce, getCoreRect: () => coreRef.current?.getBoundingClientRect(), getPhoneRect: () => phoneRef.current?.getBoundingClientRect() });
+        world = createTicketWorld(host, { reduce, getCoreRect: () => coreRef.current?.getBoundingClientRect(), getPhoneRect: () => phoneRef.current?.getBoundingClientRect(), onTear: (torn) => root.classList.toggle('is-torn', torn) });
         worldRef.current = world;
         setWorldReady(true);
       } catch (e) {
@@ -229,6 +233,8 @@ export default function HomeTicket() {
       const pin = (trigger, name, cssVar) => ScrollTrigger.create({ trigger, start: 'top top', end: 'bottom bottom', onUpdate: set(name, cssVar), onRefresh: set(name, cssVar), onToggle: set(name, cssVar) });
       const view = (trigger, name, cssVar) => ScrollTrigger.create({ trigger, start: 'top bottom', end: 'bottom top', onUpdate: set(name, cssVar), onRefresh: set(name, cssVar) });
       pin('.tl-ht-intro', 'intro', '--ht-intro');
+      // The statement section on its way up (before it pins): reveals the lead-in lines beside the ticket
+      ScrollTrigger.create({ trigger: '.tl-ht-lines', start: 'top bottom', end: 'top top', onUpdate: (self) => self.trigger.style.setProperty('--ht-linesin', self.progress.toFixed(4)), onRefresh: (self) => self.trigger.style.setProperty('--ht-linesin', self.progress.toFixed(4)) });
       pin('.tl-ht-lines', 'lines', '--ht-lines');
       view('.tl-ht-bento', 'bento');
       pin('.tl-ht-shatter', 'shatter', '--ht-shatter');
@@ -304,6 +310,10 @@ export default function HomeTicket() {
               <p className="tl-ht-splash-hint" aria-hidden="true">Scroll</p>
             </div>
             <p className="tl-ht-intro-tag" aria-hidden="true">{'// Tear it. It’s yours.'}</p>
+            <p className="tl-ht-tear-cap" aria-hidden="true">
+              <span className="tl-ht-tear-cap-a">Every ticket starts <em>whole.</em></span>
+              <span className="tl-ht-tear-cap-b">One tear. One QR. <em>Yours alone.</em></span>
+            </p>
             <p className="tl-ht-light-hint" aria-hidden="true">Move your mouse to aim the floodlight</p>
             <div className="tl-ht-hero">
               <div className="tl-ht-hero-copy">
@@ -319,6 +329,10 @@ export default function HomeTicket() {
         {/* ---------- Statement lines around the spinning ticket ---------- */}
         <section className="tl-ht-lines" aria-label={`${LINES_LEFT.join(' ')} ${LINES_RIGHT.join(' ')}`}>
           <div className="tl-ht-stage tl-ht-lines-stage" aria-hidden="true">
+            <div className="tl-ht-leadin">
+              <p className="tl-ht-leadin-kicker">{'// Keep scrolling'}</p>
+              {LEAD_IN.map((l, i) => <span key={l} className="tl-ht-leadin-line"><span style={{ '--d': 0.15 + i * 0.18 }}>{l}</span></span>)}
+            </div>
             <p className="tl-ht-side tl-ht-side--l">{LINES_LEFT.map((l, i) => <span key={l} className="tl-ht-mask"><span style={{ '--d': i * 0.18 }}>{l}</span></span>)}</p>
             <p className="tl-ht-side tl-ht-side--r">{LINES_RIGHT.map((l, i) => <span key={l} className="tl-ht-mask"><span style={{ '--d': 0.36 + i * 0.18 }}>{l}</span></span>)}</p>
           </div>
@@ -410,6 +424,7 @@ export default function HomeTicket() {
           <div className="tl-ht-stage tl-ht-shatter-stage" aria-hidden="true">
             <p className="tl-ht-rip-kicker">Every ticket on the ledger</p>
             <p className="tl-ht-rip-text">Thousands of tickets. <em>Zero fakes.</em></p>
+            <p className="tl-ht-ball-lines">{BALL_LINES.map((l, i) => <span key={l} className="tl-ht-ball-line"><span style={{ '--d': 0.4 + i * 0.13 }}>{l}</span></span>)}</p>
           </div>
         </section>
 
