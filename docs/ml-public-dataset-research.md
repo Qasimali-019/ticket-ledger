@@ -1,6 +1,6 @@
 # Real-world datasets for the 8 ML models: research and experiments
 
-Status: 2026-12-03. Goal agreed with the team: for **every** model, look for a real, openly licensed dataset, check
+Status: 2026-12-03 (final for this round). Goal agreed with the team: for **every** model, look for a real, openly licensed dataset, check
 its features and labels, adapt it to the model's task and train / evaluate wherever it fits. Document the models with
 no suitable dataset.
 
@@ -25,8 +25,8 @@ no suitable dataset.
 | 3b | Attendance, context only | Medical appointments no-show, Mendeley (CC BY 4.0) | appointment → no-show | AUC 0.49: no signal without lead time or person history | **Done**: negative result |
 | 4 | Demand at sales open (48 h) | Hotel booking demand (CC BY 4.0) | night's total bookings, predicted 120 days ahead | WAPE 0.26 vs 0.32 (same-weekday average) | **Done** (new, weak analogue) |
 | 5 | Demand after publication (next 24 h) | Hotel booking demand (CC BY 4.0) | bookings in next 24 h / 7 days from sales so far | 24 h: 1.38 vs 1.31 (too sparse); 7 days: **0.79 vs 0.93** | **Done** (new) |
-| 6 | Crowd flow | MTA hourly subway entries at stadium stations (NY Open Data) **+ game start times** | entries per hour around the start | Ridership fetched (52,500 station-hours). **Start times blocked** | **Waiting for a decision** |
-| 7 | Abandonment (session) | OTTO train split (CC BY 4.0): clicks, carts, orders | **cart-level analogue only**: cart add → item / any order within 24 h, item within 7 days | code ready, tested on dummy data | **Waiting: Kaggle token in this session** |
+| 6 | Crowd flow | MTA hourly subway entries at stadium stations (NY Open Data) **+ game start times** | entries per hour around the start | Ridership fetched (52,500 station-hours); no usable start times | **Not run: stays synthetic** (documented) |
+| 7 | Abandonment (session) | OTTO train split (CC BY 4.0): clicks, carts, orders | **cart-level analogue only**: cart add → item / any order within 24 h, item within 7 days | AUC 0.70 vs rule 0.59; top-10% abandon share 0.92 vs 0.76; calibration error 0.007 | **Done** (new) |
 | 8 | Abandoned checkout (at start) | OTTO (CC BY 4.0) | **cannot be labelled**: OTTO has no checkout-start event; covered only by the same cart-level analogue | – | **Documented limitation** |
 
 ## Per model
@@ -78,8 +78,8 @@ already finished (like an event's type, date and the organizer's past events). 1
 **WAPE 0.26 vs 0.32** for the same-weekday average. A weak analogue (two hotels, one market).
 Report: `hotel_demand_open.md`.
 
-A better analogue was prepared: MLB games 2022–2024 with real attendance (≈7,000 events, from ESPN's public
-schedule API). It is not fetched: see "Decisions needed".
+A closer analogue was considered: MLB games 2022–2024 with real attendance (≈7,000 events, ESPN's public schedule
+API). Not used: ESPN refuses the fetch script, and no other source was pursued within the deadline.
 
 ### 5. Demand after publication (next 24 h)
 Same hotel data as booking curves: at points while a night is on sale (every 7 days, up to 120 days before), predict
@@ -97,7 +97,10 @@ Over 7 days the sales-so-far signal clearly helps. Report: `hotel_demand_next.md
 No public gate-scan data exists. The closest real arrival data: **MTA hourly subway entries** at 161 St–Yankee Stadium
 and Mets–Willets Point, 2022–2024 (fetched: 52,500 station-hours, NY Open Data). Joined with game start times, these
 give real arrival curves around an event start (hourly, not per 5 minutes; station entries include non-fans).
-The start times are the missing piece; see "Decisions needed".
+**Not run.** No source of event start times was reachable: MLB's schedule API is refused by this network's DNS,
+ESPN's public API refuses the fetch script (HTTP 403) and Retrosheet is unreachable. Without start times the hourly
+entries cannot be labelled relative to an event, so crowd flow stays on the synthetic v0 data. The ridership data and
+its fetch code are kept, so the experiment can be added later from a schedule file (date, start time, venue).
 
 ### 7 and 8. Abandonment (session) and abandoned checkout (at checkout start)
 **OTTO** (CC BY 4.0): a German webshop, 12.9 M users' complete activity over 4 weeks (train split), with three event
@@ -120,25 +123,38 @@ users, 11 M events), streamed so only sampled lines are parsed. Week 1 only buil
 week 3 calibrates, week 4 tests, so no row's outcome is part of its own item features. Features are what is known at
 the cart add: the user's earlier clicks, carts and orders, recent activity, clicks on the item, time since the last
 event, and the item's week-1 popularity and order rate.
+
+**Results** (644,989 users, 10.8 M events, 844,997 cart adds over 28 days; report `otto_cart_abandonment.md`):
+
+| Label (1 = abandoned) | Test carts | Abandon rate | Model AUC | Rule AUC | Top-10% abandon share (model / rule) | Brier (base rate) | Calibration error |
+|---|---|---|---|---|---|---|---|
+| Item not ordered within 24 h | 170,113 | 71.8% | **0.704** | 0.592 | 0.92 / 0.76 | 0.181 (0.203) | 0.007 |
+| No order at all within 24 h | 170,113 | 60.5% | **0.694** | 0.607 | 0.84 / 0.66 | 0.213 (0.240) | 0.011 |
+| Item not ordered within 7 days | 210,823 | 68.7% | **0.687** | 0.582 | 0.89 / 0.72 | 0.195 (0.216) | 0.010 |
+
+Rule: the user has no earlier order and did not click the item before adding it. The 7-day label is tested on
+week 3 (no week-4 cart has 7 days of future). Most carts here are abandoned (61–72%), so the useful part is the
+ranking: the top 10% of scores are 92% abandoned carts, against 76% for the rule; calibrated probabilities beat the
+base rate (lower Brier).
 Rejected: Retailrocket (Kaggle, license not confirmed), Coveo SIGIR 2021 (research agreement), Zenodo "Fashion
 E-Commerce Customer Churn" (CC BY 4.0 but synthetic: generated names and e-mail domains), Kaggle synthetic shops.
 
-## Decisions needed
+## Reproducing
 
-1. **Kaggle token for OTTO (model 7; model 8 has no valid label).** The fetch script uses the official `kaggle`
-   package (installed in the ml-service venv only), which reads `KAGGLE_API_TOKEN` (or `~/.kaggle/access_token`, or the
-   legacy `kaggle.json`); the script never reads or stores the token itself. Download: `python
-   scripts/fetch_public_datasets.py --only otto_recsys` (~11 GB, on the D: drive).
-2. **Game start times for crowd flow (and the better demand analogue).**
-   - MLB's own schedule API (`statsapi.mlb.com`) is refused by this network's DNS ("Query refused").
-   - ESPN's public schedule API refuses the fetch script (HTTP 403).
-   - Retrosheet is unreachable from this network.
-   Options: allow one of these (for example MLB's API through another DNS, or ESPN), or provide a schedule file
-   (game date, start time, venue), or keep crowd flow synthetic and document it.
+- OTTO needs a Kaggle API token. The fetch script uses the official `kaggle` package (installed in the ml-service
+  venv only), which reads `KAGGLE_API_TOKEN` (or `~/.kaggle/access_token`, or the legacy `kaggle.json`); the script
+  never reads or stores the token itself. `python scripts/fetch_public_datasets.py --only otto_recsys` downloads the
+  11.3 GB train file (1.86 GB transfer).
+- Everything else: `python scripts/fetch_public_datasets.py`, then `python -m ml.public_analogues all` and
+  `python -m ml.public_experiment`.
+
+## Not done (out of scope for this round)
+- **Crowd flow on real data:** needs event start times (see section 6).
+- **Checkout abandonment on real data:** no open dataset records checkout starts (see sections 7 and 8).
 
 ## Files
 - `apps/ml-service/scripts/fetch_public_datasets.py`: catalogue with license, citation and suitability of every
   dataset, including the rejected ones (`--list`).
 - `apps/ml-service/ml/public_experiment.py` (intent, card fraud), `apps/ml-service/ml/public_analogues.py` (bots,
-  hotel attendance, medical no-show, both hotel demand tasks).
+  hotel attendance, medical no-show, both hotel demand tasks, OTTO cart abandonment).
 - `apps/ml-service/reports/public/*.md|json`: one report per experiment.

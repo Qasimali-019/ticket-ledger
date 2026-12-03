@@ -105,7 +105,7 @@ CATALOGUE = {
     },
     "otto_recsys": {
         "title": "OTTO session dataset, train split (4 weeks of complete user activity: clicks, carts, orders)",
-        "url": "kaggle:otto/recsys-dataset/train.jsonl",
+        "url": "kaggle:otto/recsys-dataset/otto-recsys-train.jsonl",
         "page": "https://github.com/otto-de/recsys-dataset",
         "license": "CC BY 4.0 (dataset README, checked 2026-12-03); code MIT",
         "citation": "Philipp Normann, Sophie Baumeister & Timo Wilm (2023). OTTO Recommender Systems Dataset. https://github.com/otto-de/recsys-dataset",
@@ -116,7 +116,7 @@ CATALOGUE = {
                        "split is used because the test split is the following week (sessions overlapping it were trimmed from "
                        "train, so carts too close to the end have no observable outcome and are dropped). Experiments only.",
         # ~11 GB unzipped: not fetched by default (python scripts/fetch_public_datasets.py --only otto_recsys)
-        "files": ["train.jsonl"], "fetch": False, "format": "kaggle", "kaggle": {"dataset": "otto/recsys-dataset", "file": "train.jsonl"},
+        "files": ["otto-recsys-train.jsonl"], "fetch": False, "format": "kaggle", "kaggle": {"dataset": "otto/recsys-dataset", "file": "otto-recsys-train.jsonl"},
     },
     "mta_stadium_ridership": {
         "title": "MTA Subway Hourly Ridership 2020-2024, stadium stations (161 St-Yankee Stadium, Mets-Willets Point)",

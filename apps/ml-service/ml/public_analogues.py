@@ -383,7 +383,7 @@ def _otto_rows(users, t0, t_end):
 
 def run_otto_cart_abandonment(seed=0, every=20):
     man, d = _load("otto_recsys")
-    users = _otto_sample(os.path.join(d, "train.jsonl"), every=every)
+    users = _otto_sample(os.path.join(d, "otto-recsys-train.jsonl"), every=every)
     all_ts = np.concatenate([u[1] for u in users])
     t0, t_end = int(all_ts.min()), int(all_ts.max())
     df = _otto_rows(users, t0, t_end)
@@ -428,7 +428,9 @@ def run_otto_cart_abandonment(seed=0, every=20):
         m = r["model"]
         L.append(f"| {names[label]} | {r['rows']['test']:,} | {r['abandon_rate']['test']:.1%} | {m['auc']} | {m['average_precision']} | {m['top10_share']} | "
                  f"{m['brier']} ({m['brier_base_rate']}) | {m['calibration_error_ece']} | {r['rule']['auc']} |")
-    L += ["", "Rule: no earlier order by this user, and the item was not clicked before the cart add.", "",
+    L += ["", "Rule: no earlier order by this user, and the item was not clicked before the cart add.",
+          "The 7-day label needs 7 days of future, so no week-4 cart qualifies: it trains on days 7-10, calibrates on days "
+          "11-13 and tests on week 3 (days 14-20).", "",
           "**Limits.** OTTO records clicks, carts and orders only. There is no checkout-start, payment or cart-removal event, so the "
           "app's two abandonment labels (abandoned after starting checkout; abandoned checkout at its start) cannot be built: this is "
           "the cart-level analogue for both. Orders of items carted before the data period have no cart; carts removed from the "
