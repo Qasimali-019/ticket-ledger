@@ -1,0 +1,78 @@
+{
+  "model": "Fraud (automated buyers)",
+  "task": "clf",
+  "real_source": {
+    "title": "Web robot detection - Server logs (labelled sessions with features)",
+    "license": "CC BY 4.0 (Zenodo record metadata, checked 2026-12-03)",
+    "citation": "Lagopoulos, A. & Tsoumakas, G. (2019). Web robot detection - Server logs [Data set]. Zenodo. https://doi.org/10.5281/zenodo.3477932"
+  },
+  "synthetic_file": "fraud_purchases.csv",
+  "labels": {
+    "synthetic": "is_fraud (bot and scalper checkouts, as a reviewer would decide)",
+    "real": "ROBOT (bot web session)"
+  },
+  "shared_features": [
+    {
+      "feature": "rate_per_min",
+      "synthetic": "clicks_per_minute",
+      "real": "NUMBER_OF_REQUESTS / TOTAL_DURATION x 60"
+    },
+    {
+      "feature": "duration_s",
+      "synthetic": "checkout_duration_seconds",
+      "real": "TOTAL_DURATION"
+    },
+    {
+      "feature": "night",
+      "synthetic": "ts hour 00-05",
+      "real": "NIGHT share >= 0.5"
+    }
+  ],
+  "not_mapped": "synthetic: account links, order history, payment failures, seat attempts; real: page types, HTTP codes, content features",
+  "rows": {
+    "synthetic_train": 41200,
+    "synthetic_calibration": 10300,
+    "synthetic_total": 51500,
+    "real_train": 40410,
+    "real_calibration": 13471,
+    "real_test": 13471
+  },
+  "test": {
+    "rows": 13471,
+    "positive_rate": 0.2004,
+    "positive": "fraud / bot"
+  },
+  "cases": {
+    "1_synthetic_only": {
+      "auc": 0.644,
+      "accuracy": 0.6923,
+      "accuracy_always_majority": 0.7996,
+      "balanced_accuracy": 0.6967,
+      "brier": 0.22608,
+      "top10_share": 0.1851
+    },
+    "2_real_only": {
+      "auc": 0.9155,
+      "accuracy": 0.8537,
+      "accuracy_always_majority": 0.7996,
+      "balanced_accuracy": 0.844,
+      "brier": 0.08979,
+      "top10_share": 0.7263
+    },
+    "3_combined": {
+      "auc": 0.9087,
+      "accuracy": 0.849,
+      "accuracy_always_majority": 0.7996,
+      "balanced_accuracy": 0.8384,
+      "brier": 0.09299,
+      "top10_share": 0.7109
+    }
+  },
+  "v0_synthetic_reference": {
+    "measure": "share of flagged orders that are fraud (precision)",
+    "higher_is_better": true,
+    "model": 0.877,
+    "baseline": 0.9938,
+    "status": "REJECTED"
+  }
+}

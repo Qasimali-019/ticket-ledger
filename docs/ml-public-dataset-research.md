@@ -6,7 +6,8 @@ no suitable dataset.
 
 **Rules for all of this work**
 - These are **experiments, separate from production.** Public data is data-source class `PUBLIC`: `ml.train` refuses
-  it, nothing here is registered, promoted, compared with app models or used by the app.
+  it, nothing here is registered, promoted or used by the app. (The synthetic-vs-real comparison below trains its own
+  throw-away models; it does not touch the app's registered models.)
 - No dataset below is ticketing data from Pakistan (none exists openly). Results show whether the **method** and the
   **kind of signal** carry over to genuinely recorded behaviour, not how the TicketLedger models perform.
 - Raw files are git-ignored. Re-create them with `apps/ml-service/scripts/fetch_public_datasets.py` (each folder gets
@@ -139,6 +140,34 @@ base rate (lower Brier).
 Rejected: Retailrocket (Kaggle, license not confirmed), Coveo SIGIR 2021 (research agreement), Zenodo "Fashion
 E-Commerce Customer Churn" (CC BY 4.0 but synthetic: generated names and e-mail domains), Kaggle synthetic shops.
 
+## Synthetic vs real vs combined (2026-12-03)
+
+For the six models with a real dataset, the synthetic v0 file and the real dataset were mapped to the **same shared
+features and label**, and three models were trained: synthetic only, real only, and combined (each source given equal
+total weight). All three are tested on the **same held-out real test period**. Full report with the column mapping per
+model: `apps/ml-service/reports/public/comparison.md` (run `python -m ml.public_compare all`, about 3 minutes).
+
+| Model | Real test rows | Score | Synthetic only | Real only | Combined |
+|---|---|---|---|---|---|
+| Purchase intent | 4,725 | AUC | **0.67** | 0.60 | 0.60 |
+| Fraud (bots) | 13,471 | AUC | 0.64 | **0.92** | 0.91 |
+| Attendance (no-show) | 15,577 | AUC | 0.40 | 0.64 | **0.66** |
+| Abandonment (cart-level) | 170,113 | AUC | 0.55 | **0.62** | 0.60 |
+| Demand at sales open | 309 | WAPE (lower is better) | 0.33 | **0.30** | 0.32 |
+| Demand next 24 h | 7,128 | WAPE (lower is better) | 2.18 | **1.37** | 1.44 |
+
+What it shows:
+- The synthetic data carries real signal for intent (0.67, better than the small real training set of 7,056 sessions),
+  bots (0.64) and abandonment (0.55), and comes close on demand at sales open.
+- For attendance the synthetic patterns run the other way on real data (AUC below 0.5) for the shared features; adding
+  real rows fixes it, and combined is slightly best.
+- Where enough real rows exist, real-only wins; combining adds little. This supports the plan to retrain on genuine
+  TicketLedger data once it exists (`ML_GENUINE_FROM`).
+- Month was left out for intent: the real data covers one year, so the test months are never seen in training (with
+  month, real-only AUC fell from 0.63 to 0.54).
+- Only the shared features are used, so these scores are below the full-feature results in the table above.
+- Crowd flow and checkout abandonment (model 8) have no real comparison, for the reasons in sections 6 and 8.
+
 ## Reproducing
 
 - OTTO needs a Kaggle API token. The fetch script uses the official `kaggle` package (installed in the ml-service
@@ -157,4 +186,6 @@ E-Commerce Customer Churn" (CC BY 4.0 but synthetic: generated names and e-mail 
   dataset, including the rejected ones (`--list`).
 - `apps/ml-service/ml/public_experiment.py` (intent, card fraud), `apps/ml-service/ml/public_analogues.py` (bots,
   hotel attendance, medical no-show, both hotel demand tasks, OTTO cart abandonment).
+- `apps/ml-service/ml/public_compare.py`: synthetic vs real vs combined on shared features (reads the cached OTTO
+  cart rows `data/public/otto_recsys/cart_rows.csv`, written by `python -m ml.public_analogues otto_cart_abandonment`).
 - `apps/ml-service/reports/public/*.md|json`: one report per experiment.

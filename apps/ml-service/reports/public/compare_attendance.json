@@ -1,0 +1,103 @@
+{
+  "model": "Attendance (no-show)",
+  "task": "clf",
+  "real_source": {
+    "title": "Hotel booking demand datasets (two Portuguese hotels, arrivals Jul 2015 - Aug 2017)",
+    "license": "CC BY 4.0 (the Data in Brief article and its data; checked through Crossref 2026-12-03); copy served by TidyTuesday",
+    "citation": "Antonio, N., de Almeida, A. & Nunes, L. (2019). Hotel booking demand datasets. Data in Brief 22, 41-49. https://doi.org/10.1016/j.dib.2018.11.126"
+  },
+  "synthetic_file": "attendance_no_show.csv",
+  "labels": {
+    "synthetic": "1 - checked_in",
+    "real": "No-Show, or cancelled in the last day (hotel booking still active 24 h before arrival)"
+  },
+  "shared_features": [
+    {
+      "feature": "lead_days",
+      "synthetic": "days_before_event_purchased",
+      "real": "lead_time"
+    },
+    {
+      "feature": "weekday",
+      "synthetic": "day_of_week",
+      "real": "arrival weekday"
+    },
+    {
+      "feature": "month",
+      "synthetic": "event_start month",
+      "real": "arrival month"
+    },
+    {
+      "feature": "party",
+      "synthetic": "tickets_in_order",
+      "real": "adults + children + babies"
+    },
+    {
+      "feature": "price_rel",
+      "synthetic": "ticket_price_rel",
+      "real": "adr / hotel's median adr (training period)"
+    },
+    {
+      "feature": "prior_no_shows",
+      "synthetic": "customer_prior_no_shows",
+      "real": "previous_cancellations"
+    },
+    {
+      "feature": "prior_attended",
+      "synthetic": "customer_prior_attended",
+      "real": "previous_bookings_not_canceled"
+    },
+    {
+      "feature": "repeat",
+      "synthetic": "customer_prior_tickets > 0",
+      "real": "is_repeated_guest"
+    }
+  ],
+  "not_mapped": "synthetic: tier, start hour, transfers, event size; real: deposit, channel, special requests, meal",
+  "rows": {
+    "synthetic_train": 120000,
+    "synthetic_calibration": 30000,
+    "synthetic_total": 150000,
+    "real_train": 46730,
+    "real_calibration": 15577,
+    "real_test": 15577
+  },
+  "test": {
+    "rows": 15577,
+    "positive_rate": 0.0266,
+    "positive": "did not turn up"
+  },
+  "cases": {
+    "1_synthetic_only": {
+      "auc": 0.3966,
+      "accuracy": 0.9706,
+      "accuracy_always_majority": 0.9734,
+      "balanced_accuracy": 0.5009,
+      "brier": 0.04754,
+      "top10_share": 0.0256
+    },
+    "2_real_only": {
+      "auc": 0.6403,
+      "accuracy": 0.9734,
+      "accuracy_always_majority": 0.9734,
+      "balanced_accuracy": 0.5,
+      "brier": 0.0256,
+      "top10_share": 0.0648
+    },
+    "3_combined": {
+      "auc": 0.6628,
+      "accuracy": 0.9735,
+      "accuracy_always_majority": 0.9734,
+      "balanced_accuracy": 0.5012,
+      "brier": 0.02577,
+      "top10_share": 0.0617
+    }
+  },
+  "v0_synthetic_reference": {
+    "measure": "average error in people attending per event",
+    "higher_is_better": false,
+    "model": 428.39,
+    "baseline": 478.5691,
+    "status": "PASSED"
+  }
+}

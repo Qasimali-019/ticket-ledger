@@ -395,6 +395,8 @@ def run_otto_cart_abandonment(seed=0, every=20):
     df["item_clicks_w1"] = cnt["clicks"][df["aid"]]
     df["item_carts_w1"] = cnt["carts"][df["aid"]]
     df["item_order_rate_w1"] = (cnt["orders"][df["aid"]] + 1) / (cnt["carts"][df["aid"]] + 10)   # smoothed
+    # Cached for ml.public_compare (git-ignored, next to the raw file)
+    df.to_csv(os.path.join(d, "cart_rows.csv"), index=False)
     feats = ["hour", "weekday", "prior_clicks", "prior_carts", "prior_orders", "prior_order_batches", "days_active", "events_last_1h",
              "carts_last_1h", "carts_last_24h", "clicks_on_item", "item_carted_before", "secs_since_prev", "item_clicks_w1",
              "item_carts_w1", "item_order_rate_w1"]
