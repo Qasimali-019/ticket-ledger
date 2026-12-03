@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import prisma from './src/config/prisma.js';
-import { resaleFixture, PASSWORD } from './test_fixtures/resaleFixture.js';
+import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
 
 const BASE_URL = 'http://localhost:5000/api';
 
-// Its own upcoming event and ticket, and Customer B made in the database (test_fixtures/resaleFixture.js)
-const fixture = resaleFixture('Transfer Test Event');
+// Its own upcoming event and ticket, and Customer B made in the database (test_fixtures/eventFixture.js)
+const fixture = eventFixture('Transfer Test Event');
 
 test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', async (t) => {
   let customerAToken = null;

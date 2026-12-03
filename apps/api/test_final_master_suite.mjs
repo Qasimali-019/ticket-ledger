@@ -313,6 +313,8 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
     const orgData = await orgRes.json();
     assert.equal(orgRes.status, 200);
     assert.ok(orgData.data.metrics.totalRevenuePkr > 0);
-    assert.ok(orgData.data.attendancePrediction.rate >= 60);
+    // A percentage from real past check-ins (or the fixed rule while there are too few); it can be low on demo data
+    assert.ok(orgData.data.attendancePrediction.rate >= 0 && orgData.data.attendancePrediction.rate <= 100);
+    assert.ok(['HISTORY_TYPE', 'HISTORY_ALL', 'FIXED_RULE'].includes(orgData.data.attendancePrediction.basis));
   });
 });

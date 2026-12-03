@@ -303,8 +303,11 @@ test('MODULE 19 - Super Admin & Organizer Analytics Dashboard Integration Test S
 
       // Attendance prediction model
       assert.ok(json.data.attendancePrediction, 'Attendance prediction model must be present');
-      assert.ok(json.data.attendancePrediction.rate >= 60 && json.data.attendancePrediction.rate <= 100);
-      assert.ok(json.data.attendancePrediction.noShowRisk >= 0);
+      // A percentage: from real past check-ins once there are enough, else the fixed rule (attendanceBaseline.js)
+      const ap = json.data.attendancePrediction;
+      assert.ok(ap.rate >= 0 && ap.rate <= 100, `rate ${ap.rate} is a percentage`);
+      assert.ok(['HISTORY_TYPE', 'HISTORY_ALL', 'FIXED_RULE'].includes(ap.basis));
+      assert.equal(ap.noShowRisk, Math.round((100 - ap.rate) * 10) / 10);
 
       // Fraud feed
       assert.ok(Array.isArray(json.data.fraudFeed), 'Fraud feed must be an array');

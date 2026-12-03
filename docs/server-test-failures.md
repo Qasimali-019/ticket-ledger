@@ -10,6 +10,25 @@ external activity.
   of its tests fails, so the module tests are not separate causes.
 - **None is skipped or silenced.** No test was changed to pass by weakening it.
 
+## Update 2026-12-03: 30 failures left
+
+Same runner, fresh copy of the development database: **154 tests, 124 pass, 30 fail**. No new failure; 13 of the
+43 below are fixed: A3, A4 and A5 (10 subtests) and the 3 module tests above them (resale, transfer_resale,
+prelaunch_demand_forecast).
+- The tests now make their own data with `apps/api/test_fixtures/eventFixture.js` instead of depending on the
+  seed's dates or on what else is in the database: an upcoming event with a ticket (resale, transfer_resale), a
+  draft event (prelaunch_demand_forecast), and a customer created directly in the database (no sign-up, so no
+  OTP e-mail and no provider allow-list).
+- prelaunch_demand_forecast 7 now expects what the app does: saving prices keeps a draft a DRAFT (it goes on sale
+  only through admin approval).
+- admin_dashboard 14 and final_master_suite 11 had started failing on current demo data: they expected a
+  predicted attendance of at least 60%, but the rate now comes from real past check-ins (0.3% of 1,504 tickets on
+  the development data). They now check that it is a percentage with a known basis.
+- `src/seed.js` creates its events 14, 24 and 35 days from the day it runs.
+- New `test_gate_event_ended.mjs` (no server needed): scanning a ticket of an ended event gives RED EVENT_ENDED.
+
+Still failing (30): A1, A2, A6, A7, A8, A9, class B, and their module tests, as described below.
+
 ## Summary and reconciliation
 
 **43 = 33 failing tests + 10 module tests.**
@@ -85,9 +104,9 @@ The three that were "not yet explained" in the R0 report are now explained: A1 (
 |---|---|---|---|
 | A1 | abandoned_intent_dashboard 7, 8 | The reminders carry made-up discount codes (`RECOVER10`, `BATCH15`). Since commit `38db753` a reminder may only carry an **existing, active** code of that organization for that event, or a new personal code (`discountPercent`). The server answers 400: *"RECOVER10" is not an active discount code for this event*. Correct, deliberate behaviour (a reminder must never promise a code that does not work) | Create the code in the test first, or use `discountPercent` |
 | A2 | behavior_system 6 | Expects a numeric ML fraud score in the behaviour profile. Since Stage 4 hardening the profile shows the score as **unavailable** (an object explaining why) instead of a fake number | Assert the "unavailable" shape |
-| A3 | resale 2 (and 9, 10, which need that buyer) | Registers `buyer_…@ticketledger.pk`. Sign-up accepts only addresses from **known e-mail providers** (Gmail, Yahoo, Outlook, Hotmail, iCloud and others), so it returns 400 and the later steps have no buyer | Use a provider-domain address in the test |
-| A4 | transfer_resale 3 (and 5, 8, 9, 10, 12, which need that customer) | Same sign-up rule as A3 | Same as A3 |
-| A5 | prelaunch_demand_forecast 6 | Takes the event's tiers from the **public** event list, which omits sold-out tiers (the event has 4 tiers, the list shows 2). It changes those 2, and the cheapest untouched tier (500) stays first. Verified in-process on a copy. The pricing update itself works | Read the tiers from the organizer's view of the event. This investigation also found C1 |
+| A3 (fixed 2026-12-03) | resale 2 (and 9, 10, which need that buyer) | Registers `buyer_…@ticketledger.pk`. Sign-up accepts only addresses from **known e-mail providers** (Gmail, Yahoo, Outlook, Hotmail, iCloud and others), so it returns 400 and the later steps have no buyer | Use a provider-domain address in the test |
+| A4 (fixed 2026-12-03) | transfer_resale 3 (and 5, 8, 9, 10, 12, which need that customer) | Same sign-up rule as A3 | Same as A3 |
+| A5 (fixed 2026-12-03) | prelaunch_demand_forecast 6 | Takes the event's tiers from the **public** event list, which omits sold-out tiers (the event has 4 tiers, the list shows 2). It changes those 2, and the cheapest untouched tier (500) stays first. Verified in-process on a copy. The pricing update itself works | Read the tiers from the organizer's view of the event. This investigation also found C1 |
 | A6 | fastapi_ml_service 3, 4, 5, 6; final_master_suite 10 | Call the ML service directly **without the service token**. The service requires `ML_SERVICE_TOKEN` (service authentication added in earlier stages), so it answers 401 | Send the token from the environment |
 | A7 | fastapi_ml_service 2; ai_anti_scalping 3 | Expect the three **legacy synthetic models** loaded. They are disabled in production mode on purpose (no synthetic model may serve) | Assert that legacy models are off |
 | A8 | fastapi_ml_service 10 | Expects `POST /api/ml/train/fraud` to retrain. Legacy synthetic training is **disabled on purpose**: models come only from the gated pipeline (`python -m ml.train`) and are never promoted automatically. The application issue part (500 instead of a clear refusal) is C2 | Assert 403 `TRAINING_DISABLED` |

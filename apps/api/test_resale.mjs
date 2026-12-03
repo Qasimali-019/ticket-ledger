@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resaleFixture, PASSWORD } from './test_fixtures/resaleFixture.js';
+import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
 
 const BASE_URL = 'http://localhost:5000/api';
 
-// Its own upcoming event and ticket, and a buyer made in the database (test_fixtures/resaleFixture.js)
-const fixture = resaleFixture('Resale Test Event');
+// Its own upcoming event and ticket, and a buyer made in the database (test_fixtures/eventFixture.js)
+const fixture = eventFixture('Resale Test Event');
 
 async function login(email) {
   const loginRes = await fetch(`${BASE_URL}/auth/login`, {

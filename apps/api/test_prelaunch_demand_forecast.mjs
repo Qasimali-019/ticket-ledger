@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { eventFixture } from './test_fixtures/eventFixture.js';
+
 const BASE_URL = 'http://localhost:5000/api';
+
+// A draft concert of its own, 30 days out, so the forecast is a real pre-launch one (test_fixtures/eventFixture.js)
+const fixture = eventFixture('Prelaunch Test Event');
 
 test('MODULE 17 - Pre-Launch Demand Forecast & Pricing Adjustment Tests', async (t) => {
   let adminToken = null;
   let targetEvent = null;
   let originalTiers = [];
+  t.after(() => fixture.retire());
 
   // 1. Authenticate Roles
   await t.test('1. Authenticate Super Admin', async () => {
@@ -20,15 +26,17 @@ test('MODULE 17 - Pre-Launch Demand Forecast & Pricing Adjustment Tests', async 
     adminToken = data.data.token;
   });
 
-  // 2. Fetch an existing event
-  await t.test('2. Retrieve an event for pre-launch analysis', async () => {
-    const res = await fetch(`${BASE_URL}/events`);
-    const data = await res.json();
-    assert.equal(res.status, 200);
-    assert.ok(data.data.events.length > 0);
-    targetEvent = data.data.events[0];
-    originalTiers = targetEvent.tiers || [];
-    assert.ok(originalTiers.length > 0, 'Event must have at least one ticket tier');
+  // 2. A draft event that has not been published yet
+  await t.test('2. Create a draft event for pre-launch analysis', async () => {
+    targetEvent = await fixture.draftEvent({
+      tiers: [
+        { name: 'Silver', price: 2000, totalQuantity: 400 },
+        { name: 'Gold', price: 4500, totalQuantity: 200 },
+        { name: 'Platinum', price: 9000, totalQuantity: 50 },
+      ],
+    });
+    originalTiers = targetEvent.tiers;
+    assert.equal(targetEvent.status, 'DRAFT');
   });
 
   // 3. Fetch Pre-Launch Demand Forecast before publishing
@@ -60,7 +68,8 @@ test('MODULE 17 - Pre-Launch Demand Forecast & Pricing Adjustment Tests', async 
 
     // 4. Suggested publish time
     assert.ok(f.suggested_publish_time);
-    assert.ok(f.suggested_publish_time.includes('at'));
+    assert.equal(f.already_published, false);
+    assert.match(f.suggested_publish_time, /^Friday at 7:00 PM PKT$/, 'concerts more than 14 days away: the Friday evening rule');
     assert.ok(f.suggested_window_reason);
 
     // 5. Pricing warning
@@ -121,8 +130,8 @@ test('MODULE 17 - Pre-Launch Demand Forecast & Pricing Adjustment Tests', async 
     assert.equal(data.data.event.tiers[0].price, '2500');
   });
 
-  // 6. Save adjusted prices and publish event
-  await t.test('7. Save prices and publish event transitions status to PUBLISHED', async () => {
+  // 6. Save adjusted prices. A draft goes on sale only through admin approval, so it stays a draft
+  await t.test('7. Save prices: a draft stays DRAFT until it is sent for approval', async () => {
     const finalTiers = originalTiers.map((t, idx) => ({
       id: t.id,
       price: 3000 + idx * 2000,
@@ -140,7 +149,8 @@ test('MODULE 17 - Pre-Launch Demand Forecast & Pricing Adjustment Tests', async 
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.success, true);
-    assert.equal(data.data.event.status, 'PUBLISHED');
-    assert.match(data.message, /PUBLISHED/);
+    assert.equal(data.data.event.status, 'DRAFT');
+    assert.match(data.message, /send the event for approval/);
+    assert.deepEqual(data.data.event.tiers.map((tier) => Number(tier.price)), [3000, 5000, 7000]);
   });
 });

@@ -7,9 +7,9 @@ import test from 'node:test';
 import prisma from './src/config/prisma.js';
 import { evaluate } from './src/services/checkinService.js';
 import { signPass } from './src/services/qrPassService.js';
-import { resaleFixture } from './test_fixtures/resaleFixture.js';
+import { eventFixture } from './test_fixtures/eventFixture.js';
 
-const fixture = resaleFixture('Ended Gate Test Event');
+const fixture = eventFixture('Ended Gate Test Event');
 
 test('scanning a ticket of an ended event gives RED EVENT_ENDED', async (t) => {
   t.after(async () => {
