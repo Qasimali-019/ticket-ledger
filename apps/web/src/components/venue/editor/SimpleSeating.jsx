@@ -1,19 +1,37 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Circle, LayoutTemplate, Minus, Plus, Sparkles, Square, Table2, Users, Wand2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, Circle, LayoutTemplate, Minus, MousePointerClick, Plus, Sparkles, Square, Table2, Users, Wand2, X } from 'lucide-react';
 import { LIMITS, fitRows } from '@venue-core';
 import VenueMap from '../VenueMap';
 import { formatPkr, generated } from '../venueTheme';
 
-/** − [ n ] + : a number you can nudge or type. */
+/** − [ n ] + : a number you can nudge, hold down to run, or type. */
 function Stepper({ label, value, min = 0, max = 9999, onChange }) {
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const set = (v) => onChange(Math.min(max, Math.max(min, Math.round(v))));
+  const live = useRef(value);
+  const timer = useRef(null);
+  useEffect(() => { setText(String(value)); live.current = value; }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const set = (v) => { const n = Math.min(max, Math.max(min, Math.round(v))); live.current = n; onChange(n); };
+  // Press: one step now; keep holding and it repeats, faster and faster
+  const stop = () => { clearTimeout(timer.current); timer.current = null; };
+  const start = (d) => (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    stop(); set(live.current + d);
+    let delay = 380;
+    const tick = () => { set(live.current + d); delay = Math.max(35, delay * 0.82); timer.current = setTimeout(tick, delay); };
+    timer.current = setTimeout(tick, delay);
+  };
+  const keyStep = (d) => (e) => { if (e.detail === 0) set(live.current + d); }; // Enter / Space on the button
+  const btn = (d, Icon, word, off) => (
+    <button type="button" onPointerDown={start(d)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onClick={keyStep(d)} disabled={off} aria-label={`${word} ${label.toLowerCase()}`}>
+      <Icon className="w-3.5 h-3.5" />
+    </button>
+  );
   return (
     <label className="tl-ss-step">
       <span>{label}</span>
       <span className="tl-ss-step-box">
-        <button type="button" onClick={() => set(value - 1)} disabled={value <= min} aria-label={`Fewer ${label.toLowerCase()}`}><Minus className="w-3.5 h-3.5" /></button>
+        {btn(-1, Minus, 'Fewer', value <= min)}
         <input
           type="number"
           inputMode="numeric"
@@ -25,11 +43,41 @@ function Stepper({ label, value, min = 0, max = 9999, onChange }) {
             const n = Number(e.target.value);
             if (e.target.value !== '' && Number.isFinite(n)) set(n);
           }}
+          onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(live.current + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)); } }}
           onBlur={() => setText(String(value))}
         />
-        <button type="button" onClick={() => set(value + 1)} disabled={value >= max} aria-label={`More ${label.toLowerCase()}`}><Plus className="w-3.5 h-3.5" /></button>
+        {btn(1, Plus, 'More', value >= max)}
       </span>
     </label>
+  );
+}
+
+/** A small live picture of the section: its rows of seats, its tables, or a standing crowd. */
+function SectionPreview({ sec, color }) {
+  const c = color || '#64748b';
+  if (sec.booking === 'tables') {
+    const n = Math.min(sec.tables.count, 12), more = sec.tables.count - n;
+    return (
+      <span className="tl-ss-pre tl-ss-pre--tables" style={{ '--c': c }} aria-hidden="true">
+        {Array.from({ length: n }, (_, i) => <i key={i} />)}
+        {more > 0 && <em>+{more}</em>}
+      </span>
+    );
+  }
+  if (sec.booking === 'ga') {
+    return (
+      <span className="tl-ss-pre tl-ss-pre--ga" style={{ '--c': c }} aria-hidden="true">
+        {Array.from({ length: 28 }, (_, i) => <i key={i} style={{ left: `${(i * 37) % 96}%`, top: `${(i * 53) % 86}%` }} />)}
+      </span>
+    );
+  }
+  const rows = Math.min(sec.rows.count, 9), cols = Math.min(sec.rows.seatsPerRow, 22);
+  const moreR = sec.rows.count - rows, moreC = sec.rows.seatsPerRow - cols;
+  return (
+    <span className="tl-ss-pre" style={{ '--c': c, '--cols': cols }} aria-hidden="true">
+      <span className="tl-ss-pre-grid">{Array.from({ length: rows * cols }, (_, i) => <i key={i} />)}</span>
+      {(moreR > 0 || moreC > 0) && <em>{moreR > 0 ? `+${moreR} rows` : ''}{moreR > 0 && moreC > 0 ? ' · ' : ''}{moreC > 0 ? `+${moreC} per row` : ''}</em>}
+    </span>
   );
 }
 
@@ -51,6 +99,9 @@ export default function SimpleSeating({
   const listRef = useRef(null);
   const [newTier, setNewTier] = useState(null);
   const untiered = layout.sections.filter((s) => !s.tierId).length;
+  const counts = useMemo(() => Object.fromEntries(layout.sections.map((s) => [s.id, generated(s).stats.sellable])), [layout]);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
+  const selected = layout.sections.find((s) => s.id === selectedId) || null;
 
   // Picking a section on the plan scrolls its card into view
   useEffect(() => {
@@ -112,25 +163,35 @@ export default function SimpleSeating({
           <div className="tl-ss-tiers">
             <div className="tl-ss-tiers-head">
               <strong>Price tiers</strong>
-              {layout.sections.length > 1 && tierList.length > 0 && (
-                <label className="tl-ss-all">
-                  <span>Use one tier everywhere</span>
-                  <select value="" onChange={(e) => e.target.value && onAllTier(e.target.value)}>
-                    <option value="">Choose…</option>
-                    {tierList.map((t) => <option key={t.id} value={t.id}>{t.name} · {formatPkr(t.price)}</option>)}
-                  </select>
-                </label>
-              )}
+              <small className="tl-ss-hint">
+                <MousePointerClick className="w-3.5 h-3.5" aria-hidden="true" />
+                {selected ? <>Click a tier to give it to <b>{selected.name}</b></> : 'Pick a section, then click a tier'}
+              </small>
             </div>
             <ul>
-              {tierTotals.map((t) => (
-                <li key={t.id}>
-                  <span className="tl-ss-dot" style={{ background: t.color }} aria-hidden="true" />
-                  <b>{t.name}</b>
-                  <span>{formatPkr(t.price)}</span>
-                  <em>{t.plan.toLocaleString('en-PK')} seats</em>
-                </li>
-              ))}
+              {tierTotals.map((t) => {
+                const on = selected?.tierId === t.id;
+                return (
+                  <li key={t.id} className={on ? 'is-on' : ''} style={{ '--c': t.color }}>
+                    <button
+                      type="button"
+                      className="tl-ss-tierrow"
+                      disabled={!selected}
+                      aria-pressed={on}
+                      onClick={() => selected && onSectionChange({ ...selected, tierId: t.id })}
+                      title={selected ? `Use ${t.name} for ${selected.name}` : 'Pick a section first'}
+                    >
+                      <span className="tl-ss-dot" aria-hidden="true" />
+                      <b>{t.name}</b>
+                      <span>{formatPkr(t.price)}</span>
+                      <em>{t.plan.toLocaleString('en-PK')} seats</em>
+                    </button>
+                    {layout.sections.length > 1 && (
+                      <button type="button" className="tl-ss-everywhere" onClick={() => onAllTier(t.id)} title={`Use ${t.name} for every section`}>Use everywhere</button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
             {newTier ? (
               <form
@@ -197,6 +258,14 @@ export default function SimpleSeating({
                   </span>
                 </header>
 
+                <div className="tl-ss-visual">
+                  <SectionPreview sec={sec} color={tier?.color} />
+                  <span className="tl-ss-share" title={`${Math.round((counts[sec.id] / total) * 100)}% of all seats`}>
+                    <i style={{ width: `${(counts[sec.id] / total) * 100}%` }} />
+                    <small>{Math.round((counts[sec.id] / total) * 100)}% of the venue</small>
+                  </span>
+                </div>
+
                 <div className="tl-ss-fields">
                   {sec.booking === 'seats' && (
                     <>
@@ -213,13 +282,30 @@ export default function SimpleSeating({
                       <Stepper label="Seats per table" value={sec.tables.seatsPerTable} min={2} max={LIMITS.seatsPerTable} onChange={(v) => set(sec, { tables: { ...sec.tables, seatsPerTable: v } }, 'tst')} />
                     </>
                   )}
-                  <label className="tl-ss-tier">
-                    <span>Price tier</span>
-                    <select value={sec.tierId || ''} onChange={(e) => set(sec, { tierId: e.target.value || null })} className={sec.tierId ? '' : 'is-missing'}>
-                      <option value="">Choose a tier…</option>
-                      {tierList.map((t) => <option key={t.id} value={t.id}>{t.name} · {formatPkr(t.price)}</option>)}
-                    </select>
-                  </label>
+                </div>
+
+                <div className="tl-ss-tier">
+                  <span>Price tier{sec.tierId ? '' : ' · choose one'}</span>
+                  {tierList.length ? (
+                    <div className={`tl-ss-chips${sec.tierId ? '' : ' is-missing'}`} role="radiogroup" aria-label={`Price tier for ${sec.name}`}>
+                      {tierList.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={sec.tierId === t.id}
+                          className="tl-ss-chip"
+                          style={{ '--c': t.color }}
+                          onClick={() => set(sec, { tierId: t.id })}
+                        >
+                          <i aria-hidden="true">{sec.tierId === t.id && <Check className="w-3 h-3" />}</i>
+                          {t.name} <small>{formatPkr(t.price)}</small>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <small className="tl-ss-none">Add a price tier on the left first.</small>
+                  )}
                 </div>
 
                 {problems.length > 0 && (

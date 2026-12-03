@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, AlertTriangle, ArrowLeft, Ban, CheckCircle2, ChevronRight, Circle, Eye, FolderOpen, Hexagon, ImagePlus, LayoutGrid,
-  LayoutTemplate, Minus, MousePointer2, PenTool, Plus, Redo2, RefreshCw, Save, Send, Square, Table2, Ticket, Trash2, Undo2, Users, X,
+  LayoutTemplate, Lightbulb, ListChecks, Minus, MousePointer2, PenTool, Plus, Redo2, RefreshCw, Save, Send, Square, Table2, Ticket, Trash2, Undo2, Users, X,
 } from 'lucide-react';
 import api from '../utils/api';
 import { TEMPLATES, TEAM_NAME_MAX, applySightScreens, assignTiers, buildTemplate, layoutInventory, newSectionId, round, sightScreenCount, sightScreenSeats, validateLayout, view3dOf } from '@venue-core';
@@ -44,7 +44,7 @@ function Banner({ tone = 'info', icon: Icon = AlertCircle, children, onClose }) 
     error: 'bg-rose-50 border-rose-200 text-rose-800',
   };
   return (
-    <div className={`p-3.5 rounded-2xl border text-xs flex gap-2.5 ${tones[tone]}`} role={tone === 'error' ? 'alert' : 'status'}>
+    <div className={`tl-ve-banner tl-ve-banner--${tone} p-3.5 rounded-2xl border text-xs flex gap-2.5 ${tones[tone]}`} role={tone === 'error' ? 'alert' : 'status'}>
       <Icon className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
       <div className="flex-1 space-y-1">{children}</div>
       {onClose && (
@@ -645,9 +645,17 @@ export default function VenueEditor() {
   const gaCapacity = layout ? layout.sections.filter((s) => s.booking === 'ga').reduce((n, s) => n + (check?.generated.get(s.id)?.stats.positions || 0), 0) : 0;
 
   const tools = [
-    { key: 'select', label: 'Select & move', icon: MousePointer2 },
-    { key: 'draw', label: 'Draw shape', icon: PenTool },
+    { key: 'select', label: 'Select & move', icon: MousePointer2, tip: 'Click a section to edit it; drag to move it' },
+    { key: 'draw', label: 'Draw shape', icon: PenTool, tip: 'Click points around an outline to draw your own section' },
   ];
+  // One line under the toolbar that says what to do next
+  const editorHint = tool === 'draw'
+    ? (drawPoints.length >= 3 ? `${drawPoints.length} points: click the first point or press Enter to finish.` : 'Click on the plan to place the corners of your section.')
+    : tool === 'block'
+      ? 'Click seats to block or unblock them. Esc to stop.'
+      : selected
+        ? `${selected.name}: drag to move, drag the white corners to resize, the green dot to rotate. Settings are on the right.`
+        : 'Click any section on the plan (or in the list) to edit it, or add a new one with the buttons above.';
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16 text-slate-800">
@@ -844,35 +852,42 @@ export default function VenueEditor() {
           {/* ---------- Centre: toolbar and plan ---------- */}
           <section className="tl-ve-panel tl-ve-canvas" aria-label="Plan">
             <div className="tl-ve-toolbar">
-                <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Editing tools">
-                  {tools.map((t) => (
-                    <button
-                      key={t.key}
-                      type="button"
-                      aria-pressed={tool === t.key}
-                      onClick={() => {
-                        setTool(t.key);
-                        setDrawPoints([]);
-                        if (t.key === 'draw') setStatus({ tone: 'info', text: 'Click around the section’s outline on the plan. Click the first point (or press Enter) to finish, Backspace to undo a point, Esc to cancel.' });
-                      }}
-                      className={`tl-vm-btn ${tool === t.key ? '!bg-[#16a34a] !text-white !border-[#16a34a]' : ''}`}
-                    >
-                      <t.icon className="w-4 h-4" aria-hidden="true" /> {t.label}
-                    </button>
-                  ))}
-                  <span className="w-px h-6 bg-slate-200 mx-1" aria-hidden="true" />
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('rect')}><Square className="w-4 h-4" aria-hidden="true" /> Block</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('arc')}><Circle className="w-4 h-4" aria-hidden="true" /> Curved</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('ga')}><Users className="w-4 h-4" aria-hidden="true" /> Standing</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('tables')}><Table2 className="w-4 h-4" aria-hidden="true" /> Tables</button>
+                <div className="tl-ve-tools" role="toolbar" aria-label="Editing tools">
+                  <span className="tl-ve-group">
+                    <small>Tool</small>
+                    {tools.map((t) => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        title={t.tip}
+                        aria-pressed={tool === t.key}
+                        onClick={() => {
+                          setTool(t.key);
+                          setDrawPoints([]);
+                          if (t.key === 'draw') setStatus({ tone: 'info', text: 'Click around the section’s outline on the plan. Click the first point (or press Enter) to finish, Backspace to undo a point, Esc to cancel.' });
+                        }}
+                        className={`tl-vm-btn${tool === t.key ? ' is-on' : ''}`}
+                      >
+                        <t.icon className="w-4 h-4" aria-hidden="true" /> {t.label}
+                      </button>
+                    ))}
+                  </span>
+                  <span className="tl-ve-group">
+                    <small>Add</small>
+                    <button type="button" className="tl-vm-btn" title="A straight block of rows" onClick={() => addSection('rect')}><Square className="w-4 h-4" aria-hidden="true" /> Block</button>
+                    <button type="button" className="tl-vm-btn" title="Rows curved around the stage" onClick={() => addSection('arc')}><Circle className="w-4 h-4" aria-hidden="true" /> Curved</button>
+                    <button type="button" className="tl-vm-btn" title="A standing area with a capacity, no seats" onClick={() => addSection('ga')}><Users className="w-4 h-4" aria-hidden="true" /> Standing</button>
+                    <button type="button" className="tl-vm-btn" title="Round tables with chairs" onClick={() => addSection('tables')}><Table2 className="w-4 h-4" aria-hidden="true" /> Tables</button>
+                  </span>
                 </div>
               <div className="tl-ve-toolbar-end">
                 <button type="button" className="tl-vm-btn" onClick={undo} disabled={!history.current.past.length} aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={redo} disabled={!history.current.future.length} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={() => setShowSources(true)}><LayoutTemplate className="w-4 h-4" aria-hidden="true" /> Change plan</button>
-                <button type="button" className="tl-vm-btn" onClick={() => setMode('simple')}>Simple view</button>
+                <button type="button" className="tl-vm-btn tl-ve-simplebtn" onClick={() => setMode('simple')} title="Just seats and price tiers per section"><ListChecks className="w-4 h-4" aria-hidden="true" /> Simple view</button>
               </div>
             </div>
+            <p className="tl-ve-hintline" aria-live="polite"><Lightbulb className="w-4 h-4" aria-hidden="true" /> {editorHint}</p>
               {tool === 'draw' && drawPoints.length >= 3 && (
                 <div className="flex gap-2 text-xs">
                   <button type="button" className="px-3 py-1.5 btn-eventfrog text-xs" onClick={() => finishDrawing()}>Finish shape ({drawPoints.length} points)</button>
