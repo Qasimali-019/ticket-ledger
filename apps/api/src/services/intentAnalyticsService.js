@@ -4,8 +4,29 @@ import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from './notificationService.js';
 import { createRecoveryCode, normalizeCode, MAX_PERCENT } from './discountService.js';
+import { assertOnSale } from './eventToolsService.js';
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+/**
+ * Reminders ask people to buy, so they go out only while the event is on sale: published, not hidden, inside its
+ * sales window and not started or ended (assertOnSale). Null when allowed, else the reason.
+ */
+export function reminderRefusal(event, now = new Date()) {
+  if (event.status !== 'PUBLISHED' || event.isHidden) {
+    return `${event.name} is not on sale (${event.isHidden ? 'hidden' : event.status.toLowerCase()}), so no reminders can be sent.`;
+  }
+  try {
+    assertOnSale(event, now);
+    return null;
+  } catch (err) {
+    return `${err.message} No reminders can be sent.`;
+  }
+}
+const assertCanRemind = (event) => {
+  const reason = reminderRefusal(event);
+  if (reason) throw Object.assign(httpError(409, reason), { code: 'EVENT_NOT_ON_SALE' });
+};
 
 /**
  * The discount a recovery reminder carries:
@@ -332,6 +353,7 @@ export const sendAttendeeReminder = async ({
     error.status = 403;
     throw error;
   }
+  assertCanRemind(event);
 
   const user = await prisma.user.findUnique({
     where: { id: targetUserId },
@@ -397,6 +419,8 @@ export const sendBatchAttendeeReminders = async ({
   requesterUser,
 }) => {
   const analytics = await getEventIntentAnalytics(eventId, requesterUser);
+  // The whole batch is refused up front, instead of every send failing quietly
+  assertCanRemind(await prisma.event.findUnique({ where: { id: eventId } }));
   const targetList = targetAudience === 'ABANDONED' 
     ? analytics.abandonedUsers 
     : analytics.usersLikelyToBuy;
@@ -698,6 +722,7 @@ export const sendAbandonedCartReminder = async ({
   if (!(await canAccessEvent(requesterUser, event, { permission: 'attendee.contact' }))) {
     throw httpError(403, 'Access denied: You cannot send reminders for this event');
   }
+  assertCanRemind(event);
 
   const user = await prisma.user.findUnique({
     where: { id: targetUserId },
@@ -776,7 +801,15 @@ export const sendBatchAbandonedCartReminders = async ({
     requesterUser,
   });
 
-  const eligibleUsers = dashboard.abandonedUsers.filter((a) => a.user.id);
+  // Only events still on sale: the others are skipped and counted
+  const onSale = new Map();
+  for (const eid of new Set(dashboard.abandonedUsers.map((a) => a.event.id))) {
+    const event = await prisma.event.findUnique({ where: { id: eid } });
+    onSale.set(eid, Boolean(event) && !reminderRefusal(event));
+  }
+  const withUser = dashboard.abandonedUsers.filter((a) => a.user.id);
+  const eligibleUsers = withUser.filter((a) => onSale.get(a.event.id));
+  const skippedNotOnSale = withUser.length - eligibleUsers.length;
 
   // An existing code is checked once per event up front, so a bad code fails the batch instead of every send
   const sharedByEvent = new Map();
@@ -808,7 +841,8 @@ export const sendBatchAbandonedCartReminders = async ({
     success: true,
     dispatchedCount: sentCount,
     totalEligible: eligibleUsers.length,
-    message: `Successfully dispatched ${sentCount} recovery reminders to abandoned attendees!`,
+    skippedNotOnSale,
+    message: `Successfully dispatched ${sentCount} recovery reminders to abandoned attendees!${skippedNotOnSale ? ` ${skippedNotOnSale} skipped: their event is no longer on sale.` : ''}`,
   };
 };
 
