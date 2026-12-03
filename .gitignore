@@ -84,3 +84,6 @@ apps/ml-service/models/candidates/
 apps/ml-service/reports/candidates/
 # PUBLIC datasets: re-fetched with apps/ml-service/scripts/fetch_public_datasets.py (sources, licenses, checksums there)
 apps/ml-service/data/public/*/
+
+# Demo refresh snapshots (old event dates, for --undo)
+apps/api/reports/demo-refresh/

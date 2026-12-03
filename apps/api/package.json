@@ -16,7 +16,8 @@
     "create-admin": "node scripts/create-super-admin.mjs",
     "test": "node --test",
     "gate:preflight": "node scripts/gate-preflight.mjs",
-    "gate:monitor": "node scripts/gate-preflight.mjs --monitor"
+    "gate:monitor": "node scripts/gate-preflight.mjs --monitor",
+    "demo:refresh": "node scripts/demo-refresh.mjs"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
