@@ -5,6 +5,7 @@ import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../components/ui/DialogProvider';
 import { DashCard, DashHead, DashState, Notice, Segmented, Status } from '../components/dash/DashShell';
+import Pager, { pageOf } from '../components/dash/Pager';
 
 /*
  * Organization page: public profile, document library, payout & tax details and branches. Tabs follow the
@@ -570,9 +571,14 @@ const pkr = (n) => `PKR ${Number(n || 0).toLocaleString(undefined, { maximumFrac
 
 function Payouts({ scope, flash }) {
   const [data, setData] = useState(null);
+  // 10 rows a page in each table, with Previous / Next
+  const [payoutPage, setPayoutPage] = useState(0);
+  const [upcomingPage, setUpcomingPage] = useState(0);
   useEffect(() => { api.get('/org/payouts', { params: scope }).then((r) => setData(r.data.data)).catch((e) => flash('bad', errText(e))); }, [scope]);
   if (!data) return <DashState icon={RefreshCw} title="Loading payouts…" />;
   const pct = Math.round(data.platformFeeRate * 100);
+  const payouts = pageOf(data.payouts, payoutPage);
+  const upcoming = pageOf(data.upcoming, upcomingPage);
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
@@ -585,7 +591,7 @@ function Payouts({ scope, flash }) {
             <table className="tl-dash-table">
               <thead><tr><th>Event</th><th>Sales</th><th>Fees & tax</th><th>Refunds</th><th>Platform fee</th><th>Payout</th><th>Status</th></tr></thead>
               <tbody>
-                {data.payouts.map((p) => (
+                {payouts.rows.map((p) => (
                   <tr key={p.id}>
                     <td><strong>{p.event?.name}</strong><div className="text-xs text-slate-500">{p.status === 'PAID' ? `Paid ${fmtDate(p.paidAt)}` : `Due ${fmtDate(p.scheduledFor)}`}</div></td>
                     <td>{pkr(p.grossSales)}</td>
@@ -598,6 +604,7 @@ function Payouts({ scope, flash }) {
                 ))}
               </tbody>
             </table>
+            <Pager page={payouts.page} total={data.payouts.length} onPage={setPayoutPage} label="Payouts" />
           </div>
         )}
       </DashCard>
@@ -607,9 +614,10 @@ function Payouts({ scope, flash }) {
             <table className="tl-dash-table">
               <thead><tr><th>Event</th><th>So far</th><th>Expected payout date</th></tr></thead>
               <tbody>
-                {data.upcoming.map((u) => <tr key={u.event.id}><td>{u.event.name}</td><td>{pkr(u.estimate.netAmount)}</td><td className="text-xs">{fmtDate(u.expectedOn)}</td></tr>)}
+                {upcoming.rows.map((u) => <tr key={u.event.id}><td>{u.event.name}</td><td>{pkr(u.estimate.netAmount)}</td><td className="text-xs">{fmtDate(u.expectedOn)}</td></tr>)}
               </tbody>
             </table>
+            <Pager page={upcoming.page} total={data.upcoming.length} onPage={setUpcomingPage} label="Coming up" />
           </div>
         </DashCard>
       )}

@@ -68,6 +68,8 @@ const CONSOLES = {
       // Team page (members, invitations, roles, gate staff, activity), opened on its Gate staff tab
       { to: '/organizer/team?tab=gate', label: 'Gate staff', permission: ['staff.view', 'audit.view'] },
       { to: '/organizer/organization', label: 'Organization', permission: ORG_PAGE_PERMISSIONS },
+      // Revenue and payouts per event (the Organization page's Payouts tab)
+      { to: '/organizer/organization?tab=payouts', label: 'Finance', permission: 'finance.view' },
       { to: '/organizer/discounts', label: 'Discount codes', permission: 'discount.manage' },
       { to: '/organizer/purchase-intent', label: 'Purchase intent', permission: 'attendee.view' },
       { to: '/organizer/demand-forecast', label: 'Demand forecast', permission: 'event.pricing' },

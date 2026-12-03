@@ -63,6 +63,7 @@ export const ICONS = {
   '/organizer/prebook': CalendarClock,
   '/organizer/team': Users,
   '/organizer/organization': Building2,
+  '/organizer/organization?tab=payouts': Wallet,
   '/organizer/discounts': Tag,
   '/organizer/purchase-intent': TrendingUp,
   '/organizer/demand-forecast': BarChart3,
