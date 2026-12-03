@@ -1,0 +1,56 @@
+{
+  "source": {
+    "title": "Medical Appointments No-Show (Brazil, 2016-2022)",
+    "page": "https://data.mendeley.com/datasets/wm6w2fvkfj/1",
+    "license": "CC BY 4.0 (Mendeley Data page, checked 2026-12-03)",
+    "citation": "Medical Appointments No-Show (2023). Mendeley Data, V1. https://doi.org/10.17632/wm6w2fvkfj.1",
+    "archive_sha256": "903f30aa008c478dd6451550b53c2bf937653f28763ea288e43f5e99c536cbdf"
+  },
+  "split": {
+    "method": "chronological by appointment date: 60/20/20",
+    "test_dates": [
+      "2021-01-27",
+      "2022-02-25"
+    ],
+    "rows": {
+      "train": 29755,
+      "calibration": 9919,
+      "test": 9919
+    },
+    "no_show_rate": {
+      "train": 0.0689,
+      "test": 0.1535
+    }
+  },
+  "model": {
+    "auc": 0.485,
+    "average_precision": 0.1491,
+    "brier": 0.13127,
+    "brier_base_rate": 0.13713,
+    "calibration_error_ece": 0.0337,
+    "top10_share": 0.1286
+  },
+  "features": [
+    "hour",
+    "weekday",
+    "month",
+    "age",
+    "under_12_years_old",
+    "over_60_years_old",
+    "patient_needs_companion",
+    "tenure_days",
+    "average_temp_day",
+    "average_rain_day",
+    "max_temp_day",
+    "max_rain_day",
+    "rainy_day_before",
+    "storm_day_before",
+    "specialty",
+    "gender",
+    "appointment_shift",
+    "disability",
+    "rain_intensity",
+    "heat_intensity"
+  ],
+  "missing": "no booking lead time and no person history (the strongest no-show signals elsewhere)"
+}

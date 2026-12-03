@@ -1,0 +1,49 @@
+{
+  "source": {
+    "title": "Hotel booking demand datasets (two Portuguese hotels, arrivals Jul 2015 - Aug 2017)",
+    "page": "https://doi.org/10.1016/j.dib.2018.11.126",
+    "license": "CC BY 4.0 (the Data in Brief article and its data; checked through Crossref 2026-12-03); copy served by TidyTuesday",
+    "citation": "Antonio, N., de Almeida, A. & Nunes, L. (2019). Hotel booking demand datasets. Data in Brief 22, 41-49. https://doi.org/10.1016/j.dib.2018.11.126",
+    "archive_sha256": "7c2ae42a7353905ea136e5c2287f17c92c5435826598bfbb8491c6f0c7b1fc06"
+  },
+  "task": "bookings in the next window for a night on sale, from its bookings so far",
+  "split": {
+    "method": "by arrival night: oldest 75% of nights train, newest 25% test",
+    "rows": {
+      "train": 21402,
+      "test": 7128
+    }
+  },
+  "next_24h": {
+    "model": {
+      "wape": 1.3825,
+      "mae": 0.5741
+    },
+    "baseline_pace": {
+      "wape": 1.3108,
+      "mae": 0.5443
+    },
+    "zero_share_test": 0.7713
+  },
+  "next_7d": {
+    "model": {
+      "wape": 0.7861,
+      "mae": 2.2411
+    },
+    "baseline_pace": {
+      "wape": 0.9339,
+      "mae": 2.6627
+    },
+    "zero_share_test": 0.3056
+  },
+  "features": [
+    "hotel",
+    "days_left",
+    "weekday",
+    "month",
+    "sold_so_far",
+    "cancelled_so_far",
+    "last_7d",
+    "last_1d"
+  ]
+}

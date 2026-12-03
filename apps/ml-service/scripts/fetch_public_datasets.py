@@ -63,14 +63,86 @@ CATALOGUE = {
                        "the calibration period, precision / recall against a simple rule.",
         "files": ["creditcard.csv"], "fetch": True, "format": "arff",
     },
+    "hotel_bookings": {
+        "title": "Hotel booking demand datasets (two Portuguese hotels, arrivals Jul 2015 - Aug 2017)",
+        "url": "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2020/2020-02-11/hotels.csv",
+        "page": "https://doi.org/10.1016/j.dib.2018.11.126",
+        "license": "CC BY 4.0 (the Data in Brief article and its data; checked through Crossref 2026-12-03); copy served by TidyTuesday",
+        "citation": "Antonio, N., de Almeida, A. & Nunes, L. (2019). Hotel booking demand datasets. Data in Brief 22, 41-49. https://doi.org/10.1016/j.dib.2018.11.126",
+        "rows": 119390, "label": "reservation_status (Check-Out / Canceled / No-Show); is_canceled; booking date = arrival - lead_time",
+        "feature": "Attendance (no-show) and both demand models (booking curves per arrival night)",
+        "suitability": "Real bookings with lead time, the guest's earlier cancellations and stays, deposit type and channel: the "
+                       "closest open analogue of tickets bought ahead of a dated event. Hotel nights are not events and two "
+                       "hotels are not a marketplace; experiments only.",
+        "files": ["hotels.csv"], "fetch": True, "format": "csv",
+    },
+    "medical_no_show": {
+        "title": "Medical Appointments No-Show (Brazil, 2016-2022)",
+        "url": "https://data.mendeley.com/public-files/datasets/wm6w2fvkfj/files/19bc39c8-479d-4dfb-9bca-787022ca3a8b/file_downloaded",
+        "page": "https://data.mendeley.com/datasets/wm6w2fvkfj/1",
+        "license": "CC BY 4.0 (Mendeley Data page, checked 2026-12-03)",
+        "citation": "Medical Appointments No-Show (2023). Mendeley Data, V1. https://doi.org/10.17632/wm6w2fvkfj.1",
+        "rows": 49593, "label": "no_show (yes/no)",
+        "feature": "Attendance (second, weaker analogue)",
+        "suitability": "Real scheduled appointments with no-show outcome, time of day, weather and age, but no booking lead "
+                       "time and no person history: tests whether context alone predicts no-shows. Not ticketing.",
+        "files": ["medical-appointments-no-show-en.csv"], "fetch": True, "format": "csv",
+    },
+    "web_robot_detection": {
+        "title": "Web robot detection - Server logs (labelled sessions with features)",
+        "url": "https://zenodo.org/api/records/3477932/files/simple_features.csv/content",
+        "urls": {"simple_features.csv": "https://zenodo.org/api/records/3477932/files/simple_features.csv/content",
+                 "semantic_features.csv": "https://zenodo.org/api/records/3477932/files/semantic_features.csv/content"},
+        "page": "https://zenodo.org/records/3477932",
+        "license": "CC BY 4.0 (Zenodo record metadata, checked 2026-12-03)",
+        "citation": "Lagopoulos, A. & Tsoumakas, G. (2019). Web robot detection - Server logs [Data set]. Zenodo. https://doi.org/10.5281/zenodo.3477932",
+        "rows": 67351, "label": "ROBOT (1 = bot session)",
+        "feature": "Fraud: the automated-buyer (bot) part",
+        "suitability": "Real web sessions of a library search site labelled bot / human, with request rate, timing regularity, "
+                       "night share and error-rate features: the same kind of signal the TicketLedger rule uses for machine-speed "
+                       "buyers. No purchases and no timestamps per session (random split only). Experiments only.",
+        "files": ["simple_features.csv", "semantic_features.csv"], "fetch": True, "format": "csv",
+    },
+    "mta_stadium_ridership": {
+        "title": "MTA Subway Hourly Ridership 2020-2024, stadium stations (161 St-Yankee Stadium, Mets-Willets Point)",
+        "url": "https://data.ny.gov/resource/wujg-7c2s.json",
+        "page": "https://data.ny.gov/Transportation/MTA-Subway-Hourly-Ridership-2020-2024/wujg-7c2s",
+        "license": "NY Open Data (data.ny.gov terms of use: free public use); no license field in the dataset metadata",
+        "citation": "Metropolitan Transportation Authority. MTA Subway Hourly Ridership: 2020-2024. data.ny.gov, dataset wujg-7c2s.",
+        "rows": None, "label": "riders entering per hour (summed over payment methods)",
+        "feature": "Crowd flow (arrivals by hour around the event start)",
+        "suitability": "Real hourly entries at the two stadium stations; joined with game start times (espn_mlb_games) they give "
+                       "real arrival curves around an event. Hourly, not per 5 minutes, and station entries include non-fans. "
+                       "Experiments only.",
+        "files": ["stadium_hourly.csv"], "fetch": True, "format": "mta",
+        "stations": {"604": "161 St-Yankee Stadium", "448": "Mets-Willets Point"}, "years": [2022, 2023, 2024],
+    },
+    "espn_mlb_games": {
+        "title": "MLB regular-season games 2022-2024: start time, venue, attendance (ESPN public site API)",
+        "url": "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams/{team}/schedule?season={season}&seasontype=2",
+        "page": "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams",
+        "license": "No open license: ESPN terms of use apply. Fetched for private, non-commercial experiments only; never "
+                   "redistributed (git-ignored) and never shown in the app.",
+        "citation": "ESPN, MLB team schedules (site.api.espn.com), fetched for research use.",
+        "rows": None, "label": "attendance per game; start time (UTC)",
+        "feature": "Demand at sales open (event-level demand) and crowd flow (event start times)",
+        "suitability": "Real dated events with real attendance (demand) and start times. Baseball, not Pakistani events; "
+                       "attendance is capped by stadium size; ticket-sales timing is not known. Experiments only.",
+        # Not fetched: the API answers 403 to this script (2026-12-03); waiting for a decision on another source
+        "files": ["games.csv"], "fetch": False, "format": "espn", "seasons": [2022, 2023, 2024],
+    },
 }
 # Looked at and NOT used
 REJECTED = {
-    "hotel_booking_demand": "Antonio et al., Data in Brief 2019: the publisher page could not be read (HTTP 403), so the license "
-                            "was not verified; cancellations are not ticket no-shows. Not used.",
+    "fashion_ecommerce_churn_zenodo_21805972": "CC BY 4.0, but synthetic (generated names and company e-mail domains): not real data.",
+    "otto_recsys": "CC BY 4.0 and the right shape for both abandonment models (clicks, carts, orders), but only on Kaggle: needs "
+                   "a Kaggle account token. Pending.",
+    "retailrocket": "Kaggle only; license not confirmed. Not used.",
+    "retrosheet": "Host unreachable from this network (2026-12-03). ESPN schedules used for start times instead.",
     "kaggle_event_recommendation_challenge": "Kaggle competition data: the rules page could not be read (script-rendered), and "
                                              "competition data is normally limited to the competition. Not used.",
-    "crowd_flow": "No public dataset of venue gate scans per 5 minutes was found. Crowd flow stays synthetic until real gate data exists.",
+    "crowd_flow_gate_scans": "No public dataset of venue gate scans per 5 minutes was found; hourly stadium-station entries "
+                             "(mta_stadium_ridership) are the closest real arrival data.",
 }
 
 
@@ -78,13 +150,81 @@ def sha256(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def get(url, timeout=600):
+    req = urllib.request.Request(url, headers={"User-Agent": "dataset-fetch/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def fetch_mta(meta, path):
+    """Hourly entries per stadium station, summed over payment methods and fare classes (Socrata API, paged)."""
+    import csv
+    import urllib.parse
+    rows = []
+    for sid in meta["stations"]:
+        for year in meta["years"]:
+            offset = 0
+            while True:
+                q = urllib.parse.urlencode({
+                    "$select": "transit_timestamp, sum(ridership) as riders",
+                    "$where": f"station_complex_id='{sid}' AND transit_timestamp between '{year}-01-01T00:00:00' and '{year}-12-31T23:59:59'",
+                    "$group": "transit_timestamp", "$order": "transit_timestamp", "$limit": 50000, "$offset": offset})
+                page = json.loads(get(f"{meta['url']}?{q}"))
+                rows += [(sid, meta["stations"][sid], r["transit_timestamp"], r["riders"]) for r in page]
+                if len(page) < 50000:
+                    break
+                offset += 50000
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["station_complex_id", "station", "hour_local", "riders"])
+        w.writerows(rows)
+    return open(path, "rb").read()
+
+
+def fetch_espn(meta, path):
+    """Every team's regular-season schedule; one row per completed game (home team's view)."""
+    import csv
+    teams = json.loads(get("https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams"))
+    abbrs = [t["team"]["abbreviation"] for t in teams["sports"][0]["leagues"][0]["teams"]]
+    games = {}
+    for season in meta["seasons"]:
+        for team in abbrs:
+            d = json.loads(get(meta["url"].format(team=team.lower(), season=season)))
+            for e in d.get("events", []):
+                c = e["competitions"][0]
+                if not c.get("status", {}).get("type", {}).get("completed"):
+                    continue
+                home = next((x for x in c["competitors"] if x["homeAway"] == "home"), None)
+                away = next((x for x in c["competitors"] if x["homeAway"] == "away"), None)
+                if not home or not away:
+                    continue
+                games[e["id"]] = {"game_id": e["id"], "season": season, "start_utc": e["date"], "venue": c.get("venue", {}).get("fullName"),
+                                  "home": home["team"]["abbreviation"], "away": away["team"]["abbreviation"],
+                                  "attendance": c.get("attendance") or "", "neutral_site": int(bool(c.get("neutralSite")))}
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["game_id", "season", "start_utc", "venue", "home", "away", "attendance", "neutral_site"])
+        w.writeheader()
+        w.writerows(sorted(games.values(), key=lambda g: g["start_utc"]))
+    return open(path, "rb").read()
+
+
 def fetch(name, meta):
     out = os.path.join(BASE, name)
     os.makedirs(out, exist_ok=True)
-    req = urllib.request.Request(meta["url"], headers={"User-Agent": "dataset-fetch/1.0"})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        blob = r.read()
-    if meta.get("format") == "arff":
+    fmt = meta.get("format")
+    if fmt in ("mta", "espn"):
+        blob = (fetch_mta if fmt == "mta" else fetch_espn)(meta, os.path.join(out, meta["files"][0]))
+    elif fmt == "csv":
+        blobs = {fn: get(meta.get("urls", {}).get(fn, meta["url"])) for fn in meta["files"]}
+        for fn, b in blobs.items():
+            with open(os.path.join(out, fn), "wb") as f:
+                f.write(b)
+        blob = b"".join(blobs[fn] for fn in meta["files"])
+    else:
+        blob = get(meta["url"])
+    if fmt in ("mta", "espn", "csv"):
+        pass
+    elif fmt == "arff":
         # ARFF -> CSV: the header names the columns; the rows after @data are already comma-separated
         cols, rows, in_data = [], [], False
         for line in blob.decode("utf-8").splitlines():
