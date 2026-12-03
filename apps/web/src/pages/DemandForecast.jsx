@@ -25,6 +25,7 @@ import {
   ArrowLeft,
   ListChecks,
   Target,
+  ArrowRight,
 } from 'lucide-react';
 
 const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
@@ -404,20 +405,11 @@ export default function DemandForecast() {
             )}
           </div>
           <div className="tl-df-foot">
-            <p><Info className="w-4 h-4" aria-hidden="true" />Drag the sliders or type new prices for each ticket tier. The estimate updates; prices change only when you save.</p>
-            {live ? (
+            <p><Info className="w-4 h-4" aria-hidden="true" />Drag the sliders or type new prices for each ticket tier. The estimate updates; prices change only when you save{live ? '' : ' (buttons at the bottom of the page)'}.</p>
+            {live && (
               <div>
                 <button type="button" className="tl-st-btn tl-st-btn--green" onClick={saveLive} disabled={publishing || tiers.length === 0 || !unsaved}>
                   {publishing ? <RefreshCw className="w-4 h-4 tl-dash-spin" /> : <Check className="w-4 h-4" />} Save new prices
-                </button>
-              </div>
-            ) : (
-              <div>
-                <button type="button" className="tl-st-btn tl-st-btn--light" onClick={handleSavePrices} disabled={savingPrices || tiers.length === 0}>
-                  {savingPrices ? <RefreshCw className="w-4 h-4 tl-dash-spin" /> : <Check className="w-4 h-4" />} Save prices (stay here)
-                </button>
-                <button type="button" className="tl-st-btn tl-st-btn--green" onClick={handlePublishEvent} disabled={publishing || tiers.length === 0}>
-                  {publishing ? <RefreshCw className="w-4 h-4 tl-dash-spin" /> : <Send className="w-4 h-4" />} Save &amp; continue to seating
                 </button>
               </div>
             )}
@@ -465,6 +457,25 @@ export default function DemandForecast() {
 
       {/* Step 6: experimental (shadow) demand model, display-only; its what-if is never saved or applied */}
       <InsightBoundary><div style={{ marginTop: 16 }}><DemandInsightPanel eventId={selectedEventId} price={experimentPrice} /></div></InsightBoundary>
+
+      {/* Footer, last on the page like every setup step: back on the left, save and continue on the right */}
+      {!live && (
+        <div className="tl-wz-foot">
+          {setup && selectedEventId ? (
+            <Link to={`/organizer/events/${selectedEventId}/edit?step=3`} className="tl-wz-btn"><ArrowLeft className="w-4 h-4" /> Back: Tickets &amp; pricing</Link>
+          ) : (
+            <Link to={`/organizer/dashboard${selectedEventId ? `?eventId=${selectedEventId}` : ''}`} className="tl-wz-btn"><ArrowLeft className="w-4 h-4" /> Back to dashboard</Link>
+          )}
+          <div className="tl-wz-foot-right">
+            <button type="button" className="tl-wz-btn" onClick={handleSavePrices} disabled={savingPrices || tiers.length === 0}>
+              {savingPrices ? <RefreshCw className="w-4 h-4 tl-dash-spin" /> : <Check className="w-4 h-4" />} Save prices (stay here)
+            </button>
+            <button type="button" className="tl-wz-btn tl-wz-btn--green" onClick={handlePublishEvent} disabled={publishing || tiers.length === 0}>
+              {publishing ? <RefreshCw className="w-4 h-4 tl-dash-spin" /> : <Send className="w-4 h-4" />} Save &amp; continue to seating <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
