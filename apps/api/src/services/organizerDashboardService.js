@@ -51,6 +51,14 @@ const buildDashboard = async ({ organizerUser, eventId = null, orgContext = null
       heroStartsAt: true,
       heroEndsAt: true,
       postponedAt: true,
+      // Review state: a prebooked date is reserved (1st approval), then completed and approved again before it is
+      // public. The events list shows "Complete" / "In review" instead of "Upcoming" and "View" until then.
+      isHidden: true,
+      approvedAt: true,
+      reviewRequest: true,
+      prebookDraftId: true,
+      reservedAt: true,
+      launchStatus: true,
     },
     // Newest first: an event the organizer has just created is at the top of every list and picker
     orderBy: { createdAt: 'desc' },

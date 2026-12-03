@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState, useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useLocation, useNavigationType, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { insightPath } from './lib/insightPaths';
@@ -37,7 +37,6 @@ import DemandForecast from './pages/DemandForecast';
 import Notifications from './pages/Notifications';
 import NotificationBell from './components/NotificationBell';
 import HoldBar from './components/HoldBar';
-import PixelLoader from './components/events/PixelLoader';
 import SplashScreen from './components/motion/SplashScreen';
 import BehaviourReport from './pages/BehaviourReport';
 import AiMonitor from './pages/AiMonitor';
@@ -162,22 +161,6 @@ function DiscountCodeCatcher() {
   return null;
 }
 
-/** The pixel loader plays on every page change (keyed by path, so filters and query changes don't trigger it). */
-function RouteLoader() {
-  const { pathname } = useLocation();
-  // On the very first visit the splash screen already covers the page load, so the loader sits that one out
-  const [skipFirst] = useState(() => {
-    try {
-      return !sessionStorage.getItem('tl_splash_seen');
-    } catch {
-      return false;
-    }
-  });
-  const firstPath = useRef(pathname);
-  if (skipFirst && pathname === firstPath.current) return null;
-  return <PixelLoader key={pathname} />;
-}
-
 // Features still in development show the "Coming soon" page (same theme as the 404 page) instead of
 // their real page. The real pages and routes stay wired below: set the flag to false to bring one back.
 // Step 6: the three AI pages are back, rebuilt to show rule figures first and the experimental (shadow)
@@ -210,7 +193,6 @@ export default function App() {
         <SplashScreen />
         <ScrollToTop />
         <DiscountCodeCatcher />
-        <RouteLoader />
         <ProfileGate />
         <TableLabels />
         <div className="min-h-screen flex flex-col bg-[#f8fafc] text-[#212b36]">

@@ -136,7 +136,20 @@ function ReviewCard({ event, onReviewed }) {
     }
   };
 
-  const info = STAGE_INFO[kind];
+  // What this request means now: the stage text while it waits, what was decided once it is decided
+  const info = (() => {
+    if (pending) return STAGE_INFO[kind];
+    if (event.status === 'REJECTED') return { title: 'Rejected', text: 'The venue slot was released. The organizer can change the request and send it again.' };
+    if (prebook && event.launchStatus === 'APPROVED') {
+      return isPublicNow(event)
+        ? { title: 'Fully approved', text: 'Both approvals are done: the date is shown on the event page and tickets are on sale.' }
+        : { title: 'Fully approved', text: 'Both approvals are done. The date appears on the event page at its scheduled publish time, or when the organizer shows it.' };
+    }
+    if (prebook) return { title: 'Reservation confirmed', text: 'The date is held for the organizer and hidden from the public. They complete it with tickets, prices and a seating plan, then send it back here for final approval.' };
+    return isPublicNow(event)
+      ? { title: 'Approved', text: 'The event is published and tickets are on sale.' }
+      : { title: 'Approved', text: 'The event is approved. It appears publicly at its scheduled publish time, or when the organizer shows it.' };
+  })();
 
   return (
     <div className="tl-eva-row">

@@ -247,6 +247,9 @@
   text-decoration: none;
 }
 .tl-oev-view:hover { border-color: var(--aov-green); color: var(--aov-green); }
+/* The next step for an event that is not fully approved yet (Complete, Reply, Continue) */
+.tl-oev-view.is-next { border-color: rgba(245, 158, 11, 0.7); background: rgba(245, 158, 11, 0.1); color: #fbbf24; }
+.tl-oev-view.is-next:hover { border-color: #f59e0b; color: #fde68a; }
 .tl-oev-kebab {
   display: grid;
   place-items: center;

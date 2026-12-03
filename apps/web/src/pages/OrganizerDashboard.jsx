@@ -76,12 +76,23 @@ const dateTime = (iso) => {
 const place = (venue = '', city = '') => (city && !venue.toLowerCase().includes(city.toLowerCase()) ? `${venue}, ${city}` : venue || city);
 const localKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-/** Where an event is in time: upcoming (not started), live (running now) or past (ended, completed or cancelled). */
+/**
+ * Fully approved: on sale (or ended) after every approval it needs. A prebooked date needs two: its reservation,
+ * then the final approval of the completed event (tickets, prices, seating).
+ */
+const fullyApproved = (event) => ['PUBLISHED', 'PAUSED', 'COMPLETED', 'CANCELLED'].includes(event.status)
+  && !(event.prebookDraftId && event.reservedAt && event.launchStatus !== 'APPROVED');
+
+/**
+ * Where an event is: setup (not fully approved yet: draft, in review, or a reserved date to complete), upcoming
+ * (not started), live (running now) or past (ended, completed or cancelled).
+ */
 function phaseOf(event, now = Date.now()) {
   if (event.status === 'CANCELLED' || event.status === 'COMPLETED') return 'past';
   const start = new Date(event.date).getTime();
   const end = event.endsAt ? new Date(event.endsAt).getTime() : start + DEFAULT_LENGTH;
   if (end < now) return 'past';
+  if (!fullyApproved(event)) return 'setup';
   if (start <= now) return 'live';
   return 'upcoming';
 }
@@ -94,7 +105,7 @@ const STATUS_BADGE = {
   PAUSED: ['Paused', 'warn'],
   CANCELLED: ['Cancelled', 'neutral'],
 };
-const PHASE_BADGE = { upcoming: ['Upcoming', 'good'], live: ['Live', 'info'], past: ['Past', 'neutral'] };
+const PHASE_BADGE = { setup: ['Not approved yet', 'warn'], upcoming: ['Upcoming', 'good'], live: ['Live', 'info'], past: ['Past', 'neutral'] };
 /** Status pill: review states first (a reply needed, a reserved date in review), then where the event is in time. */
 function eventBadge(event, phase) {
   if (event.postponedAt) return ['Postponed', 'warn'];
@@ -114,6 +125,17 @@ const needsReview = (event) =>
 const replyNeeded = (event) => event.reviewRequest === 'CHANGES_REQUESTED' || event.launchStatus === 'CHANGES_REQUESTED';
 // First approval given (date reserved), final approval not asked for yet: the organizer completes the event
 const toComplete = (event) => Boolean(event.prebookDraftId && event.reservedAt && ['PUBLISHED', 'PAUSED'].includes(event.status) && event.launchStatus === 'NONE');
+// Visitors can open the event page only once it is fully approved and not hidden
+const isPublicNow = (event) => fullyApproved(event) && event.status !== 'CANCELLED' && !event.isHidden;
+/** The row's main button: View for a public event; otherwise the next step it is waiting for. */
+function primaryAction(event) {
+  if (isPublicNow(event)) return { label: 'View', to: `/events/${event.id}` };
+  if (toComplete(event)) return { label: 'Complete', to: `/organizer/events/${event.id}/edit?step=3`, title: 'Add tickets, prices and a seating plan, then send it for final approval', strong: true };
+  if (replyNeeded(event)) return { label: 'Reply', to: `/organizer/events/${event.id}/submit`, strong: true };
+  if (event.status === 'PENDING_APPROVAL' || event.launchStatus === 'PENDING') return { label: 'In review', to: `/organizer/events/${event.id}/submit` };
+  if (needsReview(event)) return { label: 'Continue', to: `/organizer/events/${event.id}/submit`, strong: true };
+  return { label: 'Edit', to: `/organizer/events/${event.id}/edit` };
+}
 
 // Per-event totals from the all-events tier breakdown (the API reports tiers with their event name)
 function totalsByEvent(tiers) {
@@ -596,6 +618,7 @@ export default function OrganizerDashboard() {
       { label: 'Upcoming', value: count('upcoming'), color: '#22e06b' },
       { label: 'Live', value: count('live'), color: '#38bdf8' },
       { label: 'Past', value: count('past'), color: '#94a3b8' },
+      { label: 'Not approved yet', value: count('setup'), color: '#f59e0b' },
     ];
   }, [events, phases]);
 
@@ -917,6 +940,7 @@ export default function OrganizerDashboard() {
                 {shownRows.map((ev, i) => {
                   const totals = eventTotals.get(ev.name);
                   const [badge, tone] = eventBadge(ev, phases.get(ev.id));
+                  const main = primaryAction(ev);
                   const promo = isPromotionActive(ev, 'hero') ? 'hero' : isPromotionActive(ev, 'priority') ? 'priority' : null;
                   return (
                     <tr key={ev.id} className={ev.id === selectedEventId ? 'is-selected' : undefined}>
@@ -924,7 +948,7 @@ export default function OrganizerDashboard() {
                         <div className="tl-oev-ev">
                           <img src={getEventVisual(ev, i).image} alt="" loading="lazy" onError={(e) => e.currentTarget.classList.add('is-broken')} />
                           <span>
-                            <Link to={`/events/${ev.id}`}>{ev.name}</Link>
+                            <Link to={main.to}>{ev.name}</Link>
                             {promo && (
                               <small className="tl-oev-promo">
                                 {promo === 'hero' ? 'Hero banner' : 'Top of listings'}{ev[`${promo}EndsAt`] ? ` · until ${formatPromoDay(ev[`${promo}EndsAt`])}` : ''}
@@ -943,7 +967,7 @@ export default function OrganizerDashboard() {
                       <td><span className="tl-oev-badge" data-tone={tone}>{badge}</span></td>
                       <td className="is-end">
                         <div className="tl-oev-row-actions">
-                          <Link to={`/events/${ev.id}`} className="tl-oev-view">View</Link>
+                          <Link to={main.to} className={`tl-oev-view${main.strong ? ' is-next' : ''}`} title={main.title}>{main.label}</Link>
                           <RowMenu label={`More actions for ${ev.name}`} items={rowActions(ev)} />
                         </div>
                       </td>

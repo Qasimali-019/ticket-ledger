@@ -13,7 +13,7 @@
   --dt-dim: rgba(244, 244, 241, 0.6);
   --dt-line: rgba(244, 244, 241, 0.14);
   --dt-accent: #4ade80;
-  --ex-bg: var(--dt-bg); /* PixelLoader backdrop */
+  --ex-bg: var(--dt-bg);
   --ex-ink: var(--dt-ink);
   background: radial-gradient(1200px 600px at 50% 0%, #0b2a2a 0%, rgba(5, 13, 28, 0) 70%), var(--dt-bg);
   color: var(--dt-ink);

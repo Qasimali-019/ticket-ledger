@@ -28,7 +28,6 @@ const VERTICAL_EASE = CustomEase.create('tlVertical', '0.625,0.05,0,1');
 
 const RETURN_KEY = 'tl-explore-return'; // written by Explore when a tile is opened
 const LOW_AVAILABILITY = 50;
-const LOADER_MS = 1400; // App-wide PixelLoader duration; content rises as it clears
 const RELATED_COUNT = 3;
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -140,7 +139,6 @@ function EventDetailsPage({ id }) {
 
   const rootRef = useRef(null);
   const pageRef = useRef(null);
-  const mountedAt = useRef(Date.now());
 
   const [event, setEvent] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | notfound | error
@@ -293,13 +291,12 @@ function EventDetailsPage({ id }) {
     };
   }, []);
 
-  // Page entrance (content rises as the loader clears) and the hero image parallax
+  // Page entrance (content rises once loaded) and the hero image parallax
   useLayoutEffect(() => {
     if (status !== 'ready') return undefined;
     const ctx = gsap.context(() => {
       if (!reducedMotion()) {
-        const delay = Math.max(0, mountedAt.current + LOADER_MS - 450 - Date.now()) / 1000;
-        gsap.from('.tl-dt-main', { y: 56, duration: 1.2, delay, ease: VERTICAL_EASE, clearProps: 'transform', onComplete: () => ScrollTrigger.refresh() });
+        gsap.from('.tl-dt-main', { y: 56, duration: 1.2, ease: VERTICAL_EASE, clearProps: 'transform', onComplete: () => ScrollTrigger.refresh() });
       }
       // Desktop only, like the reference: the photo drifts down at half the scroll speed
       gsap.matchMedia().add('(min-width: 768px) and (prefers-reduced-motion: no-preference)', () => {
