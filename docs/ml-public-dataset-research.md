@@ -26,8 +26,8 @@ no suitable dataset.
 | 4 | Demand at sales open (48 h) | Hotel booking demand (CC BY 4.0) | night's total bookings, predicted 120 days ahead | WAPE 0.26 vs 0.32 (same-weekday average) | **Done** (new, weak analogue) |
 | 5 | Demand after publication (next 24 h) | Hotel booking demand (CC BY 4.0) | bookings in next 24 h / 7 days from sales so far | 24 h: 1.38 vs 1.31 (too sparse); 7 days: **0.79 vs 0.93** | **Done** (new) |
 | 6 | Crowd flow | MTA hourly subway entries at stadium stations (NY Open Data) **+ game start times** | entries per hour around the start | Ridership fetched (52,500 station-hours). **Start times blocked** | **Waiting for a decision** |
-| 7 | Abandonment (session) | OTTO sessions (CC BY 4.0): clicks, carts, orders | session with cart → no order | not run | **Waiting: needs a Kaggle token** |
-| 8 | Abandoned checkout (at start) | OTTO (CC BY 4.0) | cart → order within the session or not | not run | **Waiting: needs a Kaggle token** |
+| 7 | Abandonment (session) | OTTO train split (CC BY 4.0): clicks, carts, orders | **cart-level analogue only**: cart add → item / any order within 24 h, item within 7 days | code ready, tested on dummy data | **Waiting: Kaggle token in this session** |
+| 8 | Abandoned checkout (at start) | OTTO (CC BY 4.0) | **cannot be labelled**: OTTO has no checkout-start event; covered only by the same cart-level analogue | – | **Documented limitation** |
 
 ## Per model
 
@@ -100,16 +100,35 @@ give real arrival curves around an event start (hourly, not per 5 minutes; stati
 The start times are the missing piece; see "Decisions needed".
 
 ### 7 and 8. Abandonment (session) and abandoned checkout (at checkout start)
-Need sessions with cart / checkout and order events. **OTTO** (CC BY 4.0, 12.9 M sessions with clicks, carts and
-orders) fits both: session abandonment = a cart without an order; checkout abandonment = the moment of the first cart
-in a session → order or not. It is only distributed through Kaggle.
+**OTTO** (CC BY 4.0): a German webshop, 12.9 M users' complete activity over 4 weeks (train split), with three event
+types only: clicks, carts and orders (orders of one checkout share a timestamp). Only distributed through Kaggle.
+
+What OTTO can and cannot label (checked against the dataset README):
+- **Supported: cart abandonment.** A cart add followed by no order of that item within 24 h (and within 7 days), and a
+  user-level version (no order at all within 24 h). This is the analogue used for **both** app models.
+- **Not supported: checkout abandonment.** There is no checkout-start, payment or cart-removal event; only completed
+  checkouts appear as orders. The app's labels ("abandoned after starting checkout", "abandoned checkout at its
+  start") cannot be built from OTTO, so model 8 has no genuine real-data label.
+- **Train split, not test:** the test split is the following week (in the competition version it was truncated).
+  Train sessions overlapping the test week were trimmed, so carts whose 24 h / 7 day window runs past the end of
+  train have no observable outcome; they are dropped, not counted as abandoned.
+- Other quirks: orders of items carted before the data period have no cart; a removed cart item looks the same as a
+  forgotten one.
+
+Method (`run_otto_cart_abandonment` in `ml/public_analogues.py`): a 5% sample of users (every 20th id; about 650k
+users, 11 M events), streamed so only sampled lines are parsed. Week 1 only builds item statistics, week 2 trains,
+week 3 calibrates, week 4 tests, so no row's outcome is part of its own item features. Features are what is known at
+the cart add: the user's earlier clicks, carts and orders, recent activity, clicks on the item, time since the last
+event, and the item's week-1 popularity and order rate.
 Rejected: Retailrocket (Kaggle, license not confirmed), Coveo SIGIR 2021 (research agreement), Zenodo "Fashion
 E-Commerce Customer Churn" (CC BY 4.0 but synthetic: generated names and e-mail domains), Kaggle synthetic shops.
 
 ## Decisions needed
 
-1. **Kaggle token for OTTO (models 7 and 8).** Create a free Kaggle account → Settings → API → "Create New Token",
-   and put `kaggle.json` in `C:\Users\<you>\.kaggle\`. Then both abandonment experiments can run.
+1. **Kaggle token for OTTO (model 7; model 8 has no valid label).** The fetch script uses the official `kaggle`
+   package (installed in the ml-service venv only), which reads `KAGGLE_API_TOKEN` (or `~/.kaggle/access_token`, or the
+   legacy `kaggle.json`); the script never reads or stores the token itself. Download: `python
+   scripts/fetch_public_datasets.py --only otto_recsys` (~11 GB, on the D: drive).
 2. **Game start times for crowd flow (and the better demand analogue).**
    - MLB's own schedule API (`statsapi.mlb.com`) is refused by this network's DNS ("Query refused").
    - ESPN's public schedule API refuses the fetch script (HTTP 403).

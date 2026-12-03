@@ -4,7 +4,7 @@ models or used by the app). Each one adapts a real, openly licensed dataset to t
 the same method the app uses: a split that keeps the future out of training, isotonic calibration on a later (or
 held-out) slice, and a comparison with a simple baseline. Results go to reports/public/<name>.json and .md.
 
-    python -m ml.public_analogues [bots|hotel_attendance|medical_no_show|hotel_demand_open|hotel_demand_next|all]
+    python -m ml.public_analogues [bots|hotel_attendance|medical_no_show|hotel_demand_open|hotel_demand_next|otto_cart_abandonment|all]
     (after: python scripts/fetch_public_datasets.py --only <dataset>)
 
 None of these datasets is ticketing data: the numbers show whether the METHOD and the kind of signal carry over to
@@ -328,12 +328,125 @@ def _demand_next(man, h, seed, step, max_days, window):
             "zero_share_test": round(float((y == 0).mean()), 4), "features": feats}
 
 
+# ---------------------------------------------------------------------------------------------
+# 4. Abandonment: OTTO carts (cart-level analogue; OTTO has no checkout-start event)
+# ---------------------------------------------------------------------------------------------
+DAY_MS = 86_400_000
+TYPES = {"clicks": 0, "carts": 1, "orders": 2}
+
+
+def _otto_sample(path, every=20):
+    """Stream train.jsonl and keep every `every`-th user (session id % every == 0); only kept lines are parsed."""
+    import re
+    sid = re.compile(r'"session":\s*(\d+)')
+    users = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            m = sid.search(line, 0, 40)
+            if not m or int(m.group(1)) % every:
+                continue
+            ev = json.loads(line)["events"]
+            users.append((np.fromiter((e["aid"] for e in ev), np.int64, len(ev)), np.fromiter((e["ts"] for e in ev), np.int64, len(ev)),
+                          np.fromiter((TYPES[e["type"]] for e in ev), np.int8, len(ev))))
+    return users
+
+
+def _otto_rows(users, t0, t_end):
+    """One row per cart add, with what was known just before it and the outcomes after it."""
+    rows = []
+    for aid, ts, ty in users:
+        order_ts = ts[ty == 2]
+        order_aid = aid[ty == 2]
+        for i in np.flatnonzero(ty == 1):
+            t, a = ts[i], aid[i]
+            before = slice(0, i)
+            pty, pts, paid = ty[before], ts[before], aid[before]
+            later = order_ts >= t
+            rows.append({
+                "ts": int(t), "aid": int(a), "day": int((t - t0) // DAY_MS), "hour": int((t // 3_600_000) % 24), "weekday": int(((t // DAY_MS) + 4) % 7),
+                "prior_clicks": int((pty == 0).sum()), "prior_carts": int((pty == 1).sum()), "prior_orders": int((pty == 2).sum()),
+                "prior_order_batches": int(len(np.unique(pts[pty == 2]))), "days_active": float((t - ts[0]) / DAY_MS),
+                "events_last_1h": int((pts >= t - 3_600_000).sum()), "carts_last_1h": int(((pts >= t - 3_600_000) & (pty == 1)).sum()),
+                "carts_last_24h": int(((pts >= t - DAY_MS) & (pty == 1)).sum()), "clicks_on_item": int(((paid == a) & (pty == 0)).sum()),
+                "item_carted_before": int(((paid == a) & (pty == 1)).sum() > 0),
+                "secs_since_prev": float((t - pts[-1]) / 1000) if i > 0 else -1.0,
+                # Outcomes (labels): 1 = abandoned
+                "ab_item_24h": int(not ((order_aid == a) & later & (order_ts <= t + DAY_MS)).any()),
+                "ab_item_7d": int(not ((order_aid == a) & later & (order_ts <= t + 7 * DAY_MS)).any()),
+                "ab_any_24h": int(not (later & (order_ts <= t + DAY_MS)).any()),
+            })
+    df = pd.DataFrame(rows)
+    df["observable_24h"] = df["ts"] <= t_end - DAY_MS
+    df["observable_7d"] = df["ts"] <= t_end - 7 * DAY_MS
+    return df
+
+
+def run_otto_cart_abandonment(seed=0, every=20):
+    man, d = _load("otto_recsys")
+    users = _otto_sample(os.path.join(d, "train.jsonl"), every=every)
+    all_ts = np.concatenate([u[1] for u in users])
+    t0, t_end = int(all_ts.min()), int(all_ts.max())
+    df = _otto_rows(users, t0, t_end)
+    # Item popularity from week 1 only (days 0-6); training rows start in week 2, so no row's outcome is in its own item stats
+    aid = np.concatenate([u[0] for u in users]); ty = np.concatenate([u[2] for u in users])
+    wk1 = all_ts < t0 + 7 * DAY_MS
+    n_aid = int(aid.max()) + 1
+    cnt = {k: np.bincount(aid[wk1 & (ty == v)], minlength=n_aid) for k, v in TYPES.items()}
+    df["item_clicks_w1"] = cnt["clicks"][df["aid"]]
+    df["item_carts_w1"] = cnt["carts"][df["aid"]]
+    df["item_order_rate_w1"] = (cnt["orders"][df["aid"]] + 1) / (cnt["carts"][df["aid"]] + 10)   # smoothed
+    feats = ["hour", "weekday", "prior_clicks", "prior_carts", "prior_orders", "prior_order_batches", "days_active", "events_last_1h",
+             "carts_last_1h", "carts_last_24h", "clicks_on_item", "item_carted_before", "secs_since_prev", "item_clicks_w1",
+             "item_carts_w1", "item_order_rate_w1"]
+    res = {"source": _src(man), "sample": {"users_every": every, "users": len(users), "events": int(len(all_ts)), "cart_rows": int(len(df)),
+                                           "period_days": round((t_end - t0) / DAY_MS, 2)},
+           "split": "week 1: item statistics only; week 2: train; week 3: calibration; week 4: test (carts whose outcome window "
+                    "runs past the end of the data are dropped)",
+           "labels": {}}
+    for label, obs in (("ab_item_24h", "observable_24h"), ("ab_any_24h", "observable_24h"), ("ab_item_7d", "observable_7d")):
+        x = df[df[obs]]
+        tr, ca, te = x[x["day"].between(7, 13)], x[x["day"].between(14, 20)], x[x["day"] >= 21]
+        if len(te) == 0:   # the 7-day label leaves no week-4 carts: test on week 3, calibrate on the second half of week 2
+            tr, ca, te = x[x["day"].between(7, 10)], x[x["day"].between(11, 13)], x[x["day"].between(14, 20)]
+        _, p = _classifier(tr, ca, te, feats, [], y=label, seed=seed)
+        y = te[label].to_numpy()
+        base = float(tr[label].mean())
+        rule = ((te["prior_order_batches"] == 0).astype(float) + 0.5 * (te["clicks_on_item"] == 0)).to_numpy()
+        res["labels"][label] = {"rows": {"train": len(tr), "calibration": len(ca), "test": len(te)},
+                                "test_days": [int(te["day"].min()), int(te["day"].max())],
+                                "abandon_rate": {"train": round(base, 4), "test": round(float(y.mean()), 4)},
+                                "model": _prob_report(y, p, base),
+                                "rule": {"auc": round(metrics.auc(y, rule), 4), "top10_share": round(metrics.top_share(y, rule), 4)}}
+    names = {"ab_item_24h": "Item not ordered within 24 h", "ab_any_24h": "No order at all within 24 h", "ab_item_7d": "Item not ordered within 7 days"}
+    L = ["# PUBLIC analogue: cart abandonment on OTTO (train split)", "",
+         f"**Source:** {man['citation']} License: {man['license']}. A German webshop, not ticketing; experiment only.", "",
+         f"Sample: every {every}th user ({len(users):,} users, {len(all_ts):,} events, {len(df):,} cart adds over {res['sample']['period_days']} days).",
+         f"Split: {res['split']}.", "",
+         "| Label (1 = abandoned) | Test rows | Abandon rate | AUC | Avg precision | Top-10% share | Brier (base rate) | Calibration error | Rule AUC |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    for label, r in res["labels"].items():
+        m = r["model"]
+        L.append(f"| {names[label]} | {r['rows']['test']:,} | {r['abandon_rate']['test']:.1%} | {m['auc']} | {m['average_precision']} | {m['top10_share']} | "
+                 f"{m['brier']} ({m['brier_base_rate']}) | {m['calibration_error_ece']} | {r['rule']['auc']} |")
+    L += ["", "Rule: no earlier order by this user, and the item was not clicked before the cart add.", "",
+          "**Limits.** OTTO records clicks, carts and orders only. There is no checkout-start, payment or cart-removal event, so the "
+          "app's two abandonment labels (abandoned after starting checkout; abandoned checkout at its start) cannot be built: this is "
+          "the cart-level analogue for both. Orders of items carted before the data period have no cart; carts removed from the "
+          "basket look the same as forgotten ones."]
+    return _write("otto_cart_abandonment", res, L)
+
+
 RUNS = {"bots": run_bots, "hotel_attendance": run_hotel_attendance, "medical_no_show": run_medical_no_show,
-        "hotel_demand_open": run_hotel_demand_open, "hotel_demand_next": run_hotel_demand_next}
+        "hotel_demand_open": run_hotel_demand_open, "hotel_demand_next": run_hotel_demand_next,
+        "otto_cart_abandonment": run_otto_cart_abandonment}
 
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     for name, fn in RUNS.items():
         if which in ("all", name):
-            r = fn()
+            try:
+                r = fn()
+            except FileNotFoundError as err:
+                print(name, "skipped: dataset not fetched", err.filename)
+                continue
             print(name, json.dumps({k: v for k, v in r.items() if k not in ("source", "features")}, default=float)[:900])

@@ -103,6 +103,21 @@ CATALOGUE = {
                        "buyers. No purchases and no timestamps per session (random split only). Experiments only.",
         "files": ["simple_features.csv", "semantic_features.csv"], "fetch": True, "format": "csv",
     },
+    "otto_recsys": {
+        "title": "OTTO session dataset, train split (4 weeks of complete user activity: clicks, carts, orders)",
+        "url": "kaggle:otto/recsys-dataset/train.jsonl",
+        "page": "https://github.com/otto-de/recsys-dataset",
+        "license": "CC BY 4.0 (dataset README, checked 2026-12-03); code MIT",
+        "citation": "Philipp Normann, Sophie Baumeister & Timo Wilm (2023). OTTO Recommender Systems Dataset. https://github.com/otto-de/recsys-dataset",
+        "rows": 12899779, "label": "derived: a cart add followed by an order of that item (or any order) within 24 h / 7 days",
+        "feature": "Abandonment (both models): cart-level analogue only",
+        "suitability": "Real webshop activity with carts and orders. Only clicks, carts and orders are recorded: no checkout-start, "
+                       "payment or cart-removal event, so checkout abandonment cannot be labelled; cart abandonment can. The train "
+                       "split is used because the test split is the following week (sessions overlapping it were trimmed from "
+                       "train, so carts too close to the end have no observable outcome and are dropped). Experiments only.",
+        # ~11 GB unzipped: not fetched by default (python scripts/fetch_public_datasets.py --only otto_recsys)
+        "files": ["train.jsonl"], "fetch": False, "format": "kaggle", "kaggle": {"dataset": "otto/recsys-dataset", "file": "train.jsonl"},
+    },
     "mta_stadium_ridership": {
         "title": "MTA Subway Hourly Ridership 2020-2024, stadium stations (161 St-Yankee Stadium, Mets-Willets Point)",
         "url": "https://data.ny.gov/resource/wujg-7c2s.json",
@@ -135,8 +150,6 @@ CATALOGUE = {
 # Looked at and NOT used
 REJECTED = {
     "fashion_ecommerce_churn_zenodo_21805972": "CC BY 4.0, but synthetic (generated names and company e-mail domains): not real data.",
-    "otto_recsys": "CC BY 4.0 and the right shape for both abandonment models (clicks, carts, orders), but only on Kaggle: needs "
-                   "a Kaggle account token. Pending.",
     "retailrocket": "Kaggle only; license not confirmed. Not used.",
     "retrosheet": "Host unreachable from this network (2026-12-03). ESPN schedules used for start times instead.",
     "kaggle_event_recommendation_challenge": "Kaggle competition data: the rules page could not be read (script-rendered), and "
@@ -208,9 +221,42 @@ def fetch_espn(meta, path):
     return open(path, "rb").read()
 
 
+def sha256_file(path, chunk=1 << 24):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fetch_kaggle(name, meta, out):
+    """Kaggle download through the official package. Credentials come from KAGGLE_API_TOKEN (or ~/.kaggle/access_token,
+    or the legacy kaggle.json): this script never reads, prints or stores them. Large files are hashed in chunks."""
+    from kaggle.api.kaggle_api_extended import KaggleApi   # importing `kaggle` itself authenticates at import time
+    api = KaggleApi()
+    api.authenticate()
+    k = meta["kaggle"]
+    api.dataset_download_file(k["dataset"], k["file"], path=out, force=False, quiet=False)
+    target = os.path.join(out, k["file"])
+    if not os.path.exists(target) and os.path.exists(target + ".zip"):
+        with zipfile.ZipFile(target + ".zip") as z:
+            z.extract(k["file"], out)
+        os.remove(target + ".zip")
+    digest = sha256_file(target)
+    manifest = {"source_class": "PUBLIC", "name": name, **{x: meta[x] for x in ("title", "url", "page", "license", "citation", "label", "feature", "suitability")},
+                "archive_sha256": digest, "files": {k["file"]: digest},
+                "downloaded_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "never": "train or evaluate a TicketLedger candidate; be presented as TicketLedger customer data"}
+    with open(os.path.join(out, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+    return manifest
+
+
 def fetch(name, meta):
     out = os.path.join(BASE, name)
     os.makedirs(out, exist_ok=True)
+    if meta.get("format") == "kaggle":
+        return fetch_kaggle(name, meta, out)
     fmt = meta.get("format")
     if fmt in ("mta", "espn"):
         blob = (fetch_mta if fmt == "mta" else fetch_espn)(meta, os.path.join(out, meta["files"][0]))
