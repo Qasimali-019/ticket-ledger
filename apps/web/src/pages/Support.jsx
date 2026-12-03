@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { MessagesSquare, Plus, Send, X } from 'lucide-react';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
@@ -16,11 +16,19 @@ export default function Support() {
   const [tickets, setTickets] = useState(null);
   const [orders, setOrders] = useState([]);
   const [filter, setFilter] = useState('open');
-  const [form, setForm] = useState({ category: 'BOOKING', subject: '', message: '', orderId: '' });
+  // /support?new=REFUND&orderId=…&subject=…: opened from Payments & refunds on the profile, the form starts filled in
+  const [params] = useSearchParams();
+  const preset = params.get('new');
+  const [form, setForm] = useState(() => ({
+    category: preset || 'BOOKING',
+    subject: (params.get('subject') || '').slice(0, 140),
+    message: '',
+    orderId: params.get('orderId') || '',
+  }));
   const [files, setFiles] = useState([]);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [open, setOpen] = useState(false); // the New request dialog
+  const [open, setOpen] = useState(Boolean(preset)); // the New request dialog
   const dialogRef = useRef(null);
   const openerRef = useRef(null);
 

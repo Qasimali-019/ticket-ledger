@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import BasicShell from '../components/basic/BasicShell';
 import { useDialog } from '../components/ui/DialogProvider';
 import ChangePasswordCard from '../components/account/ChangePasswordCard';
+import PaymentsRefunds from '../components/account/PaymentsRefunds';
 import '../components/account/overview.css';
 import {
   User,
@@ -51,6 +52,7 @@ import {
   Boxes,
   Zap,
   CalendarDays,
+  ReceiptText,
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -479,6 +481,7 @@ export default function Profile() {
       case 'preferred-website': return 'Preferred Website';
       case 'api-keys': return 'API keys';
       case 'privacy': return 'Privacy';
+      case 'payments': return 'Payments & refunds';
       case 'overview': return 'Overview';
       default: return 'Settings';
     }
@@ -525,6 +528,9 @@ export default function Profile() {
               <div className="tl-ov-nav-list">
                 <Link to="/wallet"><Ticket className="w-4 h-4" aria-hidden="true" /> My tickets</Link>
                 <Link to="/my-bookings"><Clock className="w-4 h-4" aria-hidden="true" /> Order history</Link>
+                <button type="button" className={activeTab === 'payments' ? 'is-active' : ''} aria-current={activeTab === 'payments' ? 'page' : undefined} onClick={() => goTab('payments')}>
+                  <ReceiptText className="w-4 h-4" aria-hidden="true" /> Payments &amp; refunds
+                </button>
               </div>
             )}
           </div>
@@ -1462,6 +1468,8 @@ export default function Profile() {
           {/* ========================================================================= */}
           {/* TAB: OVERVIEW (ACCOUNT SUMMARY)                                           */}
           {/* ========================================================================= */}
+          {activeTab === 'payments' && <PaymentsRefunds />}
+
           {activeTab === 'overview' && (
             <div className="tl-ov">
               <section className="tl-ov-hero">

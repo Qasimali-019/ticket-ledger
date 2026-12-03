@@ -243,7 +243,7 @@ export default function App() {
               <Route path="/booking-success/:id" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
               <Route path="/bookings/:orderId/confirmation" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
               <Route path="/bookings/:id/confirmation" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
-              <Route path="/resale" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'SUPER_ADMIN']}><ResaleMarketplace /></ProtectedRoute>} />
+              <Route path="/resale" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN']}><ResaleMarketplace /></ProtectedRoute>} />
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
               <Route path="/verify" element={<VerifyOtp />} />
@@ -254,9 +254,9 @@ export default function App() {
               <Route path="/company" element={<CompanyRegistration />} />
 
               {/* Protected Customer Routes */}
-              <Route path="/wallet" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'SUPER_ADMIN']}><DigitalWallet /></ProtectedRoute>} />
-              <Route path="/my-bookings" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'SUPER_ADMIN']}><MyBookings /></ProtectedRoute>} />
-              <Route path="/my-nfts" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'SUPER_ADMIN']}><MyNFTTickets /></ProtectedRoute>} />
+              <Route path="/wallet" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN']}><DigitalWallet /></ProtectedRoute>} />
+              <Route path="/my-bookings" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN']}><MyBookings /></ProtectedRoute>} />
+              <Route path="/my-nfts" element={<ProtectedRoute allowedRoles={['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN']}><MyNFTTickets /></ProtectedRoute>} />
               <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
               <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
 

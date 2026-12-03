@@ -83,7 +83,7 @@ export default function SiteFooter({ onCategories }) {
             <ul>
               {isAuthenticated ? (
                 <>
-                  {['CUSTOMER', 'SUPER_ADMIN'].includes(user?.role) && <li><Link to="/wallet">My tickets</Link></li>}
+                  {['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN'].includes(user?.role) && <li><Link to="/wallet">My tickets</Link></li>}
                   <li><Link to="/profile">Profile</Link></li>
                 </>
               ) : (

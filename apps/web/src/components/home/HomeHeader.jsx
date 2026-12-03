@@ -24,10 +24,10 @@ function useMenuGroups(onCategories) {
     // One entry: the categories page (it lists every category)
     { label: 'Categories', to: '/categories' },
   ];
-  if (!isAuthenticated || role === 'CUSTOMER' || role === 'SUPER_ADMIN') discover.push({ label: 'Fan Resale', to: '/resale' });
+  if (!isAuthenticated || ['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN'].includes(role)) discover.push({ label: 'Fan Resale', to: '/resale' });
   groups.push({ title: 'Discover', items: discover });
 
-  if (role === 'CUSTOMER' || role === 'SUPER_ADMIN') {
+  if (['CUSTOMER', 'ORGANIZER', 'SUPER_ADMIN'].includes(role)) {
     groups.push({
       title: 'My Tickets',
       items: [

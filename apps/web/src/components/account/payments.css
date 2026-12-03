@@ -1,0 +1,75 @@
+/* Payments & refunds (profile tab, PaymentsRefunds.jsx). Reuses the overview's stats and panels (overview.css);
+   light green on the paper theme, dark glass on the dark shell. */
+.tl-pr { display: grid; gap: 16px; min-width: 0; }
+.tl-pr-intro h1 { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; color: #0b1a10; }
+.tl-pr-intro p { max-width: 64ch; margin-top: 4px; font-size: 14px; line-height: 1.5; color: #5b6b61; }
+.tl-pr-stat-note { font-size: 12.5px; color: #5b6b61; }
+.tl-pr-stat-wait .tl-ov-stat-icon { background: #fdf3dc; color: #a16207; }
+
+.tl-pr-alert { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid #f5c2bd; border-radius: 12px; background: #fdf1ef; color: #8a1c12; font-size: 14px; line-height: 1.45; }
+.tl-pr-alert svg { flex: 0 0 auto; margin-top: 1px; }
+.tl-pr-error { margin-bottom: 10px; font-size: 14px; color: #b42318; }
+
+.tl-pr-tabs { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid #e2e8e1; border-radius: 10px; background: #f6faf6; }
+.tl-pr-tabs button { min-height: 32px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: #5b6b61; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.tl-pr-tabs button:hover:not(.is-on) { color: #0b1a10; }
+.tl-pr-tabs button.is-on { background: #15803d; color: #fff; }
+
+.tl-pr-list { display: grid; gap: 8px; }
+.tl-pr-row { display: flex; align-items: flex-start; gap: 14px; padding: 14px; border: 1px solid #edf1ec; border-radius: 12px; }
+.tl-pr-row.is-failed { border-color: #f5c2bd; }
+.tl-pr-icon { display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: 10px; background: #eef1f4; color: #475569; }
+.tl-pr-row.is-refund .tl-pr-icon { background: #e1eee3; color: #15803d; }
+.tl-pr-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tl-pr-main strong { font-size: 14.5px; color: #0b1a10; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-pr-main small { font-size: 12.5px; color: #5b6b61; }
+.tl-pr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.tl-pr-method, .tl-pr-ref { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 0 8px; border: 1px solid #e2e8e1; border-radius: 6px; background: #fff; color: #475569; font-size: 12px; font-weight: 600; }
+.tl-pr-ref { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; cursor: pointer; max-width: 100%; }
+.tl-pr-ref span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-pr-ref:hover { border-color: #15803d; color: #15803d; }
+.tl-pr-fail { margin-top: 4px; font-size: 13px; color: #b42318; }
+.tl-pr-fail a { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.tl-pr-side { display: grid; justify-items: end; gap: 6px; flex: 0 0 auto; text-align: right; }
+.tl-pr-amount { font-size: 15px; font-weight: 800; color: #0b1a10; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-pr-row.is-refund .tl-pr-amount { color: #15803d; }
+.tl-pr-status { padding: 4px 10px; border-radius: 999px; font: 700 11px/1 'JetBrains Mono', monospace; white-space: nowrap; }
+.tl-pr-status.is-ok { background: #e3f1e5; color: #15803d; }
+.tl-pr-status.is-wait { background: #fdf3dc; color: #a16207; }
+.tl-pr-status.is-bad { background: #fdecea; color: #b42318; }
+.tl-pr-status.is-muted { background: #eef1f4; color: #475569; }
+
+.tl-pr-notes { display: grid; gap: 10px; font-size: 14px; line-height: 1.5; color: #334155; }
+.tl-pr-notes li { display: flex; gap: 10px; }
+.tl-pr-notes svg { flex: 0 0 auto; margin-top: 3px; color: #15803d; }
+
+@media (max-width: 560px) {
+  .tl-pr-row { flex-wrap: wrap; }
+  .tl-pr-side { width: 100%; grid-auto-flow: column; justify-content: space-between; align-items: center; padding-left: 56px; }
+}
+
+/* ---------- Dark shell ---------- */
+.tl-basic--dark .tl-pr-intro h1, .tl-basic--dark .tl-pr-main strong, .tl-basic--dark .tl-pr-amount { color: #f4f4f1; }
+.tl-basic--dark .tl-pr-intro p, .tl-basic--dark .tl-pr-main small, .tl-basic--dark .tl-pr-stat-note { color: rgba(244, 244, 241, 0.65); }
+.tl-basic--dark .tl-pr-stat-wait .tl-ov-stat-icon { border-color: rgba(252, 211, 77, 0.5); background: rgba(252, 211, 77, 0.12); color: #fcd34d; box-shadow: 0 0 16px rgba(252, 211, 77, 0.18); }
+.tl-basic--dark .tl-pr-alert { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.1); color: #fecaca; }
+.tl-basic--dark .tl-pr-error, .tl-basic--dark .tl-pr-fail { color: #fca5a5; }
+.tl-basic--dark .tl-pr-tabs { border-color: rgba(244, 244, 241, 0.14); background: rgba(244, 244, 241, 0.04); }
+.tl-basic--dark .tl-pr-tabs button { color: rgba(244, 244, 241, 0.65); }
+.tl-basic--dark .tl-pr-tabs button:hover:not(.is-on) { color: #fff; }
+.tl-basic--dark .tl-pr-tabs button.is-on { background: #22e06b; color: #04140a; box-shadow: 0 0 16px rgba(34, 224, 107, 0.35); }
+.tl-basic--dark .tl-pr-row { border-color: rgba(244, 244, 241, 0.12); background: rgba(244, 244, 241, 0.03); }
+.tl-basic--dark .tl-pr-row:hover { border-color: rgba(34, 224, 107, 0.4); }
+.tl-basic--dark .tl-pr-row.is-failed { border-color: rgba(248, 113, 113, 0.45); }
+.tl-basic--dark .tl-pr-icon { background: rgba(244, 244, 241, 0.08); color: rgba(244, 244, 241, 0.8); }
+.tl-basic--dark .tl-pr-row.is-refund .tl-pr-icon { border: 1px solid rgba(34, 224, 107, 0.45); background: rgba(34, 224, 107, 0.12); color: #22e06b; }
+.tl-basic--dark .tl-pr-row.is-refund .tl-pr-amount { color: #22e06b; }
+.tl-basic--dark .tl-pr-method, .tl-basic--dark .tl-pr-ref { border-color: rgba(244, 244, 241, 0.14); background: rgba(244, 244, 241, 0.05); color: rgba(244, 244, 241, 0.8); }
+.tl-basic--dark .tl-pr-ref:hover { border-color: #22e06b; color: #22e06b; }
+.tl-basic--dark .tl-pr-status.is-ok { background: rgba(34, 224, 107, 0.15); color: #86efac; }
+.tl-basic--dark .tl-pr-status.is-wait { background: rgba(252, 211, 77, 0.14); color: #fcd34d; }
+.tl-basic--dark .tl-pr-status.is-bad { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
+.tl-basic--dark .tl-pr-status.is-muted { background: rgba(244, 244, 241, 0.1); color: rgba(244, 244, 241, 0.75); }
+.tl-basic--dark .tl-pr-notes { color: rgba(244, 244, 241, 0.8); }
+.tl-basic--dark .tl-pr-notes b { color: #f4f4f1; }
+.tl-basic--dark .tl-pr-notes svg { color: #22e06b; }
