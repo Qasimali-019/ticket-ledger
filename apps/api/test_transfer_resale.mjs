@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import prisma from './src/config/prisma.js';
+import { resaleFixture, PASSWORD } from './test_fixtures/resaleFixture.js';
 
 const BASE_URL = 'http://localhost:5000/api';
+
+// Its own upcoming event and ticket, and Customer B made in the database (test_fixtures/resaleFixture.js)
+const fixture = resaleFixture('Transfer Test Event');
 
 test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', async (t) => {
   let customerAToken = null;
@@ -17,6 +21,7 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
   let originalPrice = 0;
   let oldTicketNonce = null;
   let oldTicketPass = null; // the signed pass Customer A held before the resale
+  t.after(() => fixture.retire());
 
   // 1. Authenticate Customer A
   await t.test('1. Authenticate Customer A (Original Ticket Holder)', async () => {
@@ -51,27 +56,12 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
   });
 
   // 3. Register Customer B (Recipient / Buyer)
-  await t.test('3. Register fresh Customer B account (Recipient / Buyer)', async () => {
-    const uniqueEmail = `buyer_${Date.now()}@ticketledger.pk`;
-    const randomPhone = `+92${Math.floor(3000000000 + Math.random() * 99999999)}`;
-    const regRes = await fetch(`${BASE_URL}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: uniqueEmail,
-        password: 'Password@123',
-        name: 'Bilal Khan',
-        phone: randomPhone,
-      }),
-    });
-    assert.equal(regRes.status, 201);
-
-    // Registration no longer returns a session; mark the email verified directly, then log in
-    await prisma.user.update({ where: { email: uniqueEmail }, data: { emailVerifiedAt: new Date(), status: 'ACTIVE' } });
+  await t.test('3. Create fresh Customer B account (Recipient / Buyer)', async () => {
+    const uniqueEmail = (await fixture.createCustomer('buyer', 'Bilal Khan')).email;
     const loginRes = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: uniqueEmail, password: 'Password@123' }),
+      body: JSON.stringify({ email: uniqueEmail, password: PASSWORD }),
     });
     const loginData = await loginRes.json();
     assert.equal(loginRes.status, 200);
@@ -97,6 +87,7 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
       }
     }
 
+    const fixtureTicketId = (await fixture.futureTicket('customer@ticketledger.pk')).ticket.id;
     const res = await fetch(`${BASE_URL}/tickets/wallet`, {
       headers: { Authorization: `Bearer ${customerAToken}` },
     });
@@ -104,10 +95,10 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
     assert.equal(res.status, 200);
     assert.ok(data.data.tickets.length >= 1, 'Customer A should have at least 1 ticket');
 
-    // Pick an active ticket
-    const activeTickets = data.data.tickets.filter((tk) => tk.status === 'ACTIVE');
-    assert.ok(activeTickets.length >= 1, 'Customer A should have at least 1 active ticket');
-    testTicketA = activeTickets[0];
+    // The upcoming fixture ticket (resale and transfer are allowed only before the event starts)
+    testTicketA = data.data.tickets.find((tk) => tk.id === fixtureTicketId);
+    assert.ok(testTicketA, 'Customer A sees the upcoming fixture ticket');
+    assert.equal(testTicketA.status, 'ACTIVE');
     activeEventId = testTicketA.event.id;
     originalPrice = Number(testTicketA.price);
     oldTicketNonce = testTicketA.qr.nonce;
