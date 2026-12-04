@@ -12,9 +12,10 @@ export function pageOf(list, page, size = PAGE_SIZE) {
 }
 
 /** Previous / next pager under a list: which rows are shown, and buttons to move a page at a time. */
-export default function Pager({ page, total, onPage, label, size = PAGE_SIZE }) {
-  const pages = Math.ceil(total / size);
-  if (pages <= 1) return null;
+// `always`: keep the pager (buttons disabled) even when everything fits on one page
+export default function Pager({ page, total, onPage, label, size = PAGE_SIZE, always = false }) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (pages <= 1 && !(always && total > 0)) return null;
   const from = page * size + 1;
   const to = Math.min(total, (page + 1) * size);
   return (

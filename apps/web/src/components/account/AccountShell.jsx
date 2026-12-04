@@ -35,7 +35,7 @@ export const ACCOUNT_LINKS = [
  * height (data loaded, filter switched) so the scroll scenes are re-measured and new cards revealed.
  * `nav` replaces the customer account tabs (pass [] for none).
  */
-export default function AccountShell({ eyebrow, title, intro, image, stats = [], actions, contentKey, nav = ACCOUNT_LINKS, children }) {
+export default function AccountShell({ eyebrow, title, intro, image, stats = [], actions, contentKey, nav = ACCOUNT_LINKS, scrollScenes = true, children }) {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const rootRef = useRef(null);
@@ -43,9 +43,9 @@ export default function AccountShell({ eyebrow, title, intro, image, stats = [],
   const [portalEl, setPortalEl] = useState(null);
 
   useLayoutEffect(() => {
-    const mm = initAccountMotion(rootRef.current);
+    const mm = initAccountMotion(rootRef.current, { scenes: scrollScenes });
     return () => mm.revert();
-  }, []);
+  }, [scrollScenes]);
 
   // A fresh visit starts at the top of the intro; back/forward keep the browser's restored position
   useEffect(() => {

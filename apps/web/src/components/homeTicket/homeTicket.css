@@ -366,6 +366,11 @@ a.tl-ht-tile:hover { transform: translateY(-4px); }
 .tl-ht--reveal .tl-ht-footwrap { position: fixed; left: 0; right: 0; bottom: 0; z-index: 0; visibility: hidden; max-height: 100vh; overflow-y: auto; overscroll-behavior: contain; }
 .tl-ht--reveal .tl-ht-footwrap.is-on { visibility: visible; }
 .tl-ht--reveal .tl-ht-page { z-index: 1; }
+/* The page sits over the footer, and its end is a transparent spacer the footer shows through: let clicks there
+   reach the footer (the page itself passes clicks through; its sections take them as before) */
+.tl-ht--reveal .tl-ht-page { pointer-events: none; }
+.tl-ht--reveal .tl-ht-page > * { pointer-events: auto; }
+.tl-ht--reveal .tl-ht-page > .tl-ht-foot-spacer, .tl-ht--reveal .tl-ht-page > .tl-ht-gap { pointer-events: none; }
 
 /* ---------- Splash: big words with ticket stubs scattered across ---------- */
 .tl-ht-splash {

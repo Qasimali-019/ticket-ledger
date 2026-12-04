@@ -328,3 +328,32 @@
 .tl-acct-section-title { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
 .tl-acct-section--dark .tl-acct-section-title { color: #22e06b; text-shadow: 0 0 30px rgba(34, 224, 107, 0.35); }
 @media (min-width: 721px) { .tl-acct-section-title { white-space: nowrap; } }
+
+/* ---------- Account dialogs (wallet: transfer, resale, history, transfer log; NFT tickets): the site's type ----------
+   Same font, sizes and card as the rest of TicketLedger (e.g. the ticket details pop-up) instead of the tiny
+   10–12 px utility text. Colours come from the .tl-acct-skin rules above. */
+.tl-acct-skin .fixed.inset-0 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; background-color: rgba(3, 10, 6, 0.72); }
+.tl-acct-skin .fixed.inset-0 > div {
+  border: 1px solid rgba(74, 222, 128, 0.24);
+  border-radius: 18px;
+  background: #0b1a12;
+  color: #f3f7f4;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  line-height: 1.5;
+}
+.tl-acct-skin .fixed.inset-0 h3 { font-size: 20px !important; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; color: #f3f7f4; }
+.tl-acct-skin .fixed.inset-0 h4 { font-size: 15px; font-weight: 700; }
+.tl-acct-skin .fixed.inset-0 .text-\[9px\],
+.tl-acct-skin .fixed.inset-0 .text-\[10px\],
+.tl-acct-skin .fixed.inset-0 .text-\[11px\] { font-size: 13px; }
+.tl-acct-skin .fixed.inset-0 .text-xs { font-size: 14px; line-height: 1.5; }
+.tl-acct-skin .fixed.inset-0 .text-sm { font-size: 15px; }
+.tl-acct-skin .fixed.inset-0 .font-mono { font-family: ui-monospace, 'JetBrains Mono', Consolas, monospace; font-size: 13px; }
+.tl-acct-skin .fixed.inset-0 label { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; color: rgba(243, 247, 244, 0.72); }
+.tl-acct-skin .fixed.inset-0 input,
+.tl-acct-skin .fixed.inset-0 select,
+.tl-acct-skin .fixed.inset-0 textarea { font-family: inherit; font-size: 15px; padding: 11px 14px; border-radius: 12px; }
+.tl-acct-skin .fixed.inset-0 button { font-family: inherit; font-size: 14px; font-weight: 700; }
+.tl-acct-skin .fixed.inset-0 form button[type='submit'],
+.tl-acct-skin .fixed.inset-0 form button[type='button'] { min-height: 42px; padding-inline: 18px; border-radius: 12px; }
+.tl-acct-skin .fixed.inset-0 strong, .tl-acct-skin .fixed.inset-0 .font-bold { font-weight: 700; }

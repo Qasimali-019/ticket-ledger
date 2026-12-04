@@ -397,6 +397,7 @@ export default function DigitalWallet() {
 
   return (
     <AccountShell
+      scrollScenes={false}
       eyebrow="My account · Cryptographic gate passes"
       title={['Your', 'tickets']}
       intro="Signed gate passes, ready to scan at the turnstile. Transfer a pass to a friend, list it for fan resale, or download it as a PDF."
@@ -573,7 +574,7 @@ export default function DigitalWallet() {
                 />
               ))}
             </div>
-            <Pager page={paged.page} total={displayedTickets.length} onPage={(p) => { setPage(p); document.getElementById('wallet-search')?.scrollIntoView({ block: 'center' }); }} label="Passes" size={5} />
+            <Pager page={paged.page} total={displayedTickets.length} onPage={(p) => { setPage(p); document.getElementById('wallet-search')?.scrollIntoView({ block: 'center' }); }} label="Passes" size={5} always />
           </div>
         )}
 
