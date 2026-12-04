@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 test('MODULE 16 - Purchase Intent Analytics & Funnel Page Tests', async (t) => {
   let adminToken = null;

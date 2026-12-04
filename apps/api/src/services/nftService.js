@@ -6,6 +6,28 @@ import { notifyAdmins } from './notificationService.js';
 import { nftState } from './ticketStatus.js';
 import { signTransfer, walletAddressFor } from './walletService.js';
 
+/**
+ * Polygon (Amoy included) refuses to mine transactions tipping less than 25 gwei, and its base fee swings between
+ * blocks, so ethers' default (RPC tip, 2 x the last base fee) left relayer transactions pending for good (seen on Amoy
+ * 2026-12-05: max fee 37.8 gwei against a base fee of ~30). The relayer's sends take their fees from getFeeData, so
+ * this raises the tip to NFT_MIN_PRIORITY_GWEI (default 30) and the max fee to the largest of the usual estimate,
+ * 2 x base + tip and 2 x eth_gasPrice. Only the cap rises; a mined transaction pays base fee + tip.
+ */
+export function applyFeeFloor(provider, minTipGwei = Number(process.env.NFT_MIN_PRIORITY_GWEI || 30)) {
+  const original = provider.getFeeData.bind(provider);
+  const minTip = ethers.parseUnits(String(minTipGwei), 'gwei');
+  provider.getFeeData = async () => {
+    const [fee, block] = await Promise.all([original(), provider.getBlock('latest')]);
+    const base = block?.baseFeePerGas ?? 0n;
+    const tip = fee.maxPriorityFeePerGas != null && fee.maxPriorityFeePerGas > minTip ? fee.maxPriorityFeePerGas : minTip;
+    let maxFee = 2n * base + tip;
+    if (fee.maxFeePerGas != null && fee.maxFeePerGas > maxFee) maxFee = fee.maxFeePerGas;
+    if (fee.gasPrice != null && 2n * fee.gasPrice > maxFee) maxFee = 2n * fee.gasPrice;
+    return new ethers.FeeData(fee.gasPrice, maxFee, tip);
+  };
+  return provider;
+}
+
 /*
  * NFT ticket issuance with recovery, verification and an admin resolution workflow.
  *
@@ -139,6 +161,7 @@ export class NFTService {
       // cacheTimeout -1: ethers otherwise reuses identical RPC answers for 250 ms, so two relayer transactions in quick
       // succession could read the same pending nonce ("nonce has already been used"). Sends are serialized by the lock.
       const provider = new ethers.JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: ethers.Network.from(config.chainId), cacheTimeout: -1 });
+      if (config.chainId !== 31337) applyFeeFloor(provider);
       const result = check ? await checkOnChain({ ...config }, provider) : { ok: true, problems: [] };
       this.problems.push(...result.problems);
       if (result.ok) {

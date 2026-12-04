@@ -3,6 +3,7 @@
 //   npx hardhat run scripts/deploy.cjs --network amoy        (needs DEPLOYER_PRIVATE_KEY with faucet POL)
 // Then authorize the API relayer: NFT_CONTRACT=0x… MINTER=0x… EXECUTE=1 npx hardhat run scripts/set-minter.cjs --network amoy
 const hre = require("hardhat");
+const { feeOverrides } = require("./fees.cjs");
 
 const ALLOWED = { 80002: "Polygon Amoy testnet", 31337: "Local Hardhat chain" };
 const EXPLORER = { 80002: "https://amoy.polygonscan.com" };
@@ -24,8 +25,12 @@ async function main() {
   console.log("Contract owner:", owner);
 
   const TicketLedgerNFT = await hre.ethers.getContractFactory("TicketLedgerNFT");
-  const ticketNFT = await TicketLedgerNFT.deploy(owner);
-  const receipt = await ticketNFT.deploymentTransaction().wait();
+  const fees = await feeOverrides(hre.ethers.provider, id);
+  const ticketNFT = await TicketLedgerNFT.deploy(owner, fees);
+  const deployTx = ticketNFT.deploymentTransaction();
+  console.log("Deployment transaction:", deployTx.hash, EXPLORER[id] ? `(${EXPLORER[id]}/tx/${deployTx.hash})` : "");
+  const receipt = await deployTx.wait();
+  if (!receipt || receipt.status !== 1) throw new Error("The deployment transaction did not succeed.");
 
   const contractAddress = await ticketNFT.getAddress();
   console.log("TicketLedgerNFT v2 deployed:", contractAddress);

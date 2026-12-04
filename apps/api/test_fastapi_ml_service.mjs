@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 const ML_URL = 'http://localhost:8000';
 
 test('MODULE 15 - FastAPI ML Service & Node.js Score Persistence Tests', async (t) => {

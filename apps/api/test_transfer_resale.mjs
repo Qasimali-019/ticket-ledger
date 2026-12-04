@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import prisma from './src/config/prisma.js';
 import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
+import { fakeSafepay } from './test_fixtures/fakeSafepay.js';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 // Its own upcoming event and ticket, and Customer B made in the database (test_fixtures/eventFixture.js)
 const fixture = eventFixture('Transfer Test Event');
+// Resale is paid through Safepay since scope 6.8; the sandbox server has none, so the purchase runs here with a
+// Safepay stand-in (test_fixtures/fakeSafepay.js)
+const safepay = await fakeSafepay();
 
 test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', async (t) => {
   let customerAToken = null;
@@ -175,27 +179,29 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
     resaleListingId = data.data.listing.id;
   });
 
-  // 8. Customer B purchases the resale ticket
-  await t.test('8. Customer B purchases resale ticket; transfers ownership & invalidates old QR', async () => {
-    const res = await fetch(`${BASE_URL}/resale/buy/${resaleListingId}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${customerBToken}`,
-        'Content-Type': 'application/json',
-      },
+  // 8. Customer B (first on the waitlist) is offered the listing, pays through Safepay and receives the ticket
+  await t.test('8. Waitlisted Customer B is offered the listing, pays via Safepay; ownership moves & old QR dies', async () => {
+    const offersRes = await fetch(`${BASE_URL}/resale/offers`, {
+      headers: { Authorization: `Bearer ${customerBToken}` },
     });
-    const data = await res.json();
-    assert.equal(res.status, 200);
-    assert.equal(data.success, true);
-    assert.equal(data.data.ticket.userId, customerBUser.id);
+    const offersData = await offersRes.json();
+    assert.equal(offersRes.status, 200);
+    const offer = offersData.data.offers.find((o) => o.listingId === resaleListingId || o.listing?.id === resaleListingId);
+    assert.ok(offer, 'the waitlisted customer is offered the new listing first');
 
+    const { start, out } = await safepay.buy(customerBUser.id, resaleListingId);
+    assert.equal(safepay.paidAmount(start), Math.floor(originalPrice * 1.05) * 100, 'paid exactly the listing price');
+    assert.equal(out.status, 'COMPLETED');
+
+    const ticket = await prisma.ticket.findUnique({ where: { id: testTicketA.id } });
+    assert.equal(ticket.userId, customerBUser.id);
     // Nonce must have changed to invalidate seller's QR pass
-    assert.notEqual(data.data.ticket.qrNonce, oldTicketNonce);
-    testTicketB = data.data.ticket;
+    assert.notEqual(ticket.qrNonce, oldTicketNonce);
+    testTicketB = ticket;
   });
 
-  // 9. Customer B transfers ticket directly back to Customer A via email
-  await t.test('9. Customer B directly transfers ticket to Customer A via email', async () => {
+  // 9. Customer B transfers the ticket back to Customer A: an invitation, which moves nothing until A accepts
+  await t.test('9. Customer B invites Customer A by email; the ticket moves only when A accepts', async () => {
     const previousNonce = testTicketB.qrNonce;
     const res = await fetch(`${BASE_URL}/tickets/transfer`, {
       method: 'POST',
@@ -209,12 +215,37 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
       }),
     });
     const data = await res.json();
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 201);
     assert.equal(data.success, true);
-    assert.equal(data.data.newOwner.email, customerAUser.email);
-    assert.equal(data.data.oldNonceInvalidated, previousNonce);
-    assert.ok(data.data.newNonceIssued);
-    assert.notEqual(data.data.newNonceIssued, previousNonce);
+    assert.equal(data.data.status, 'PENDING');
+    assert.equal(data.data.recipient.email, customerAUser.email);
+    const requestId = data.data.id;
+
+    // Not moved yet: B still holds it with the same QR
+    let ticket = await prisma.ticket.findUnique({ where: { id: testTicketB.id } });
+    assert.equal(ticket.userId, customerBUser.id);
+    assert.equal(ticket.qrNonce, previousNonce);
+
+    // A sees the invitation and accepts it
+    const inbox = await (await fetch(`${BASE_URL}/tickets/transfers`, { headers: { Authorization: `Bearer ${customerAToken}` } })).json();
+    assert.ok(inbox.data.incoming.some((r) => r.id === requestId && r.status === 'PENDING'));
+    const acceptRes = await fetch(`${BASE_URL}/tickets/transfers/${requestId}/accept`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customerAToken}` },
+    });
+    const accepted = await acceptRes.json();
+    assert.equal(acceptRes.status, 200);
+    assert.equal(accepted.data.ticketId, testTicketB.id);
+    assert.equal(accepted.data.simulated, true, 'sandbox: the NFT move is simulated (on-chain transfer: test_nft_chain_e2e)');
+
+    ticket = await prisma.ticket.findUnique({ where: { id: testTicketB.id } });
+    assert.equal(ticket.userId, customerAUser.id);
+    assert.notEqual(ticket.qrNonce, previousNonce, 'a new QR is issued');
+    assert.equal(ticket.qrVersion, testTicketB.qrVersion + 1);
+
+    // An answered invitation cannot be accepted twice
+    const again = await fetch(`${BASE_URL}/tickets/transfers/${requestId}/accept`, { method: 'POST', headers: { Authorization: `Bearer ${customerAToken}` } });
+    assert.equal(again.status, 409);
   });
 
   // 10. Verify ticket transfer audit history (complete provenance chain)
@@ -253,7 +284,9 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
   // offline sync) refuses the previous owner's pass. The old POST /api/gate/scan turnstile route is retired.
   await t.test('12. Gate check rejects the invalidated old QR code from the previous owner', async () => {
     const { evaluate } = await import('./src/services/checkinService.js');
-    const verdict = await evaluate(oldTicketPass, activeEventId);
+    // Scanned while the gates are open (a minute after the start), so only the QR itself decides
+    const event = await prisma.event.findUnique({ where: { id: activeEventId } });
+    const verdict = await evaluate(oldTicketPass, activeEventId, { at: new Date(new Date(event.startsAt).getTime() + 60 * 1000) });
     assert.equal(verdict.result, 'RED');
     assert.match(verdict.reason, /Old QR/);
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { eventFixture } from './test_fixtures/eventFixture.js';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 // A draft concert of its own, 30 days out, so the forecast is a real pre-launch one (test_fixtures/eventFixture.js)
 const fixture = eventFixture('Prelaunch Test Event');

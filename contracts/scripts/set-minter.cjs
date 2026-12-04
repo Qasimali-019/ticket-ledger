@@ -4,6 +4,7 @@
 //   NFT_CONTRACT=0x… MINTER=0x… REVOKE=1 EXECUTE=1 npx hardhat run scripts/set-minter.cjs --network amoy
 // Rotation: authorize the new minter, switch the API's NFT_MINTER_PRIVATE_KEY, let the queue drain, revoke the old.
 const hre = require("hardhat");
+const { feeOverrides } = require("./fees.cjs");
 
 async function main() {
   const contractAddress = hre.ethers.getAddress(process.env.NFT_CONTRACT || "");
@@ -20,7 +21,8 @@ async function main() {
   if (current === status) return console.log("Nothing to do.");
   if (!process.env.EXECUTE) return console.log("Dry run: set EXECUTE=1 to send setMinterStatus.");
 
-  const tx = await nft.setMinterStatus(minter, status);
+  const { chainId } = await hre.ethers.provider.getNetwork();
+  const tx = await nft.setMinterStatus(minter, status, await feeOverrides(hre.ethers.provider, chainId));
   console.log("Sent", tx.hash);
   await tx.wait();
   console.log("Confirmed. authorizedMinters =", await nft.authorizedMinters(minter));

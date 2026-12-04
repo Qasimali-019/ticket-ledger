@@ -4,10 +4,18 @@
 > ownership and Solidity-enforced transfer restrictions. Ed25519 signatures protect QR authenticity and support
 > offline ticket validation. The architecture uses each technology for the problem it is best suited to solve.
 
-Status as of 2026-12-04: implemented and tested end to end against a real local blockchain (Hardhat node) and a
-copy of the database. **Not yet deployed to Polygon Amoy**: that needs the owner and relayer wallets funded from
-the free faucet and an explicit go-ahead (see "Deployment" below). Until then the development API runs in
-*simulation* mode and labels every NFT record it makes as **SIMULATED**.
+Status as of 2026-12-05: implemented, tested end to end against a real local blockchain (Hardhat node) and a copy
+of the database, and **deployed to Polygon Amoy**. The development API runs in *live* mode:
+
+| | |
+|---|---|
+| Contract (TicketLedgerNFT v2) | [`0xa75ff8457C7a0c693F3f1138078dC83dc6ADc39d`](https://amoy.polygonscan.com/address/0xa75ff8457C7a0c693F3f1138078dC83dc6ADc39d), chain 80002, deploy block 54588943 |
+| Owner (authorizes relayers; key kept off the API server) | `0x5b924e80223F0F6A7957eca57954c9Da2c405729` |
+| Relayer (`NFT_MINTER_PRIVATE_KEY`, pays gas) | `0xF171b3c48Df2a764Cc157d3C2C8D504542F6550a`, authorized in block 54590079 |
+| Real NFTs | tokens #1-#8: the upcoming tickets that had SIMULATED records (PSL Final 3, FYP 2, Soul Fest 2, Atif Aslam 1), each verified by reading the owner back from the chain; the 9th (Cultural Fest) waits for relayer POL |
+
+Tickets of the QA event "Venue QA Cricket Final" (1,698 demo orders) and of past events keep their **SIMULATED**
+label: never deleted, never shown as on-chain. Minting them would cost about 150 test POL (see "Costs").
 
 ## 1. Who does what
 
@@ -150,16 +158,23 @@ from contract reads and logs; TicketLedger's record is a separate "for compariso
 | Free resources only, no mainnet | Amoy faucet, public RPC; deploy script refuses other chains | `contracts/scripts/deploy.cjs` |
 | Existing features preserved | Regression suites | see "Test results" |
 
-## 6. Test results (2026-12-04)
+## 6. Test results (2026-12-04, server suites 2026-12-05)
 
 - Contract: `cd contracts && npx hardhat test` → 24 passing.
 - End to end on a real local chain + DB copy: `cd apps/api && node --test test_nft_chain_e2e.mjs` → 21/21 (run
   repeatedly). It starts a Hardhat node, deploys v2, and drives the real services; only Safepay's HTTP API is faked.
 - Regression (in-process suites, DB copy `ticketledger_chain_verify`): gate ×10, payment ×3, Safepay, mint ×3,
   ticket PDF, auth, event timing ×2, health, org checkout, seats, step5: all passing.
-- Not run: suites that call the running dev server (`test_booking`, `test_resale`, `test_transfer_resale`,
-  `test_digital_wallet`, `test_nft_minting`); the dev database has not had this migration applied yet, and the
-  resale / transfer suites still expect the old instant transfer.
+- Server suites (sandboxed server in simulation mode, fresh DB copy, no e-mail / chain / payment calls):
+  `test_booking` 11/11, `test_digital_wallet` 10/10, `test_nft_minting` 8/8, `test_resale` 11/11,
+  `test_transfer_resale` 13/13. Run them next to a live dev API with
+  `API_PORT=5050 FILES="test_resale.mjs …" bash apps/api/scripts/test-server-suites.sh <backup.dump> <label>`.
+  They now expect the 6.8 behaviour: a transfer is an invitation that moves nothing until the recipient accepts;
+  a resale ticket moves only after a verified Safepay payment (run in the test process with a Safepay stand-in,
+  `apps/api/test_fixtures/fakeSafepay.js`, because the sandbox server has no Safepay keys; over HTTP the server
+  refuses with 503 and nothing moves); NFT fields are checked against the ticket's real state (a simulated record
+  never shows a contract, chain or explorer link; "verified" only after an on-chain read-back).
+- Amoy (2026-12-05): 8 real mints; on-chain `ownerOf` equals the database owner for every one.
 
 ## 7. Demonstration (reviewers)
 
@@ -168,27 +183,45 @@ Local, no testnet needed:
 1. `cd contracts && npx hardhat test`: show `ResalePriceAboveCap`, `TransfersRestricted`, `ApprovalsDisabled`.
 2. `cd apps/api && node --test test_nft_chain_e2e.mjs`: every scope item against a real chain, ~25 s.
 
-Live on Amoy (after deployment): buy a ticket (Safepay sandbox) → wallet shows *NFT verified* with token, contract
+Live on Amoy: buy a ticket (Safepay sandbox) → wallet shows *NFT verified* with token, contract
 and explorer link → open **Verify publicly** in a private window → transfer to a second account, accept there →
 the verify page shows the `Transferred` event and the new owner, the first QR is refused → list it, buy it from a
 waitlisted account through Safepay → `resale at PKR …` in the history → scan at the gate (GREEN, "verified
 on-chain"), scan again (YELLOW) → refund another ticket → INVALIDATED on the verify page, RED at the gate.
 
-## 8. Deployment (needs your approval; free testnet only)
+## 8. Deployment (done 2026-12-05; free testnet only)
 
 1. Create two wallets yourself (owner, relayer); fund both from the Polygon Amoy faucet. Never paste keys into chat.
-2. `DEPLOYER_PRIVATE_KEY=… npx hardhat run scripts/deploy.cjs --network amoy` → note the address and deploy block.
-3. `NFT_CONTRACT=0x… MINTER=<relayer address> EXECUTE=1 npx hardhat run scripts/set-minter.cjs --network amoy`.
-4. API `.env`: `TICKET_NFT_CONTRACT_ADDRESS`, `NFT_DEPLOY_BLOCK`, `NFT_MINTER_PRIVATE_KEY` (relayer),
-   `WALLET_ENCRYPTION_KEY` (backed up), then `npx prisma migrate deploy` and restart.
-5. Upcoming tickets with SIMULATED records: `node scripts/mint-upcoming-simulated.mjs` (dry run), then `--apply`.
+2. `contracts/.env`: `DEPLOYER_PRIVATE_KEY` and `POLYGON_AMOY_RPC=https://polygon-amoy-bor-rpc.publicnode.com`
+   (`rpc-amoy.polygon.technology` did not resolve here). `npx hardhat run scripts/deploy.cjs --network amoy` →
+   note the address and deploy block.
+3. `NFT_CONTRACT=0x… MINTER=<relayer address> npx hardhat run scripts/set-minter.cjs --network amoy` (dry run), then
+   again with `EXECUTE=1`.
+4. API `.env`: `POLYGON_AMOY_RPC`, `NFT_CHAIN_ID=80002`, `TICKET_NFT_CONTRACT_ADDRESS`, `NFT_DEPLOY_BLOCK`,
+   `NFT_MINTER_PRIVATE_KEY` (relayer), `WALLET_ENCRYPTION_KEY` (backed up), `NFT_MIN_PRIORITY_GWEI=30`, then
+   `npx prisma migrate deploy` and restart; the log must say `minting mode: live`.
+5. Upcoming tickets with SIMULATED records: back up the database, then `node scripts/mint-upcoming-simulated.mjs`
+   (dry run: list, estimated POL, relayer balance), then `--apply`. `--skip-event=<id>` leaves an event's tickets
+   SIMULATED (used for the QA event); `--limit=<n>` caps the number. The API's retry job mints the queued tickets.
+
+**Fees.** Polygon does not mine a transaction tipping under 25 gwei, and its base fee swings between blocks. With
+the default estimate the first deploy and set-minter were sent at a 37.8 gwei max fee and stayed pending (they
+were replaced at the same nonces). All senders now tip at least 30 gwei with a max fee of at least
+2 × base + tip and 2 × gas price: the relayer (`applyFeeFloor` in `nftService.js`) and the owner scripts
+(`contracts/scripts/fees.cjs`). Only the cap rises; a mined transaction pays base fee + tip.
+
+**Costs (measured 2026-12-05, ~60 gwei).** Deploy ≈ 2.76M gas ≈ 0.22 POL. A mint ≈ 1.45M gas ≈ 0.087 POL (the token
+URI and seat strings are stored on-chain), and each send needs gas limit × max fee (≈ 0.165 POL) in the relayer
+balance up front. Faucets give a little POL a day, so the relayer can mint only a handful of tickets a day;
+mints that cannot be paid stay PENDING (ticket still valid at the gate) and retry with backoff.
 
 ## 9. Limitations
 
 - Custodial model: TicketLedger holds the customers' keys (encrypted). There is no export to self-custody yet;
   losing `WALLET_ENCRYPTION_KEY` loses every wallet (back it up).
 - Polygon Amoy is a testnet: free, can be reset, public RPCs rate-limit (log history reads in chunks).
-- Gas is paid by one relayer wallet funded from a faucet; if it runs dry, mints / transfers queue and retry.
+- Gas is paid by one relayer wallet funded from a faucet; if it runs dry, mints / transfers queue and retry. At
+  ~0.087 POL a mint the faucet limits how many tickets can be minted a day (see "Costs").
 - The on-chain seat attribute stays the original seat if an organizer later moves a ticket to another seat (the
   database and gate use the new seat; the fingerprint keeps matching).
 - Resale seller payouts and refunds are processed manually (Safepay has no split payouts; refunds are recorded).

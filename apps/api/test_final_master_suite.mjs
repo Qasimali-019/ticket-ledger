@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 const ML_URL = 'http://localhost:8000';
 
 test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)', async (t) => {

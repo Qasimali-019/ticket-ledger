@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import prisma from './src/config/prisma.js';
 import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
+import { fakeSafepay } from './test_fixtures/fakeSafepay.js';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 // Its own upcoming event and ticket, and a buyer made in the database (test_fixtures/eventFixture.js)
 const fixture = eventFixture('Resale Test Event');
+// Resale is paid through Safepay since scope 6.8; the sandbox server has none, so the purchase runs here with a
+// Safepay stand-in (test_fixtures/fakeSafepay.js)
+const safepay = await fakeSafepay();
 
 async function login(email) {
   const loginRes = await fetch(`${BASE_URL}/auth/login`, {
@@ -161,8 +166,8 @@ test('MODULE 9 - P2P Resale Marketplace & Anti-Scalping Rules Tests', async (t) 
     assert.equal(data.data.listing.status, 'CANCELLED');
   });
 
-  // 9. Relist and Buyer 2 purchases secondary ticket
-  await t.test('9. Seller relists, and Buyer 2 purchases verified resale ticket', async () => {
+  // 9. Relist; the ticket moves only after a verified payment
+  await t.test('9. Seller relists; no ticket moves without payment; Buyer 2 pays via Safepay and receives it', async () => {
     const compliantPrice = Math.floor(Number(testTicket.price) * 1.08);
 
     // Relist
@@ -187,17 +192,28 @@ test('MODULE 9 - P2P Resale Marketplace & Anti-Scalping Rules Tests', async (t) 
       headers: { Authorization: `Bearer ${sellerToken}` },
     });
     assert.equal(selfBuyRes.status, 400);
+    assert.equal((await selfBuyRes.json()).code, 'OWN_LISTING');
 
-    // Buyer 2 purchases ticket
-    const buyRes = await fetch(`${BASE_URL}/resale/buy/${relistedId}`, {
+    // Over HTTP the buyer gets a Safepay checkout, never the ticket. This sandbox server has no Safepay keys, so it
+    // refuses before any payment exists, and nothing moves.
+    const httpBuy = await fetch(`${BASE_URL}/resale/buy/${relistedId}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${buyerToken}` },
     });
-    const buyData = await buyRes.json();
-    assert.equal(buyRes.status, 200);
-    assert.equal(buyData.success, true);
-    assert.equal(buyData.data.ticket.userId, buyerId);
-    assert.notEqual(buyData.data.ticket.qrNonce, testTicket.qrNonce, 'QR nonce must be regenerated to revoke seller access');
+    assert.equal(httpBuy.status, 503);
+    assert.equal((await prisma.ticket.findUnique({ where: { id: testTicket.id } })).userId, sellerId, 'no payment, no transfer');
+
+    // Buyer 2 pays (Safepay stand-in) for exactly the listing price; the server-side check then moves the ticket
+    const { start, out } = await safepay.buy(buyerId, relistedId);
+    assert.equal(start.amount, compliantPrice);
+    assert.equal(safepay.paidAmount(start), compliantPrice * 100, 'Safepay is asked for the listing price in paisa');
+    assert.equal(out.status, 'COMPLETED');
+    assert.equal(out.ticketId, testTicket.id);
+    assert.equal(out.simulated, true, 'sandbox: the NFT move is simulated (on-chain resale: test_nft_chain_e2e)');
+
+    const moved = await prisma.ticket.findUnique({ where: { id: testTicket.id } });
+    assert.equal(moved.userId, buyerId);
+    assert.notEqual(moved.qrNonce, testTicket.qrNonce, 'QR nonce must be regenerated to revoke seller access');
   });
 
   // 10. Verify seller no longer owns ticket and listing is marked SOLD
@@ -218,11 +234,19 @@ test('MODULE 9 - P2P Resale Marketplace & Anti-Scalping Rules Tests', async (t) 
     const nowOwnedByBuyer = buyerNFTsData.data.tickets.find((t) => t.id === testTicket.id);
     assert.ok(nowOwnedByBuyer);
 
+    const listing = await prisma.resaleListing.findUnique({ where: { id: relistedId } });
+    assert.equal(listing.status, 'SOLD');
+    assert.equal(listing.buyerId, buyerId);
+    const history = await prisma.ticketTransferHistory.findFirst({ where: { ticketId: testTicket.id, transferType: 'P2P_RESALE' }, orderBy: { createdAt: 'desc' } });
+    assert.equal(history?.toUserId, buyerId);
+    assert.equal(Number(history?.price), Math.floor(Number(testTicket.price) * 1.08));
+
     // Attempting to buy an already SOLD listing fails
     const secondBuyRes = await fetch(`${BASE_URL}/resale/buy/${relistedId}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${sellerToken}` },
     });
-    assert.equal(secondBuyRes.status, 400);
+    assert.equal(secondBuyRes.status, 409);
+    assert.equal((await secondBuyRes.json()).code, 'LISTING_CLOSED');
   });
 });

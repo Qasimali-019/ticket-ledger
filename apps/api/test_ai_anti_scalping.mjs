@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 const ML_URL = 'http://localhost:8000';
 
 test('MODULE 12 - AI Anti-Scalping, Bot Detection & Behavioral Analytics Tests', async (t) => {

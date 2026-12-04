@@ -10,6 +10,17 @@ external activity.
   of its tests fails, so the module tests are not separate causes.
 - **None is skipped or silenced.** No test was changed to pass by weakening it.
 
+## Update 2026-12-05: transfer, resale and NFT suites pass
+
+`test_booking` 11/11, `test_digital_wallet` 10/10, `test_nft_minting` 8/8, `test_resale` 11/11 and
+`test_transfer_resale` 13/13 (sandbox, `server_suites_five`). Class B below is closed: the wallet and minting tests
+no longer require a testnet; they check that each NFT field matches the ticket's real state (simulated in the
+sandbox, on-chain with a relayer). The resale and transfer suites expect the scope 6.8 flows (transfer
+invitation, then accept; resale paid through Safepay, run in the test process with
+`apps/api/test_fixtures/fakeSafepay.js`). The runner takes `API_PORT` (the suites read `TEST_API_URL`), so it
+can run beside a development API on port 5000, and it blanks the Safepay keys (checked by the preflight).
+Still failing from the list below: A1, A2, A6, A7, A8, A9 (not re-run this time).
+
 ## Update 2026-12-03: 30 failures left
 
 Same runner, fresh copy of the development database: **154 tests, 124 pass, 30 fail**. No new failure; 13 of the
@@ -114,7 +125,7 @@ The three that were "not yet explained" in the R0 report are now explained: A1 (
 
 **Total in A:** 2 + 1 + 3 + 6 + 1 + 5 + 2 + 1 + 6 = **27**.
 
-## B. Environment-dependent (6)
+## B. Environment-dependent (6), closed 2026-12-05
 
 | Tests | Cause | Would pass when |
 |---|---|---|
