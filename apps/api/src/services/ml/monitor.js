@@ -159,6 +159,11 @@ export async function monitorSnapshot() {
   }
   if (!health.reachable) warnings.push({ level: 'warning', message: `ML service ${health.reason}: the rules keep answering; shadow predictions are logged as errors until it is back.` });
 
+  // Scheduled candidate retraining (scripts/ml-retrain-run.mjs, run by the OS scheduler): the latest run's record
+  const retraining = await retrainingStatus(db, now);
+  if (retraining.last_run && !retraining.last_run_ok) warnings.push({ level: 'warning', message: `The last retraining run ended ${retraining.last_run.status}: ${retraining.last_run.reason || 'see its log'}.` });
+  if (retraining.overdue) warnings.push({ level: 'warning', message: `No retraining run for ${retraining.days_since_last_run} days (expected every ${retraining.expected_every_days}): check the scheduled task.` });
+
   return {
     decision_source: 'rules',
     generated_at: now.toISOString(),
@@ -169,10 +174,37 @@ export async function monitorSnapshot() {
       runs: jobStatus.runs, failed_steps: jobStatus.failedSteps, interval_minutes: 15, note: 'Per API process.',
     },
     models: perModel,
+    retraining,
     recommendations: recs,
     behaviour: { feature: 'D', title: 'Customer behaviour', note: 'Reports only (no model). See the behaviour page.' },
     genuine_use_from: process.env.ML_GENUINE_FROM || null,
     warnings,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scheduled retraining status. The run itself happens outside the API (scripts/ml-retrain-run.mjs); each run leaves
+// one AuditLog row ML_RETRAIN_RUN. It only ever produces candidates: nothing here registers or promotes a model.
+// ---------------------------------------------------------------------------------------------
+const RETRAIN_OK = ['RAN', 'NOTHING_TO_TRAIN'];
+export async function retrainingStatus(db, now) {
+  const every = Number(process.env.ML_RETRAIN_EXPECTED_DAYS) || 7;
+  const row = db.auditLog?.findFirst
+    ? await db.auditLog.findFirst({ where: { action: 'ML_RETRAIN_RUN' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true, details: true } }).catch(() => null)
+    : null;
+  if (!row) return { scheduled_by: 'OS scheduler (scripts/ml-retrain-run.mjs)', expected_every_days: every, last_run: null, last_run_ok: null, overdue: false, note: 'No retraining run recorded yet. See docs/ml-model-ops.md, "Scheduled retraining".' };
+  const d = row.details || {};
+  const days = Math.floor((now - row.createdAt) / (24 * 3600_000));
+  return {
+    scheduled_by: 'OS scheduler (scripts/ml-retrain-run.mjs)', expected_every_days: every,
+    last_run: {
+      at: row.createdAt, status: d.status || 'UNKNOWN', reason: d.reason || null, trained: d.trained || [], recommendations: d.recommendations || {},
+      not_enough_data: d.notEnoughData || [], skipped_few_new_rows: d.skippedFewNewRows || [], summary: d.summary || null, duration_seconds: d.durationSeconds ?? null,
+    },
+    last_run_ok: RETRAIN_OK.includes(d.status),
+    days_since_last_run: days,
+    overdue: days > 2 * every,
+    note: 'Candidates only: a person reviews the summary and registers a candidate in shadow mode, or not.',
   };
 }
 

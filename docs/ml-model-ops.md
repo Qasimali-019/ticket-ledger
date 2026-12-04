@@ -163,3 +163,56 @@ to PDF (browser print): principles, offline results, fairness, live monitoring, 
 | `apps/api/test_ml_demo_simulator.mjs` | on `*_verify`: simulate, check every page's data, nothing exportable, reset removes all; refusals |
 | `apps/api/test_ml_ops_unit.mjs` | + readiness never met without evidence, governance always stays shadow |
 | `apps/ml-service/tests/test_ops.py` | + fairness lists, calibrated overload chance served, public / real report endpoints |
+
+## 13. Scheduled retraining (`apps/api/scripts/ml-retrain-run.mjs`, since 2026-12-05)
+
+One command, run by the operating system's scheduler (not by the API, so it also runs while the API is down and
+training never competes with live traffic):
+
+```
+node apps/api/scripts/ml-retrain-run.mjs [--min-new-rows N] [--keep N] [--dry-run]
+```
+
+1. **Export** (`ml-export-datasets.mjs`, read-only on the database) into `apps/ml-service/exports/<stamp>/`.
+2. **Validate and retrain** (`auto_retrain.py --min-new-rows N`): any integrity failure stops the run; a model is
+   retrained only when it has enough verified data and its verified labels grew by at least N (default 50) since
+   its last candidate; candidates are evaluated against the current rules and the deployed model.
+3. **Record**: `apps/ml-service/reports/retrain-runs/<stamp>.log`, `runs.jsonl`, `latest.json`, and an AuditLog row
+   `ML_RETRAIN_RUN`, shown on the AI monitor (`/admin/ai-monitor`, "Scheduled retraining") with a warning when a run
+   failed or none ran for more than twice the expected interval (`ML_RETRAIN_EXPECTED_DAYS`, default 7).
+4. **Tidy**: keeps the newest exports (`--keep`, default 8; only folders named like a run stamp are removed);
+   candidates and reports are kept.
+
+**It never registers, promotes or deploys a model.** A person reads `retrain_summary.md` and, if they agree,
+registers a candidate in shadow mode: `node scripts/ml-register-models.mjs <candidate dir>/registry.json`.
+
+Settings: `ML_PYTHON` (default `apps/ml-service/.venv`), `ML_RETRAIN_MIN_NEW_ROWS`, `ML_RETRAIN_KEEP_EXPORTS`,
+`ML_RETRAIN_EXPORTS_DIR`. One run at a time (lock file; a lock older than 12 h is treated as left by a crash).
+Exit codes: 0 ran (also "nothing to train"), 1 a step failed, 3 another run is in progress. The ML service does not
+need to be running; the database does.
+
+**Install on Windows (weekly, Sunday 03:00; a missed run starts when the PC is next on):**
+
+```powershell
+$a = New-ScheduledTaskAction -Execute 'C:\Program Files\nodejs\node.exe' -Argument '"D:\ticket-ledger\apps\api\scripts\ml-retrain-run.mjs"' -WorkingDirectory 'D:\ticket-ledger\apps\api'
+$t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3am
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 6)
+Register-ScheduledTask -TaskName 'TicketLedger ML candidate retraining' -Action $a -Trigger $t -Settings $s -Description 'Export -> validate -> retrain candidates. Never registers or deploys.'
+```
+
+Run it once now: `Start-ScheduledTask -TaskName 'TicketLedger ML candidate retraining'`; check:
+`Get-ScheduledTaskInfo -TaskName 'TicketLedger ML candidate retraining'` (LastTaskResult 0) and the AI monitor.
+Remove: `Unregister-ScheduledTask -TaskName 'TicketLedger ML candidate retraining' -Confirm:$false`.
+
+**Install on a Linux server (cron, weekly):**
+
+```
+0 3 * * 0  cd /srv/ticket-ledger/apps/api && /usr/bin/node scripts/ml-retrain-run.mjs >> /var/log/ticketledger/ml-retrain.log 2>&1
+```
+
+**Expected now:** `NOTHING_TO_TRAIN` for every model. Labels count only with server-side *live* payment evidence
+(sandbox payments never do), and most models need far more finished events than exist (e.g. demand: 100). The run
+still writes drift and readiness reports each week, and starts producing candidates once genuine data reaches the
+minimums. Verified 2026-12-05 on a database copy: run (`NOTHING_TO_TRAIN`, 5 s, audit row written), lock refusal
+(exit 3), failure path (missing Python: `RETRAIN_FAILED`, exit 1, lock released), export retention (`--keep 3`);
+`test_ml_retrain_schedule.mjs` (5) covers the monitor status.

@@ -138,6 +138,40 @@ export default function AiMonitor() {
             {data.models.map((m) => <ModelCard key={m.name} m={m} />)}
           </div>
 
+          {data.retraining && (() => {
+            const rt = data.retraining;
+            const run = rt.last_run;
+            const trained = run?.trained?.length ? run.trained.join(', ') : 'none';
+            return (
+              <>
+                <h2 className="tl-df-section">Scheduled retraining (candidates only)</h2>
+                <Panel
+                  icon={FlaskConical}
+                  title="Candidate retraining"
+                  sub={`${rt.scheduled_by}, expected every ${rt.expected_every_days} days. ${rt.note}`}
+                  action={!run ? <Badge tone="grey">Not run yet</Badge> : <Badge tone={rt.last_run_ok && !rt.overdue ? 'green' : 'amber'}>{rt.overdue ? 'Overdue' : run.status === 'NOTHING_TO_TRAIN' ? 'Nothing to train' : run.status === 'RAN' ? 'Candidates ready' : run.status}</Badge>}
+                >
+                  {!run ? (
+                    <p className="tl-pn-sub" style={{ marginTop: 0 }}>{rt.note}</p>
+                  ) : (
+                    <div className="tl-ml-scroll">
+                      <table className="tl-ml-table">
+                        <tbody>
+                          <tr><th scope="row">Last run</th><td>{when(run.at)}{run.duration_seconds != null ? ` (${run.duration_seconds} s)` : ''}</td></tr>
+                          <tr><th scope="row">Result</th><td>{run.status}{run.reason ? `: ${run.reason}` : ''}</td></tr>
+                          <tr><th scope="row">Candidates trained</th><td>{trained}</td></tr>
+                          {run.trained?.length > 0 && <tr><th scope="row">Recommendations</th><td>{Object.entries(run.recommendations).map(([n, r]) => `${n}: ${r}`).join(' · ')}</td></tr>}
+                          <tr><th scope="row">Not enough verified data</th><td>{run.not_enough_data?.length ? run.not_enough_data.join(', ') : 'none'}</td></tr>
+                          {run.summary && <tr><th scope="row">Summary file</th><td className="is-mono">{run.summary}</td></tr>}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Panel>
+              </>
+            );
+          })()}
+
           <h2 className="tl-df-section">Recommendations and customer behaviour</h2>
           <div className="tl-ml-models">
             <Panel icon={Sparkles} title={`E. ${FEATURE_NAMES.E}`} sub="Rule-based ranking with a control group. Both groups see the same layout." action={<Badge tone={data.flags.recommendations ? 'green' : 'amber'}>{data.flags.recommendations ? 'Shown' : 'Switched off'}</Badge>}>
