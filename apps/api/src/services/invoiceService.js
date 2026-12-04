@@ -16,7 +16,7 @@ export async function nextInvoiceNumber(tx = prisma) {
 
 const pkr = (n) => `PKR ${Number(n || 0).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dateText = (d) => new Date(d).toLocaleDateString('en-PK', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Karachi' });
-const METHOD = { STRIPE: 'Card (Stripe)', JAZZCASH: 'JazzCash', EASYPAISA: 'EasyPaisa', MOCK: 'Test payment' };
+const METHOD = { STRIPE: 'Card (Stripe)', SAFEPAY: 'Safepay', JAZZCASH: 'JazzCash', EASYPAISA: 'EasyPaisa', MOCK: 'Test payment' };
 const STATUS = { SUCCESSFUL: 'PAID', REFUNDED: 'REFUNDED', PARTIALLY_REFUNDED: 'PARTLY REFUNDED' };
 
 /** The order as an invoice, if this user may have it (the buyer, or a Super Admin). */

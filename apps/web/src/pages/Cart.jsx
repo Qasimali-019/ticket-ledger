@@ -17,6 +17,7 @@ import { formatClock } from '../components/venue/BookingSummary';
 
 // Which ones can be used comes from the server (GET /api/payments/methods)
 const METHODS = [
+  { value: 'SAFEPAY', label: 'Safepay', note: 'Card, bank account or wallet on Safepay’s secure page' },
   { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
   { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
   { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
@@ -86,7 +87,13 @@ export default function Cart() {
       }
       const co = await api.post('/bookings/cart/checkout', { orderIds, paymentMethod: method, customerPhone: phone || undefined });
       const params = co.data.data.paymentParams;
-      const paymentDetails = method === 'JAZZCASH' ? { otpCode: otp, ppTxnRefNo: params.ppTxnRefNo } : method === 'EASYPAISA' ? { otpCode: otp, epOrderId: params.epOrderId } : { paymentTxId: params.mockTxId };
+      // Safepay: pay on its hosted page; the return page confirms the checkout after the server checks the tracker
+      if (method === 'SAFEPAY' && !params.alreadyPaid) {
+        if (!params.checkoutUrl) throw new Error('Safepay did not return a checkout page.');
+        window.location.assign(params.checkoutUrl);
+        return;
+      }
+      const paymentDetails = method === 'SAFEPAY' ? {} : method === 'JAZZCASH' ? { otpCode: otp, ppTxnRefNo: params.ppTxnRefNo } : method === 'EASYPAISA' ? { otpCode: otp, epOrderId: params.epOrderId } : { paymentTxId: params.mockTxId };
       const done = await api.post('/bookings/cart/confirm', { groupId: co.data.data.groupId, paymentDetails }, { timeout: 60000 });
       setResult(done.data);
       setPhase('done');

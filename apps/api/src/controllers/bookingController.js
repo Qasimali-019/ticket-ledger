@@ -18,6 +18,7 @@ import { recordPaymentEvidence } from '../services/paymentEvidence.js';
 import { checkoutSnapshot, fraudFeatures } from '../services/ml/features.js';
 import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.js';
 import { expireStaleHolds } from '../services/venueService.js';
+import { noteFailedVerification } from '../services/paymentRecoveryService.js';
 import { DiscountError, markRedeemed, normalizeCode, quote as quoteDiscount, reserve as reserveDiscount } from '../services/discountService.js';
 import { COMPANY_FEES, priceOrder } from '../services/pricingService.js';
 import { invoicePdf, loadInvoiceOrder, nextInvoiceNumber } from '../services/invoiceService.js';
@@ -93,6 +94,17 @@ const paidElsewhere = (res, order, state) => res.status(409).json({
 });
 
 /**
+ * What the provider checks, for an order or a checkout group: its OWN stored payment handle wherever it has one.
+ * Stripe: the stored PaymentIntent replaces a browser id. Safepay: only the stored tracker, nothing from the browser
+ * (a redirect's ?tracker= is never trusted).
+ */
+export function serverPaymentDetails(record, paymentDetails) {
+  if (record.paymentMethod === 'STRIPE' && record.paymentRef?.startsWith('pi_')) return { ...paymentDetails, paymentIntentId: record.paymentRef };
+  if (record.paymentMethod === 'SAFEPAY') return { tracker: record.paymentRef || null };
+  return paymentDetails;
+}
+
+/**
  * Sends the order's payment parameters. The gateway payment is created once per order and returned again on
  * every retry (paymentService.initiatePayment with the stored paymentRef).
  */
@@ -143,7 +155,7 @@ async function sendPayment(req, res, order, { reused }) {
 const initiateBookingSchema = z.object({
   eventId: z.string().uuid('Invalid event ID'),
   seatIds: z.array(z.string().uuid()).min(1, 'Please select at least 1 seat').max(10, 'Maximum 10 seats per booking'),
-  paymentMethod: z.enum(['STRIPE', 'JAZZCASH', 'EASYPAISA', 'MOCK']).default('MOCK'),
+  paymentMethod: z.enum(['STRIPE', 'SAFEPAY', 'JAZZCASH', 'EASYPAISA', 'MOCK']).default('MOCK'),
   customerPhone: z.string().optional(),
   discountCode: z.string().trim().max(40).optional(),
   // true: create the order only; it is paid together with other events' orders (POST /bookings/cart/checkout)
@@ -605,8 +617,8 @@ export const quoteBookingDiscount = async (req, res) => {
  * refund it at once so the customer is never charged without tickets. Sandbox gateways move no money, so
  * nothing is refunded for them. Returns { providerRef } when money was sent back, else null.
  */
-async function refundLatePayment(req, order, paymentDetails, verification = null) {
-  const v = verification || await paymentService.verifyPayment({ paymentMethod: order.paymentMethod, paymentDetails, expectedAmount: order.totalAmount, orderId: order.id });
+export async function refundLatePayment(req, order, paymentDetails, verification = null) {
+  const v = verification || await paymentService.verifyPayment({ paymentMethod: order.paymentMethod, paymentDetails: order.paymentMethod === 'SAFEPAY' ? serverPaymentDetails(order, paymentDetails) : paymentDetails, expectedAmount: order.totalAmount, orderId: order.id });
   if (!v.success || !v.real || !paymentService.isRealPayment({ paymentMethod: order.paymentMethod, paymentTxId: v.transactionId })) return null;
   // Already refunded once (a repeated confirm): don't refund twice
   const done = await prisma.auditLog.findFirst({ where: { action: 'LATE_PAYMENT_REFUNDED', targetType: 'Order', targetId: order.id }, select: { details: true } });
@@ -614,7 +626,7 @@ async function refundLatePayment(req, order, paymentDetails, verification = null
   const refund = await paymentService.refund({ paymentMethod: order.paymentMethod, paymentTxId: v.transactionId, amount: order.totalAmount, reference: `late_${order.id}` });
   await prisma.auditLog.create({
     data: {
-      userId: req.user.id,
+      userId: req?.user?.id ?? order.userId,
       action: refund.success ? 'LATE_PAYMENT_REFUNDED' : 'LATE_PAYMENT_REFUND_FAILED',
       targetType: 'Order',
       targetId: order.id,
@@ -647,7 +659,7 @@ async function refundLatePayment(req, order, paymentDetails, verification = null
  * Returns null when the order was no longer PENDING (another confirmation or the hold expiry got there first).
  * Used for one order (confirmBooking) and for each order of a multi-event checkout (confirmCart).
  */
-async function finalizePaidOrder(req, order, { transactionId, userId }) {
+export async function finalizePaidOrder(req, order, { transactionId, userId }) {
   // Atomic transaction: mark order SUCCESSFUL, seats SOLD, release Redis locks
   const updatedOrder = await prisma.$transaction(async (tx) => {
     // 1. Move the order out of PENDING exactly once. If a parallel confirmation or the hold expiry
@@ -848,9 +860,7 @@ export const confirmBooking = async (req, res) => {
     // Verify payment with Payment Service (a real payment must be this order's, for this order's amount).
     // The server checks the order's OWN stored PaymentIntent whenever it has one; an id from the browser is only
     // used when it has none, and must then belong to this order (metadata) and amount.
-    const details = order.paymentMethod === 'STRIPE' && order.paymentRef?.startsWith('pi_')
-      ? { ...paymentDetails, paymentIntentId: order.paymentRef }
-      : paymentDetails;
+    const details = serverPaymentDetails(order, paymentDetails);
     const verification = await paymentService.verifyPayment({
       paymentMethod: order.paymentMethod,
       paymentDetails: details,
@@ -867,6 +877,8 @@ export const confirmBooking = async (req, res) => {
     }
 
     if (!verification.success) {
+      // Paid at the provider but not for this order as it stands: recorded and admins alerted (never blocks the reply)
+      noteFailedVerification({ record: order, verification });
       behaviorService.trackBehavior({
         req,
         userId,
@@ -938,10 +950,10 @@ export const confirmBooking = async (req, res) => {
 
 // ── Multi-event checkout (cart) ────────────────────────────────────────────────────────────────────────
 
-const ORDER_FOR_CONFIRM = { event: true, tickets: { include: { seat: { include: { tier: true } } } } };
+export const ORDER_FOR_CONFIRM = { event: true, tickets: { include: { seat: { include: { tier: true } } } } };
 const cartCheckoutSchema = z.object({
   orderIds: z.array(z.string().uuid()).min(1, 'Add at least one event').max(10, 'Up to 10 events in one checkout'),
-  paymentMethod: z.enum(['STRIPE', 'JAZZCASH', 'EASYPAISA', 'MOCK']).default('MOCK'),
+  paymentMethod: z.enum(['STRIPE', 'SAFEPAY', 'JAZZCASH', 'EASYPAISA', 'MOCK']).default('MOCK'),
   customerPhone: z.string().optional(),
 });
 
@@ -980,7 +992,7 @@ export const checkoutCart = async (req, res) => {
         return g;
       });
     }
-    const params = await paymentService.initiatePayment({ orderId: group.id, amount: group.totalAmount, paymentMethod, paymentRef: group.paymentRef });
+    const params = await paymentService.initiatePayment({ orderId: group.id, amount: group.totalAmount, paymentMethod, paymentRef: group.paymentRef, context: 'cart' });
     if (params.paymentRef && params.paymentRef !== group.paymentRef) await prisma.checkoutGroup.update({ where: { id: group.id }, data: { paymentRef: params.paymentRef } });
     return res.status(201).json({
       success: true,
@@ -996,6 +1008,45 @@ export const checkoutCart = async (req, res) => {
 };
 
 /**
+ * Settles a verified cart payment: claims the checkout group once, confirms each event's order whose seats are
+ * still held, and refunds the part of the payment for any order whose reservation lapsed. `v` is a successful
+ * verifyPayment result. Used by confirmCart and the payment recovery job (services/paymentRecoveryService.js).
+ * Returns { status, body } for an HTTP response.
+ */
+export async function settleCartPayment(req, group, v, userId) {
+  const reply = (status, body) => ({ status, body });
+  if (group.paymentMethod !== 'MOCK' && v.transactionId) {
+    const used = await prisma.order.findFirst({ where: { paymentTxId: v.transactionId, checkoutGroupId: { not: group.id } }, select: { id: true } });
+    if (used) return reply(409, { success: false, code: 'PAYMENT_ALREADY_USED', message: 'This payment was already used for another booking.' });
+  }
+  const flipped = await prisma.checkoutGroup.updateMany({ where: { id: group.id, status: 'PENDING' }, data: { status: 'SUCCESSFUL', paymentTxId: v.transactionId } });
+  if (!flipped.count) return reply(200, { success: true, message: 'Already paid.', data: { groupId: group.id } });
+
+  const confirmed = [];
+  const lapsed = [];
+  for (const order of group.orders) {
+    const done = order.status === 'PENDING' ? await finalizePaidOrder(req, order, { transactionId: v.transactionId, userId }) : null;
+    if (done) await recordPaymentEvidence({ orderIds: [order.id], userId, paymentMethod: group.paymentMethod, verification: v });
+    if (done) confirmed.push({ id: order.id, event: order.event.name, invoiceNumber: (await prisma.order.findUnique({ where: { id: order.id }, select: { invoiceNumber: true } })).invoiceNumber, issuance: done.issuance });
+    else {
+      // Paid, but its seats were released: give that part of the payment back
+      let refund = null;
+      if (v.real && paymentService.isRealPayment({ paymentMethod: group.paymentMethod, paymentTxId: v.transactionId })) {
+        refund = await paymentService.refund({ paymentMethod: group.paymentMethod, paymentTxId: v.transactionId, amount: order.totalAmount, reference: `cart_${group.id}_${order.id}` });
+        if (!refund.success) await notifyAdmins({ type: 'ADMIN_LATE_PAYMENT_REFUND_FAILED', title: 'Refund needed: part of a cart payment', message: `Cart ${group.id.slice(0, 8)}: order ${order.id.slice(0, 8)} (PKR ${Number(order.totalAmount)}) lapsed before payment and the automatic refund failed: ${refund.message}.` });
+      }
+      await prisma.auditLog.create({ data: { userId, action: 'CART_ORDER_LAPSED', targetType: 'Order', targetId: order.id, details: { groupId: group.id, amount: Number(order.totalAmount), refunded: Boolean(refund?.success), providerRef: refund?.providerRef || null } } });
+      lapsed.push({ id: order.id, event: order.event.name, amount: Number(order.totalAmount), refunded: Boolean(refund?.success) });
+    }
+  }
+  return reply(200, {
+    success: true,
+    message: lapsed.length ? `Paid. ${confirmed.length} event${confirmed.length === 1 ? '' : 's'} confirmed; ${lapsed.length} reservation${lapsed.length === 1 ? '' : 's'} had expired${lapsed.some((l) => l.refunded) ? ' and were refunded' : ''}.` : 'Paid. Every event is confirmed.',
+    data: { groupId: group.id, transactionId: v.transactionId, confirmed, lapsed },
+  });
+}
+
+/**
  * POST /api/bookings/cart/confirm: verify the one payment, then confirm each event's order. An order whose
  * reservation lapsed meanwhile is not confirmed; a real card payment for it is refunded at once.
  */
@@ -1008,38 +1059,14 @@ export const confirmCart = async (req, res) => {
     if (group.status === 'SUCCESSFUL') return res.status(200).json({ success: true, message: 'Already paid.', data: { groupId, orders: group.orders.map((o) => ({ id: o.id, status: o.status })) } });
     if (group.status !== 'PENDING') return res.status(409).json({ success: false, message: 'This checkout has ended. Start again from your cart.' });
 
-    const details = group.paymentMethod === 'STRIPE' && group.paymentRef?.startsWith('pi_') ? { ...paymentDetails, paymentIntentId: group.paymentRef } : paymentDetails;
+    const details = serverPaymentDetails(group, paymentDetails);
     const v = await paymentService.verifyPayment({ paymentMethod: group.paymentMethod, paymentDetails: details, expectedAmount: group.totalAmount, orderId: group.id });
-    if (!v.success) return res.status(v.retryable ? 503 : 400).json({ success: false, code: v.code, retryable: Boolean(v.retryable), message: v.message || 'Payment authorization failed.' });
-    if (group.paymentMethod !== 'MOCK' && v.transactionId) {
-      const used = await prisma.order.findFirst({ where: { paymentTxId: v.transactionId, checkoutGroupId: { not: group.id } }, select: { id: true } });
-      if (used) return res.status(409).json({ success: false, code: 'PAYMENT_ALREADY_USED', message: 'This payment was already used for another booking.' });
+    if (!v.success) {
+      noteFailedVerification({ record: group, verification: v, kind: 'group' });
+      return res.status(v.retryable ? 503 : 400).json({ success: false, code: v.code, retryable: Boolean(v.retryable), message: v.message || 'Payment authorization failed.' });
     }
-    const flipped = await prisma.checkoutGroup.updateMany({ where: { id: group.id, status: 'PENDING' }, data: { status: 'SUCCESSFUL', paymentTxId: v.transactionId } });
-    if (!flipped.count) return res.status(200).json({ success: true, message: 'Already paid.', data: { groupId } });
-
-    const confirmed = [];
-    const lapsed = [];
-    for (const order of group.orders) {
-      const done = order.status === 'PENDING' ? await finalizePaidOrder(req, order, { transactionId: v.transactionId, userId }) : null;
-      if (done) await recordPaymentEvidence({ orderIds: [order.id], userId, paymentMethod: group.paymentMethod, verification: v });
-      if (done) confirmed.push({ id: order.id, event: order.event.name, invoiceNumber: (await prisma.order.findUnique({ where: { id: order.id }, select: { invoiceNumber: true } })).invoiceNumber, issuance: done.issuance });
-      else {
-        // Paid, but its seats were released: give that part of the payment back
-        let refund = null;
-        if (v.real && paymentService.isRealPayment({ paymentMethod: group.paymentMethod, paymentTxId: v.transactionId })) {
-          refund = await paymentService.refund({ paymentMethod: group.paymentMethod, paymentTxId: v.transactionId, amount: order.totalAmount, reference: `cart_${group.id}_${order.id}` });
-          if (!refund.success) await notifyAdmins({ type: 'ADMIN_LATE_PAYMENT_REFUND_FAILED', title: 'Refund needed: part of a cart payment', message: `Cart ${group.id.slice(0, 8)}: order ${order.id.slice(0, 8)} (PKR ${Number(order.totalAmount)}) lapsed before payment and the automatic refund failed: ${refund.message}.` });
-        }
-        await prisma.auditLog.create({ data: { userId, action: 'CART_ORDER_LAPSED', targetType: 'Order', targetId: order.id, details: { groupId: group.id, amount: Number(order.totalAmount), refunded: Boolean(refund?.success), providerRef: refund?.providerRef || null } } });
-        lapsed.push({ id: order.id, event: order.event.name, amount: Number(order.totalAmount), refunded: Boolean(refund?.success) });
-      }
-    }
-    return res.status(200).json({
-      success: true,
-      message: lapsed.length ? `Paid. ${confirmed.length} event${confirmed.length === 1 ? '' : 's'} confirmed; ${lapsed.length} reservation${lapsed.length === 1 ? '' : 's'} had expired${lapsed.some((l) => l.refunded) ? ' and were refunded' : ''}.` : 'Paid. Every event is confirmed.',
-      data: { groupId, transactionId: v.transactionId, confirmed, lapsed },
-    });
+    const settled = await settleCartPayment(req, group, v, userId);
+    return res.status(settled.status).json(settled.body);
   } catch (error) {
     if (error instanceof z.ZodError) return res.status(400).json({ success: false, message: error.errors[0]?.message });
     console.error('Cart confirm failed:', error);

@@ -17,7 +17,8 @@ class PaymentService {
   assertAvailable(paymentMethod) {
     const a = methodAvailability()[paymentMethod];
     if (!a) throw new PaymentError(400, 'PAYMENT_METHOD_UNAVAILABLE', 'Unknown payment method.');
-    if (!a.available) throw new PaymentError(paymentMethod === 'STRIPE' ? 503 : 400, paymentMethod === 'STRIPE' ? 'PAYMENT_PROVIDER_UNAVAILABLE' : 'PAYMENT_METHOD_UNAVAILABLE', a.reason);
+    const provider = paymentMethod === 'STRIPE' || paymentMethod === 'SAFEPAY';
+    if (!a.available) throw new PaymentError(provider ? 503 : 400, provider ? 'PAYMENT_PROVIDER_UNAVAILABLE' : 'PAYMENT_METHOD_UNAVAILABLE', a.reason);
   }
 
   /**
@@ -25,9 +26,9 @@ class PaymentService {
    * returned for this order, and the same payment is returned again instead of a new one, so a customer who
    * retries checkout can never be charged twice. Throws PaymentError when the method or provider is unavailable.
    */
-  async initiatePayment({ orderId, amount, paymentMethod, paymentRef = null }) {
+  async initiatePayment({ orderId, amount, paymentMethod, paymentRef = null, context = 'order' }) {
     this.assertAvailable(paymentMethod);
-    return providerFor(paymentMethod).initiate({ orderId, amount, paymentRef });
+    return providerFor(paymentMethod).initiate({ orderId, amount, paymentRef, context });
   }
 
   /** { success: true, ... } only when the provider confirmed this payment for this order and amount. */

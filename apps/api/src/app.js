@@ -1,6 +1,7 @@
 import paymentService from './services/paymentService.js';
 import express from 'express';
 import { handleStripeWebhook } from './services/stripeWebhookService.js';
+import { handleSafepayWebhook } from './services/safepayWebhookService.js';
 import cors from 'cors';
 import { corsOrigin } from './config/cors.js';
 import morgan from 'morgan';
@@ -49,6 +50,17 @@ app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json',
   } catch (e) {
     console.error('[stripe webhook]', e.message);
     return res.status(500).json({ received: false }); // Stripe retries
+  }
+});
+// Safepay webhooks: the RAW body (any content type) for the HMAC-SHA512 signature, also before the JSON parser.
+// Evidence only, like Stripe's (services/safepayWebhookService.js).
+app.post('/api/payments/safepay/webhook', express.raw({ type: () => true, limit: '1mb' }), async (req, res) => {
+  try {
+    const { status, body } = await handleSafepayWebhook({ rawBody: req.body, signature: req.headers['x-sfpy-signature'] });
+    return res.status(status).json(body);
+  } catch (e) {
+    console.error('[safepay webhook]', e.message);
+    return res.status(500).json({ received: false }); // Safepay retries
   }
 });
 // Venue plans can be larger than the default 100kb body limit (scoped to these routes only)

@@ -1,10 +1,12 @@
 /** The payment providers by method. Add a real integration by replacing its entry (see unavailableProvider.js). */
 import { stripeProvider } from './stripeProvider.js';
+import { safepayProvider } from './safepayProvider.js';
 import { testProvider } from './testProvider.js';
 import { unavailableProvider } from './unavailableProvider.js';
 
 export const PROVIDERS = {
   STRIPE: stripeProvider,
+  SAFEPAY: safepayProvider,
   MOCK: testProvider,
   JAZZCASH: unavailableProvider('JAZZCASH', 'JazzCash'),
   EASYPAISA: unavailableProvider('EASYPAISA', 'EasyPaisa'),

@@ -23,11 +23,12 @@ const stripePromise = loadStripe(
 // Payment options; which ones can be used comes from the server (GET /api/payments/methods)
 const METHODS = [
   { value: 'STRIPE', label: 'Card', note: 'Visa / Mastercard, processed by Stripe' },
+  { value: 'SAFEPAY', label: 'Safepay', note: 'Card, bank account or wallet on Safepay’s secure page' },
   { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
   { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
   { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
 ];
-const PREFERRED = ['STRIPE', 'MOCK'];
+const PREFERRED = ['STRIPE', 'SAFEPAY', 'MOCK'];
 const WALLETS = new Set(['JAZZCASH', 'EASYPAISA']);
 const digits = (v) => v.replace(/\D/g, '');
 // "+92 300 1234567" and "0300-1234567" → "03001234567"
@@ -424,7 +425,16 @@ function CheckoutContent() {
       setProcStage(0);
       setPhase('paying');
 
-      let paymentDetails = paymentDetailsFor(method, order.params, form);
+      // Safepay: pay on Safepay's hosted page; it sends the customer back to /payment/safepay/return, where the
+      // server checks the order's own tracker with Safepay. Nothing here counts as proof of payment.
+      if (method === 'SAFEPAY' && !order.params?.alreadyPaid) {
+        if (!order.params?.checkoutUrl) throw new Error('Safepay did not return a checkout page.');
+        setPhase('redirecting');
+        window.location.assign(order.params.checkoutUrl);
+        return;
+      }
+
+      let paymentDetails = method === 'SAFEPAY' ? {} : paymentDetailsFor(method, order.params, form);
 
       // Handle real Stripe Sandbox checkout only when the API created a real PaymentIntent
       // (only that path returns paymentIntentId; the simulated fallback's clientSecret is unknown to Stripe)
@@ -851,6 +861,7 @@ function CheckoutContent() {
                   </label>
                 </div>
               )}
+              {method === 'SAFEPAY' && <p className="tl-co-gateway tl-bk-muted">You’ll be taken to Safepay’s secure page to pay{available?.SAFEPAY?.test ? ' (sandbox: no real money moves)' : ''}. Your tickets are issued after TicketLedger confirms the payment with Safepay.</p>}
               {method === 'MOCK' && <p className="tl-co-gateway tl-bk-muted">Sandbox payment for testing: the order is confirmed immediately without charging anything.</p>}
             </fieldset>
           </div>

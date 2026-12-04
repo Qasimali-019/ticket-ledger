@@ -26,6 +26,7 @@ import VenueEditor from './pages/VenueEditor';
 import SeatMap from './pages/SeatMap';
 import Checkout from './pages/Checkout';
 import BookingSuccess from './pages/BookingSuccess';
+import SafepayReturn from './pages/SafepayReturn';
 import MyBookings from './pages/MyBookings';
 import MyNFTTickets from './pages/MyNFTTickets';
 import ResaleMarketplace from './pages/ResaleMarketplace';
@@ -220,6 +221,9 @@ export default function App() {
               {/* The cart page was replaced by checkout */}
               {/* Several events' held seats, paid together */}
               <Route path="/cart" element={<Cart />} />
+              <Route path="/payment/safepay/return" element={<ProtectedRoute><SafepayReturn /></ProtectedRoute>} />
+              <Route path="/payment/safepay/:type/:id" element={<ProtectedRoute><SafepayReturn /></ProtectedRoute>} />
+              <Route path="/payment/safepay/:type/:id/cancelled" element={<ProtectedRoute><SafepayReturn cancelled /></ProtectedRoute>} />
               <Route path="/gifts/:token" element={<GiftClaim />} />
               <Route path="/booking-success/:orderId" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
               <Route path="/booking-success/:id" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />

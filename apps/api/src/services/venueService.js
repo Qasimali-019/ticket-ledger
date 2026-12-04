@@ -1,3 +1,4 @@
+import { checkBeforeExpiry } from './paymentRecoveryService.js';
 import { Prisma } from '@prisma/client';
 import { recordCheckoutEnd } from './checkoutOutcome.js';
 import prisma from '../config/prisma.js';
@@ -56,6 +57,8 @@ export async function expireStaleHolds(eventId) {
   });
   const changed = [];
   for (const order of stale) {
+    // A real provider payment is checked first: paid -> confirmed, maybe paid -> kept (services/paymentRecoveryService.js)
+    if ((await checkBeforeExpiry(order)) !== 'expire') continue;
     await prisma.$transaction(async (tx) => {
       const flipped = await tx.order.updateMany({ where: { id: order.id, status: 'PENDING' }, data: { status: 'FAILED' } });
       if (!flipped.count) return; // confirmed or cancelled meanwhile

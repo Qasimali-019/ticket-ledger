@@ -14,6 +14,7 @@ import './payments.css';
 const PAID = ['SUCCESSFUL', 'REFUNDED', 'PARTIALLY_REFUNDED'];
 const METHOD = {
   STRIPE: { label: 'Card', Icon: CreditCard, note: 'Card refunds go back to the card you paid with and take 5–10 working days to appear on your statement.' },
+  SAFEPAY: { label: 'Safepay', Icon: CreditCard, note: 'Safepay refunds go back to the card, bank account or wallet you paid with through Safepay.' },
   JAZZCASH: { label: 'JazzCash', Icon: Smartphone, note: 'JazzCash refunds go back to the JazzCash account you paid from.' },
   EASYPAISA: { label: 'EasyPaisa', Icon: Smartphone, note: 'EasyPaisa refunds go back to the EasyPaisa account you paid from.' },
   MOCK: { label: 'Test payment', Icon: Banknote, note: 'Test payments are not real money; their refunds are marked done straight away.' },

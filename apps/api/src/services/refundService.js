@@ -16,6 +16,7 @@ export const pkr = (n) => `PKR ${Number(n || 0).toLocaleString('en-PK')}`;
 
 const METHOD_TEXT = {
   STRIPE: 'the card you paid with (card refunds take 5–10 working days to appear)',
+  SAFEPAY: 'the account or card you paid with through Safepay',
   JAZZCASH: 'your JazzCash account',
   EASYPAISA: 'your Easypaisa account',
   MOCK: 'your original payment method',

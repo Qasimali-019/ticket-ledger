@@ -197,6 +197,7 @@ enum ScheduleChangeStatus {
 
 enum PaymentMethod {
   STRIPE
+  SAFEPAY
   JAZZCASH
   EASYPAISA
   MOCK

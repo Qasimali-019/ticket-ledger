@@ -16,6 +16,8 @@ import prisma from './config/prisma.js';
 import { runLifecycleJobs } from './services/eventLifecycleService.js';
 import { escalateOverdue } from './services/supportService.js';
 import { runAutoRecovery } from './services/recoveryService.js';
+import { reconcilePayments } from './services/paymentRecoveryService.js';
+import { expireStaleHolds } from './services/venueService.js';
 import { runPayouts } from './services/payoutService.js';
 import { runScheduledBroadcasts } from './services/broadcastService.js';
 import { applyPhases, runScheduledPublishing } from './services/eventToolsService.js';
@@ -103,6 +105,15 @@ async function startServer() {
   ]);
   setTimeout(recovery, 90 * 1000).unref();
   setInterval(recovery, 15 * 60 * 1000).unref();
+
+  // Every 5 minutes: captured payments are never abandoned. Lapsed checkouts with a real provider payment are
+  // checked with the provider (paid -> confirmed), and failed ones that were paid anyway are refunded and flagged
+  // (services/paymentRecoveryService.js). Runs before the abandoned-checkout reminders look at FAILED orders.
+  const paymentReconciliation = () => reconcilePayments({ expire: expireStaleHolds })
+    .then((r) => (r.events || r.refunded || r.settled || r.flagged) && console.log('[Payment reconciliation]', JSON.stringify(r)))
+    .catch((e) => console.error('[Payment reconciliation] failed:', e.message));
+  setTimeout(paymentReconciliation, 60 * 1000).unref();
+  setInterval(paymentReconciliation, 5 * 60 * 1000).unref();
 
   // Every 5 minutes: ticket sale phases (early bird → regular…) and events whose scheduled publication has come
   // …and events whose end has passed: marked COMPLETED, their open resale listings closed (services/eventTiming.js)

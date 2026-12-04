@@ -49,7 +49,7 @@ const QUICK = [
   { label: '90 days', from: () => daysAgo(90) },
   { label: 'This year', from: () => `${new Date().getFullYear()}-01-01` },
 ];
-const METHOD_LABEL = { JAZZCASH: 'JazzCash', EASYPAISA: 'EasyPaisa', STRIPE: 'Card', MOCK: 'Test payments', BANK_TRANSFER: 'Bank transfer' };
+const METHOD_LABEL = { JAZZCASH: 'JazzCash', EASYPAISA: 'EasyPaisa', STRIPE: 'Card', SAFEPAY: 'Safepay', MOCK: 'Test payments', BANK_TRANSFER: 'Bank transfer' };
 const PAYOUT_ICON = { ON_HOLD: PauseCircle, PROCESSING: ArrowRightLeft, PAID: Wallet };
 
 /** Every day of the period, with the days without sales at zero. */

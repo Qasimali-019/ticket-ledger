@@ -4,6 +4,7 @@ import { orgAudit } from './orgService.js';
 import { createRecoveryCode, MAX_PERCENT } from './discountService.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from './notificationService.js';
 import { offerText } from './intentAnalyticsService.js';
+import { unresolvedPaidOrders } from './paymentRecoveryService.js';
 
 /*
  * Automatic abandoned-checkout reminders. An organization turns them on and chooses the delay and an optional
@@ -68,13 +69,16 @@ export async function runAutoRecovery(now = new Date()) {
         user: { status: 'ACTIVE' },
         event: { companyId: c.id, status: 'PUBLISHED', isHidden: false, OR: [{ startsAt: { gt: now } }, { startsAt: null, date: { gt: now } }] },
       },
-      select: { id: true, userId: true, eventId: true, createdAt: true, updatedAt: true, event: { select: { id: true, name: true, city: true } }, user: { select: { name: true } } },
+      select: { id: true, userId: true, eventId: true, createdAt: true, updatedAt: true, paymentMethod: true, paymentRef: true, checkoutGroupId: true, event: { select: { id: true, name: true, city: true } }, user: { select: { name: true } } },
       orderBy: { updatedAt: 'desc' },
       take: 500,
     });
+    // Never remind a customer whose money was (or may have been) captured for this checkout
+    const paid = await unresolvedPaidOrders(lapsed);
     const seen = new Set();
     for (const o of lapsed) {
       const key = `${o.userId}:${o.eventId}`;
+      if (paid.has(o.id)) { seen.add(key); continue; }
       if (seen.has(key)) continue; // the latest lapsed checkout per customer and event
       seen.add(key);
       const [boughtOrOpen, reminded] = await Promise.all([

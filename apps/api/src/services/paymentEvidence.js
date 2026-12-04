@@ -7,6 +7,8 @@
  * Only orders with evidence { livemode: true } count as real purchases for ML training
  * (services/ml/export.js). Today:
  *   - STRIPE: evidence is recorded; livemode comes from the provider (a test key gives livemode false);
+ *   - SAFEPAY: evidence is recorded after the server fetched the tracker (or a signature-verified webhook);
+ *     livemode is SAFEPAY_MODE=production (the tracker's environment must match it);
  *   - JAZZCASH / EASYPAISA: simulated in paymentService.js (no provider call), so never evidence;
  *   - MOCK: never.
  * One AuditLog row per order (action PAYMENT_SERVER_VERIFIED); it never changes the order or payment.
