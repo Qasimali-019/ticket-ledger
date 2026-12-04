@@ -87,3 +87,6 @@ apps/ml-service/data/public/*/
 
 # Demo refresh snapshots (old event dates, for --undo)
 apps/api/reports/demo-refresh/
+
+# Temporary offline UI render harness (local checks only)
+apps/web/.harness/
