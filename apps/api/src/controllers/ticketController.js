@@ -260,7 +260,7 @@ export const getCustomerWallet = async (req, res) => {
           },
         },
         order: {
-          select: { id: true, paymentMethod: true, status: true, createdAt: true },
+          select: { id: true, paymentMethod: true, status: true, createdAt: true, updatedAt: true, totalAmount: true, paymentTxId: true, invoiceNumber: true },
         },
         resaleListings: {
           // Paused: the event moved, the seller relists or cancels it
@@ -337,6 +337,11 @@ export const getCustomerWallet = async (req, res) => {
           gate: t.gate,
           activeResaleListing: t.resaleListings?.[0] || null,
           createdAt: t.createdAt,
+          // For the ticket details view: what was paid, when, how and the references to quote
+          order: t.order ? {
+            id: t.order.id, status: t.order.status, paymentMethod: t.order.paymentMethod, totalAmount: Number(t.order.totalAmount),
+            orderedAt: t.order.createdAt, paidAt: t.order.updatedAt, transactionId: t.order.paymentTxId, invoiceNumber: t.order.invoiceNumber,
+          } : null,
         };
       })
     );
@@ -363,12 +368,14 @@ export const downloadTicketPDF = async (req, res) => {
     const { id } = req.params;
     const userId = req.user.id;
 
+    const format = req.query.format === 'standard' ? 'standard' : 'a4';
     const ticket = await prisma.ticket.findUnique({
       where: { id },
       include: {
         event: true,
         seat: { include: { tier: true } },
         user: { select: { id: true, name: true, email: true, walletAddress: true } },
+        order: { select: { status: true } },
       },
     });
 
@@ -379,11 +386,15 @@ export const downloadTicketPDF = async (req, res) => {
     if (ticket.userId !== userId && req.user.role !== 'SUPER_ADMIN') {
       return res.status(403).json({ success: false, message: 'Access denied. You do not own this ticket.' });
     }
+    // The PDF carries the gate QR: never for a ticket whose order was not paid (same rule as GET /:id/qr)
+    if (!['SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(ticket.order?.status)) {
+      return res.status(409).json({ success: false, code: 'TICKET_NOT_PAID', message: 'This ticket has not been paid for yet. It can be downloaded once the payment is confirmed.' });
+    }
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="TicketLedger-Pass-${ticket.id.slice(0, 8)}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="TicketLedger-${format === 'standard' ? 'Ticket' : 'Pass'}-${ticket.id.slice(0, 8)}.pdf"`);
 
-    await buildTicketPDF(ticket, res);
+    await buildTicketPDF(ticket, res, { format });
   } catch (error) {
     console.error('Error generating PDF ticket:', error);
     if (!res.headersSent) {

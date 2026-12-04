@@ -671,3 +671,8 @@ fieldset.tl-bk-panel { min-width: 0; margin-inline: 0; }
 @media (max-width: 767px) {
   .tl-vb-panel { border-radius: 18px 18px 0 0; }
 }
+
+/* Result of "Check with Safepay" on the payment-pending page */
+.tl-co-check-msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+.tl-co-check-msg.is-wait { background: rgba(251, 191, 36, 0.12); color: #fbbf24; }
+.tl-co-check-msg.is-bad { background: rgba(248, 113, 113, 0.12); color: #fca5a5; }

@@ -19,6 +19,7 @@ import {
   ChevronRight,
   ShoppingBag,
   QrCode,
+  Lock,
   ArrowRight
 } from 'lucide-react';
 
@@ -254,7 +255,9 @@ export default function MyBookings() {
                             {t.seat?.tier?.name || 'Pass'}
                           </div>
                         </div>
-                        <QrCode className="w-4 h-4 text-slate-400" />
+                        {isConfirmed
+                          ? <QrCode className="w-4 h-4 text-slate-400" aria-label="QR pass in your wallet" />
+                          : <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700" title="The entry QR is issued once the payment is confirmed"><Lock className="w-3.5 h-3.5" aria-hidden="true" /> QR after payment</span>}
                       </div>
                     ))}
                   </div>
@@ -268,7 +271,7 @@ export default function MyBookings() {
                     to={`/bookings/${order.id}/confirmation`}
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16a34a] hover:text-[#15803d] transition"
                   >
-                    <span>View Receipt & QR Pass</span>
+                    <span>{isConfirmed ? 'View Receipt & QR Pass' : order.status === 'PENDING' ? 'Check payment status' : 'View order'}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </Link>
                 </div>

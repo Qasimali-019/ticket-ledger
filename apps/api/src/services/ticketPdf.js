@@ -320,5 +320,91 @@ export function drawTicketPdf(doc, ticket, { qrBuffer, photo, manualCode }) {
   doc.font('Helvetica').fontSize(10).fillColor(C.muted).text(fB, fx + fAw, fY + 1, { lineBreak: false });
 }
 
+/**
+ * The standard ticket: 3.5 × 2 in (89 × 51 mm) landscape, 252 × 144 pt. The event photo fills the background
+ * (as on the wallet card) under a dark green wash; event, place, time and seat on the left, the same signed gate
+ * QR and manual code on a white stub on the right.
+ */
+export function drawStandardTicketPdf(doc, ticket, { qrBuffer, photo, manualCode }) {
+  const ev = ticket.event || {};
+  const seat = ticket.seat || {};
+  const W = 252;
+  const H = 144;
+
+  /* Background: event photo under a dark wash, darker on the text side */
+  doc.rect(0, 0, W, H).fill(C.greenDark);
+  if (photo) {
+    try {
+      doc.save().rect(0, 0, W, H).clip();
+      doc.image(photo, 0, 0, { cover: [W, H], align: 'center', valign: 'center' });
+      doc.restore();
+    } catch {
+      // unsupported image: plain background
+    }
+  }
+  doc.rect(0, 0, W, H).fillOpacity(0.55).fill('#06140c').fillOpacity(1);
+  const steps = 30;
+  for (let i = 0; i < steps; i++) doc.rect((170 / steps) * i, 0, 170 / steps, H).fillOpacity(0.5 * (1 - i / steps)).fill('#06140c');
+  doc.fillOpacity(1);
+
+  /* Stub: perforation and white QR panel */
+  const sx = 170;
+  doc.moveTo(sx, 8).lineTo(sx, H - 8).lineWidth(0.6).dash(2.5, { space: 2 }).stroke('#9fd3ad').undash();
+  const qS = 62;
+  const qx = sx + (W - sx - qS) / 2;
+  doc.roundedRect(qx - 5, 12, qS + 10, qS + 10, 4).fill(C.white);
+  doc.image(qrBuffer, qx, 17, { width: qS, height: qS });
+  if (manualCode) {
+    doc.font('Courier-Bold').fontSize(6.2).fillColor(C.white);
+    doc.text(manualCode, sx + (W - sx - doc.widthOfString(manualCode)) / 2, 90, { lineBreak: false });
+  }
+  doc.font('Helvetica-Bold').fontSize(5.2).fillColor('#9fe0b3');
+  const scan = 'SCAN AT ENTRY';
+  doc.text(scan, sx + (W - sx - doc.widthOfString(scan, { characterSpacing: 1 })) / 2, 101, { characterSpacing: 1, lineBreak: false });
+  const ref = `TL-${ticket.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+  doc.font('Helvetica-Bold').fontSize(6.5).fillColor(C.white).text(ref, sx + (W - sx - doc.widthOfString(ref)) / 2, 112, { lineBreak: false });
+  doc.font('Helvetica').fontSize(4.6).fillColor('#c5d6ca');
+  const one = 'Admits one';
+  doc.text(one, sx + (W - sx - doc.widthOfString(one)) / 2, 123, { lineBreak: false });
+
+  /* Left: brand, event, place, time */
+  const x = 12;
+  const w = sx - x - 10;
+  const markW = drawMark(doc, x, 10, 9);
+  doc.font('Helvetica-Bold').fontSize(7).fillColor(C.white).text('Ticket', x + markW + 3, 11.5, { lineBreak: false });
+  doc.fillColor('#4ade80').text('Ledger', x + markW + 3 + doc.widthOfString('Ticket'), 11.5, { lineBreak: false });
+
+  const kicker = [(ev.type === 'OTHER' && ev.categoryLabel) || CATEGORY[ev.type] || ev.categoryLabel || 'Event', ev.city].filter(Boolean).join(' • ').toUpperCase();
+  doc.font('Helvetica-Bold').fontSize(5).fillColor('#bfe3c9').text(kicker, x, 27, { characterSpacing: 1.2, width: w, lineBreak: false, ellipsis: true });
+  doc.font('Helvetica-Bold').fontSize(11).fillColor(C.white).text(ev.name || 'Live event', x, 35, { width: w, height: 27, lineGap: -1.5, ellipsis: true });
+
+  drawIcon(doc, 'pin', x, 64, 7, '#4ade80', 2.2);
+  doc.font('Helvetica-Bold').fontSize(6.2).fillColor(C.white).text([ev.venue, ev.city].filter(Boolean).join(', ') || 'Venue to be announced', x + 10, 65, { width: w - 10, height: 8, ellipsis: true });
+  drawIcon(doc, 'calendar', x, 75, 7, '#4ade80', 2.2);
+  const date = ev.date
+    ? new Date(ev.date).toLocaleDateString('en-PK', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Karachi' })
+    : 'Date to be announced';
+  doc.text(`${date}${ev.time ? `  •  ${ev.time} PKT` : ''}`, x + 10, 76, { width: w - 10, height: 8, ellipsis: true });
+
+  /* Seat strip */
+  const sy = 92;
+  doc.roundedRect(x, sy, w, 30, 3).fillOpacity(0.35).fill('#000000').fillOpacity(1);
+  doc.roundedRect(x, sy, w, 30, 3).lineWidth(0.5).stroke('#3f7a52');
+  const general = seat.kind === 'GA_SLOT';
+  const cols = [
+    ['ENCLOSURE', seat.tier?.name || seat.section || 'General', x + 6, w * 0.46],
+    [general ? 'ENTRY' : 'ROW', general ? 'General' : String(seat.row ?? '—'), x + w * 0.52, w * 0.22],
+    [general ? 'NO.' : 'SEAT', String(seat.seatNumber ?? '—'), x + w * 0.77, w * 0.2],
+  ];
+  cols.forEach(([l, v, cx, cw], i) => {
+    if (i) doc.moveTo(cx - 5, sy + 6).lineTo(cx - 5, sy + 24).lineWidth(0.4).stroke('#3f7a52');
+    doc.font('Helvetica-Bold').fontSize(4.4).fillColor('#9fe0b3').text(l, cx, sy + 6, { characterSpacing: 0.8, lineBreak: false });
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(C.white).text(v, cx, sy + 14, { width: cw, lineBreak: false, ellipsis: true });
+  });
+
+  doc.font('Helvetica').fontSize(4.8).fillColor('#c5d6ca')
+    .text(`${ticket.user?.name || 'Ticket holder'}  •  PKR ${Number(ticket.price || 0).toLocaleString('en-PK')}  •  Transfers and resale only on TicketLedger`, x, 128, { width: w, lineBreak: false, ellipsis: true });
+}
+
 // Shared with the invoice PDF (services/invoiceService.js)
 export { drawMark, C as PDF_COLORS };

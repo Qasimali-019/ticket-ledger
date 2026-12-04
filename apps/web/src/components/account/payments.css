@@ -73,3 +73,22 @@
 .tl-basic--dark .tl-pr-notes { color: rgba(244, 244, 241, 0.8); }
 .tl-basic--dark .tl-pr-notes b { color: #f4f4f1; }
 .tl-basic--dark .tl-pr-notes svg { color: #22e06b; }
+
+/* "Details" opens the payment / refund details pop-up (DetailsModal) */
+.tl-pr-details {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: #16a34a;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tl-pr-details:hover { background: rgba(22, 163, 74, 0.1); }
+.tl-pr-details:focus-visible { outline: 2px solid #16a34a; outline-offset: 2px; }

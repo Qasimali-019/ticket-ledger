@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDownLeft, ArrowUpRight, Banknote, CheckCircle2, Clock, Copy, CreditCard, LifeBuoy, ReceiptText, RotateCcw, Smartphone, TriangleAlert } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, Calendar, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, FileText, LifeBuoy, MapPin, ReceiptText, RotateCcw, Smartphone, Ticket, TriangleAlert } from 'lucide-react';
 import api from '../../utils/api';
+import DetailsModal, { ticketRef, when } from './DetailsModal';
+import { getEventVisual } from '../../utils/eventMedia';
+import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import './payments.css';
+import Pager, { pageOf } from '../dash/Pager';
 
 /**
  * Payments & refunds (profile tab). TicketLedger holds no balance: every payment is taken by the gateway and
@@ -58,11 +62,72 @@ function Ref({ value }) {
   );
 }
 
+const eventWhen = (ev) => (ev?.date ? `${formatEventDate(ev.date)}${formatEventTime(ev.time) ? `, ${formatEventTime(ev.time)}` : ''}` : '');
+const seatLine = (t) => (t?.seat ? [t.seat.tier?.name !== t.seat.section ? t.seat.tier?.name : null, seatText(t.seat)].filter(Boolean).join(' · ') : '');
+
+/** Details of one payment or refund: what, when, where and the references to quote to the bank or support. */
+function ActivityDetails({ row: r, onClose }) {
+  if (!r) return null;
+  const o = r.order || {};
+  const ev = (r.kind === 'refund' ? r.refund?.event : o.event) || o.event || {};
+  const M = METHOD[r.method];
+  const tickets = r.kind === 'payment' ? (o.tickets || []) : [];
+  const rf = r.refund || {};
+  return (
+    <DetailsModal
+      open
+      onClose={onClose}
+      image={ev.name ? getEventVisual(ev).imageUrl : null}
+      kicker={r.kind === 'refund' ? 'Refund details' : 'Payment details'}
+      title={r.title}
+      badge={{ label: r.status.label, tone: r.status.tone }}
+      subtitle={`${r.kind === 'refund' ? '+ ' : '− '}${rs(r.amount)}${M ? ` · ${M.label}` : ''}`}
+      sections={[
+        { title: r.kind === 'refund' ? 'Refund summary' : 'Payment summary', icon: <Ticket aria-hidden="true" />, rows: r.kind === 'payment' ? [
+          { label: 'Paid for', value: `${tickets.length} ticket${tickets.length === 1 ? '' : 's'} to ${ev.name || 'the event'}` },
+          ...tickets.map((t, i) => ({ label: `Ticket ${i + 1}`, value: `${seatLine(t)}  (${ticketRef(t.id)})` })),
+          { label: 'Amount', value: rs(r.amount) },
+        ] : [
+          { label: 'Refund of', value: [seatText(rf.ticket?.seat), ev.name].filter(Boolean).join(' · ') },
+          { label: 'Reason', value: REASON[rf.reason] || rf.reason },
+          { label: 'Amount', value: rs(r.amount) },
+          { label: 'Problem', value: rf.status === 'FAILED' ? rf.failureReason : '' },
+        ] },
+        { title: 'Timeline', icon: <Clock aria-hidden="true" />, rows: r.kind === 'payment' ? [
+          { label: 'Paid', value: when(o.createdAt) },
+          { label: 'Confirmed', value: o.status === 'SUCCESSFUL' && o.updatedAt !== o.createdAt ? when(o.updatedAt) : '' },
+          { label: 'Event date', value: eventWhen(ev) },
+        ] : [
+          { label: 'Requested', value: when(rf.createdAt) },
+          { label: 'Sent back', value: when(rf.processedAt) },
+          { label: 'Event date', value: eventWhen(ev) },
+        ] },
+        { title: 'Venue & method', icon: <MapPin aria-hidden="true" />, rows: [
+          { label: 'Venue', value: ev.venue },
+          { label: 'City', value: ev.city },
+          { label: r.kind === 'refund' ? 'Money goes to' : 'Paid with', value: M ? (r.kind === 'refund' ? M.note : M.label) : r.method },
+        ] },
+        { title: 'References', icon: <FileText aria-hidden="true" />, rows: [
+          { label: r.kind === 'refund' ? 'Refund reference' : 'Transaction', value: r.reference, copy: r.reference, mono: true },
+          { label: 'Transaction', value: r.kind === 'refund' ? o.paymentTxId : (o.paymentTxId && o.paymentTxId !== r.reference ? o.paymentTxId : ''), copy: o.paymentTxId, mono: true },
+          { label: 'Invoice', value: o.invoiceNumber, copy: o.invoiceNumber, mono: true },
+          { label: 'Order ID', value: r.orderId, copy: r.orderId, mono: true },
+          { label: 'Refund ID', value: r.kind === 'refund' ? rf.id : '', copy: rf.id, mono: true },
+        ] },
+      ]}
+      footer={<span>Quote the {r.kind === 'refund' ? 'refund reference' : 'transaction'} to your bank or wallet provider, and the order ID to TicketLedger support.</span>}
+    />
+  );
+}
+
 export default function PaymentsRefunds() {
   const [orders, setOrders] = useState(null);
   const [refunds, setRefunds] = useState(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all'); // all | payments | refunds
+  const [detail, setDetail] = useState(null);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [filter]);
 
   useEffect(() => {
     let live = true;
@@ -97,6 +162,7 @@ export default function PaymentsRefunds() {
         method: o.paymentMethod,
         reference: o.paymentRef || o.paymentTxId,
         orderId: o.id,
+        order: o,
       })),
       ...rf.map((r) => ({
         kind: 'refund',
@@ -112,6 +178,8 @@ export default function PaymentsRefunds() {
         failed: r.status === 'FAILED',
         failureReason: r.failureReason,
         paidBack: r.status === 'SUCCEEDED' ? r.processedAt : null,
+        refund: r,
+        order: orderById[r.orderId] || null,
       })),
     ].sort((a, b) => new Date(b.at) - new Date(a.at));
     return {
@@ -123,9 +191,12 @@ export default function PaymentsRefunds() {
 
   const shown = rows.filter((r) => filter === 'all' || (filter === 'payments' ? r.kind === 'payment' : r.kind === 'refund'));
   const failedCount = rows.filter((r) => r.failed).length;
+  // Ten per page, newest first (Previous / Next below the list)
+  const paged = pageOf(shown, page, 10);
 
   return (
     <div className="tl-pr">
+      <ActivityDetails row={detail} onClose={() => setDetail(null)} />
       <div className="tl-pr-intro">
         <p>Every payment you made and every refund sent back to you. TicketLedger doesn’t keep a balance: refunds always go back to the card or mobile account you paid with.</p>
       </div>
@@ -190,7 +261,7 @@ export default function PaymentsRefunds() {
           </div>
         ) : (
           <ul className="tl-pr-list">
-            {shown.map((r) => {
+            {paged.rows.map((r) => {
               const M = METHOD[r.method];
               return (
                 <li key={r.id} className={`tl-pr-row is-${r.kind}${r.failed ? ' is-failed' : ''}`}>
@@ -215,11 +286,17 @@ export default function PaymentsRefunds() {
                   <span className="tl-pr-side">
                     <b className="tl-pr-amount">{r.kind === 'refund' ? '+ ' : '− '}{rs(r.amount)}</b>
                     <span className={`tl-pr-status is-${r.status.tone}`}>{r.status.label}</span>
+                    <button type="button" className="tl-pr-details" onClick={() => setDetail(r)} aria-label={`Details of this ${r.kind}: ${r.title}`}>
+                      Details <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   </span>
                 </li>
               );
             })}
           </ul>
+        )}
+        {!loading && shown.length > 10 && (
+          <Pager page={paged.page} total={shown.length} size={10} label={filter === 'refunds' ? 'Refunds' : filter === 'payments' ? 'Payments' : 'Activity'} onPage={(p) => { setPage(p); document.getElementById('pr-activity')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }} />
         )}
       </section>
 

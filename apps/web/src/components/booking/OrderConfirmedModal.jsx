@@ -59,6 +59,8 @@ export default function OrderConfirmedModal({ order, receipt, onClose }) {
           <X className="w-5 h-5" aria-hidden="true" />
         </button>
 
+        {/* Landscape: the celebration and next steps on the left, the booked event on the right */}
+        <div className="tl-ok-left">
         <div className="tl-ok-confetti" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} />)}</div>
         <div className="tl-ok-mark" aria-hidden="true">
           <Check className="w-10 h-10" strokeWidth={3} />
@@ -70,9 +72,20 @@ export default function OrderConfirmedModal({ order, receipt, onClose }) {
             : 'Your booking is confirmed. Your tickets are ready.'}
         </p>
 
+        <p className="tl-ok-note"><Bell className="w-4 h-4" aria-hidden="true" /> A confirmation was added to your notifications.</p>
+
+        <Link to="/wallet" className="tl-ok-primary">
+          <span className="tl-ok-primary-icon" aria-hidden="true" /> View my tickets <ChevronRight className="w-5 h-5" aria-hidden="true" />
+        </Link>
+        <div className="tl-ok-secondary-row">
+          <Link to="/events" className="tl-ok-secondary"><ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to events</Link>
+        </div>
+        </div>
+
+        <div className="tl-ok-right">
         <div className="tl-ok-ticket">
           <div className="tl-ok-event">
-            {image && <img className="tl-ok-thumb" src={image} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
+            {image && <img className="tl-ok-thumb" loading="eager" src={image} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
             <div>
               <p className="tl-ok-name">{event?.name}</p>
               {event?.date && (
@@ -98,16 +111,8 @@ export default function OrderConfirmedModal({ order, receipt, onClose }) {
           <span className="tl-ok-paid"><Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" /> Paid</span>
         </div>
 
-        <p className="tl-ok-note"><Bell className="w-4 h-4" aria-hidden="true" /> A confirmation was added to your notifications.</p>
-
-        <Link to="/wallet" className="tl-ok-primary">
-          <span className="tl-ok-primary-icon" aria-hidden="true" /> View my tickets <ChevronRight className="w-5 h-5" aria-hidden="true" />
-        </Link>
-        <div className="tl-ok-secondary-row">
-          <Link to="/events" className="tl-ok-secondary"><ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to events</Link>
-        </div>
-
         <p className="tl-ok-foot"><Info className="w-4 h-4" aria-hidden="true" /> Order <span className="tl-ok-mono">{orderNo}</span> · Show your ticket QR code at the entrance.</p>
+        </div>
       </div>
     </div>,
     document.body

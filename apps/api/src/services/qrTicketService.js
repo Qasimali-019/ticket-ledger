@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
-import { drawTicketPdf, loadEventPhoto } from './ticketPdf.js';
+import { drawStandardTicketPdf, drawTicketPdf, loadEventPhoto } from './ticketPdf.js';
 import prisma from '../config/prisma.js';
 import { passFor } from './qrPassService.js';
 
@@ -215,9 +215,11 @@ export const verifyTicketQR = async (rawPayload) => {
 /**
  * 5. Generate the PDF e-ticket (layout in ticketPdf.js)
  */
-export const buildTicketPDF = async (ticket, res) => {
+export const buildTicketPDF = async (ticket, res, { format = 'a4' } = {}) => {
+  const standard = format === 'standard';
   const doc = new PDFDocument({
-    size: 'A4',
+    // standard: a 3.5 × 2 in (89 × 51 mm) landscape ticket, 252 × 144 pt
+    size: standard ? [252, 144] : 'A4',
     margin: 0,
     info: {
       Title: `TicketLedger Pass - ${ticket.event?.name || 'Event'}`,
@@ -233,6 +235,6 @@ export const buildTicketPDF = async (ticket, res) => {
   const photo = await loadEventPhoto(ticket.event);
 
   doc.pipe(res);
-  drawTicketPdf(doc, ticket, { qrBuffer, photo, manualCode: pass.manualCode });
+  (standard ? drawStandardTicketPdf : drawTicketPdf)(doc, ticket, { qrBuffer, photo, manualCode: pass.manualCode });
   doc.end();
 };

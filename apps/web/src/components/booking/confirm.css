@@ -423,3 +423,35 @@
     animation: none;
   }
 }
+
+/* ---------- Landscape layout (wide screens): celebration left, booked event right ---------- */
+@media (min-width: 820px) {
+  .tl-ok {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: stretch;
+    width: min(980px, 100%);
+    padding: 0;
+  }
+  .tl-ok-left {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 34px 30px 26px;
+    border-right: 1px solid var(--ok-line);
+  }
+  .tl-ok-right {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 26px 30px 22px;
+  }
+  .tl-ok-confetti { height: 190px; }
+  .tl-ok-ticket { margin-top: 0; }
+  /* The event photo across the top of the card */
+  .tl-ok-event { flex-direction: column; align-items: stretch; gap: 14px; }
+  .tl-ok-thumb { width: 100%; height: 150px; }
+  .tl-ok-note { margin: 18px 0 16px; }
+  .tl-ok-foot { margin-top: 14px; }
+}

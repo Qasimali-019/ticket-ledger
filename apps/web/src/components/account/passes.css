@@ -890,3 +890,44 @@
   .tl-nft { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
   .tl-nft-title { font-size: clamp(18px, 1.5vw, 22px); }
 }
+
+/* ---------- Event photo behind the wallet pass (same image as the event page and the PDF tickets) ---------- */
+.tl-pass-photo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+.tl-pass-photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  /* Dark on the text side, lighter through the middle, solid behind the QR stub so it always scans */
+  background:
+    linear-gradient(90deg, rgba(6, 20, 12, 0.93) 0%, rgba(6, 20, 12, 0.8) 38%, rgba(6, 20, 12, 0.66) 62%, rgba(6, 20, 12, 0.94) 78%, rgba(6, 20, 12, 0.97) 100%);
+}
+.tl-pass.is-muted .tl-pass-photo { filter: grayscale(1); opacity: 0.6; }
+.tl-pass-main,
+.tl-pass-actions { position: relative; z-index: 1; }
+.tl-pass-stub { z-index: 1; }
+.tl-pass-more--corner { z-index: 2; }
+
+/* Download: a menu with the two PDF formats, opening above the button on its left edge */
+.tl-pass-download { margin-left: 0; }
+.tl-pass-download .tl-pass-menu { right: auto; left: 0; }
+.tl-pass-download .tl-pass-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* Unpaid (payment pending): no QR until the payment is confirmed */
+.tl-pass-status.is-pending { color: #fbbf24; border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.12); }
+.tl-pass-qr-cover.is-locked { background: rgba(11, 26, 18, 0.96); color: #fbbf24; }
+.tl-pass-qr-cover.is-locked span { color: rgba(243, 247, 244, 0.72); }
+
+@media (max-width: 760px) {
+  .tl-pass-photo::after {
+    background: linear-gradient(180deg, rgba(6, 20, 12, 0.72) 0%, rgba(6, 20, 12, 0.9) 45%, rgba(6, 20, 12, 0.97) 100%);
+  }
+}

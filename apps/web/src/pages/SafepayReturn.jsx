@@ -3,6 +3,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Check, Clock, CreditCard, Info, QrCode, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import api from '../utils/api';
 import BookingShell, { BookingSteps } from '../components/booking/BookingShell';
+import PaymentProcessing from '../components/booking/PaymentProcessing';
+
+const SAFEPAY_STEPS = ['Payment on Safepay', 'Verify with Safepay', 'Issue tickets & QR codes'];
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /*
  * Safepay return page. Safepay sends the customer back here after its hosted checkout:
@@ -34,21 +38,26 @@ export default function SafepayReturn({ cancelled: cancelledRoute = false }) {
   const cancelled = cancelledRoute || target.cancelled;
   const [state, setState] = useState(cancelled ? { kind: 'cancelled' } : { kind: 'checking' });
   const tries = useRef(0);
+  // Processing stages: 1 = paid on Safepay, verifying with Safepay; 2 = issuing tickets; 3 = all confirmed
+  const [stage, setStage] = useState(1);
   const timer = useRef(null);
 
   const confirm = useCallback(async () => {
     clearTimeout(timer.current);
     if (!id) return setState({ kind: 'error', text: 'This return link is missing its order number. Your payment, if made, is safe: check My bookings.' });
     setState((s) => ({ kind: 'checking', text: s.kind === 'checking' ? s.text : undefined }));
+    setStage(1);
     try {
       if (type === 'cart') {
         const r = await api.post('/bookings/cart/confirm', { groupId: id, paymentDetails: {} }, { timeout: 60000 });
         window.dispatchEvent(new Event('tl:holds-changed'));
+        setStage(2); await wait(650); setStage(3); await wait(750);
         return setState({ kind: 'cartDone', data: r.data });
       }
       const r = await api.post('/bookings/confirm', { orderId: id, paymentDetails: {} }, { timeout: 45000 });
       window.dispatchEvent(new Event('tl:holds-changed'));
       const d = r.data.data;
+      setStage(2); await wait(650); setStage(3); await wait(750);
       navigate(`/bookings/${id}/confirmation`, { replace: true, state: { order: d.order, receipt: d.paymentReceipt } });
     } catch (err) {
       const data = err.response?.data;
@@ -86,12 +95,18 @@ export default function SafepayReturn({ cancelled: cancelledRoute = false }) {
       </header>
 
       {state.kind === 'checking' && (
-        <section className="tl-bk-panel tl-co-status is-pending" aria-busy="true" aria-labelledby="sp-title">
-          <span className="tl-co-status-icon" aria-hidden="true"><Clock className="w-6 h-6" /></span>
-          <h2 id="sp-title" className="tl-co-status-title">Checking with Safepay</h2>
-          <p role="status" aria-live="polite">{state.text || 'We’re confirming your payment directly with Safepay. Please keep this page open and don’t pay again.'}</p>
-          <div className="tl-co-progress" aria-hidden="true" />
-        </section>
+        <>
+          <section className="tl-bk-panel tl-co-status is-pending" aria-busy="true" aria-labelledby="sp-title">
+            <span className="tl-co-status-icon" aria-hidden="true"><Clock className="w-6 h-6" /></span>
+            <h2 id="sp-title" className="tl-co-status-title">Checking with Safepay</h2>
+            <p>Please keep this page open and don’t pay again.</p>
+          </section>
+          <PaymentProcessing
+            stage={stage}
+            steps={SAFEPAY_STEPS}
+            text={stage >= 3 ? 'Your tickets are ready.' : state.text || 'We’re confirming your payment directly with Safepay. Please keep this page open and don’t pay again.'}
+          />
+        </>
       )}
 
       {state.kind === 'cancelled' && (

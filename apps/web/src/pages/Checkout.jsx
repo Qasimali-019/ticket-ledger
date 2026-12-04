@@ -9,6 +9,7 @@ import usePaymentMethods, { firstAvailable } from '../hooks/usePaymentMethods';
 import { useAuth } from '../context/AuthContext';
 import BookingShell, { BookingSteps } from '../components/booking/BookingShell';
 import OrderConfirmedModal from '../components/booking/OrderConfirmedModal';
+import PaymentProcessing from '../components/booking/PaymentProcessing';
 import { formatClock, lineTitle, summaryLines } from '../components/venue/BookingSummary';
 import { formatPkr } from '../components/venue/venueTheme';
 import { getEventVisual } from '../utils/eventMedia';
@@ -73,7 +74,6 @@ const saveCode = (eventId, code) => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Payment processing stages, coloured in one by one as each is confirmed
-const PROC_STEPS = ['Payment', 'Verify with gateway', 'Issue tickets & QR codes'];
 
 const newAttemptKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `co-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
@@ -173,6 +173,19 @@ function CheckoutContent() {
   const [confirmed, setConfirmed] = useState(null); // { order, receipt } once the payment is confirmed
   const inFlight = useRef(false);
   const orderRef = useRef(null); // { id, method, keys, code, total, params }
+  const leavingRef = useRef(false); // on the way to Safepay: keep the processing overlay up
+  // Back from Safepay with the browser's back button (page restored from cache): clear the overlay
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted && leavingRef.current) {
+        leavingRef.current = false;
+        inFlight.current = false;
+        setPhase('idle');
+      }
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
   // One Idempotency-Key per checkout attempt (same seats and code): a retry after a timeout or a double click
   // reaches the same order on the server instead of creating another
   const attemptRef = useRef(null); // { sig, key }
@@ -430,6 +443,8 @@ function CheckoutContent() {
       if (method === 'SAFEPAY' && !order.params?.alreadyPaid) {
         if (!order.params?.checkoutUrl) throw new Error('Safepay did not return a checkout page.');
         setPhase('redirecting');
+        leavingRef.current = true;
+        await wait(600);
         window.location.assign(order.params.checkoutUrl);
         return;
       }
@@ -534,8 +549,11 @@ function CheckoutContent() {
         setProblem({ tone: 'error', kind: 'payment', text: `Payment wasn’t completed: ${msg} Your seats are still reserved — check the details and try again, or choose another payment method.` });
       }
     } finally {
-      inFlight.current = false;
-      setPhase('idle');
+      // Leaving for Safepay: the overlay stays until the browser has navigated away
+      if (!leavingRef.current) {
+        inFlight.current = false;
+        setPhase('idle');
+      }
     }
   };
 
@@ -921,26 +939,11 @@ function CheckoutContent() {
 
       {/* Payment processing: each stage turns green and shows Confirmed as it completes */}
       {phase === 'paying' && !confirmed && (
-        <div className="tl-co-processing" role="status" aria-live="polite">
-          <div className={`tl-co-processing-card${procStage >= 3 ? ' is-done' : ''}`}>
-            <span className="tl-co-processing-ring" aria-hidden="true">{procStage >= 3 ? <Check className="w-8 h-8" strokeWidth={3} /> : <ShieldCheck className="w-7 h-7" />}</span>
-            <h2>{procStage >= 3 ? 'Payment confirmed' : 'Processing payment'}</h2>
-            <p>{procStage >= 3 ? 'Your tickets are ready.' : `Paying ${formatPkr(total)} through the payment gateway. Please keep this page open.`}</p>
-            <div className="tl-co-processing-bar" aria-hidden="true"><span style={{ width: `${(Math.min(procStage, 3) / 3) * 100}%` }} /></div>
-            <ol className="tl-co-processing-steps">
-              {PROC_STEPS.map((label, i) => {
-                const state = i < procStage ? 'is-done' : i === procStage ? 'is-active' : '';
-                return (
-                  <li key={label} className={state}>
-                    <span className="tl-co-processing-dot" aria-hidden="true">{i < procStage ? <Check className="w-3.5 h-3.5" strokeWidth={3} /> : i + 1}</span>
-                    <span className="tl-co-processing-label">{label}</span>
-                    <span className="tl-co-processing-state">{i < procStage ? 'Confirmed' : i === procStage ? 'In progress…' : 'Waiting'}</span>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        </div>
+        <PaymentProcessing stage={procStage} text={procStage >= 3 ? 'Your tickets are ready.' : `Paying ${formatPkr(total)} through the payment gateway. Please keep this page open.`} />
+      )}
+      {/* Safepay: the same stages while the customer is taken to Safepay's secure page */}
+      {phase === 'redirecting' && (
+        <PaymentProcessing stage={0} steps={['Payment on Safepay', 'Verify with Safepay', 'Issue tickets & QR codes']} title="Taking you to Safepay" text={`Opening Safepay's secure page to pay ${formatPkr(total)}. You'll come back here once you've paid.`} />
       )}
 
       {confirmed && (

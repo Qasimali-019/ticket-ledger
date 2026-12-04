@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Calendar, Check, Clock, CreditCard, Hash, Info, MapPin, QrCode, RefreshCw, Ticket } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Calendar, Check, Clock, CreditCard, Hash, Info, MapPin, QrCode, RefreshCw, ShieldCheck, Ticket } from 'lucide-react';
 import { getEventVisual } from '../utils/eventMedia';
 import api from '../utils/api';
 import BookingShell, { BookingSteps } from '../components/booking/BookingShell';
@@ -58,6 +58,24 @@ export default function BookingSuccess() {
   useEffect(() => {
     fetchOrder();
   }, [fetchOrder]);
+
+  // Ask the payment provider directly (the server fetches the order's own stored payment and confirms it if paid).
+  // "Check status" only re-reads our records; this one asks Safepay / Stripe.
+  const [providerCheck, setProviderCheck] = useState({ busy: false, msg: null });
+  const checkWithProvider = useCallback(async () => {
+    setProviderCheck({ busy: true, msg: null });
+    try {
+      const { data } = await api.post('/bookings/confirm', { orderId, paymentDetails: {} }, { timeout: 45000 });
+      window.dispatchEvent(new Event('tl:holds-changed'));
+      setProviderCheck({ busy: false, msg: null });
+      if (data?.data?.order) setOrder(data.data.order);
+      else await fetchOrder();
+    } catch (e) {
+      const d = e.response?.data;
+      setProviderCheck({ busy: false, msg: { tone: d?.retryable ? 'wait' : 'bad', text: !e.response ? 'We couldn’t reach TicketLedger. Check your connection and try again.' : (d?.message || 'The payment could not be confirmed yet.') } });
+      await fetchOrder();
+    }
+  }, [orderId, fetchOrder]);
 
   // Pending payments: keep checking for a while, then let the customer check manually
   const pending = order?.status === 'PENDING';
@@ -131,13 +149,19 @@ export default function BookingSuccess() {
           </p>
           {!gaveUp && <div className="tl-co-progress" aria-hidden="true" />}
           <div className="tl-co-actions">
-            <button type="button" className="tl-bk-btn" onClick={fetchOrder} disabled={checking} aria-busy={checking}>
+            {['SAFEPAY', 'STRIPE'].includes(order.paymentMethod) && (
+              <button type="button" className="tl-bk-btn" onClick={checkWithProvider} disabled={providerCheck.busy} aria-busy={providerCheck.busy}>
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" /> {providerCheck.busy ? 'Checking…' : order.paymentMethod === 'SAFEPAY' ? 'Check with Safepay' : 'Check with the card processor'}
+              </button>
+            )}
+            <button type="button" className={`tl-bk-btn${['SAFEPAY', 'STRIPE'].includes(order.paymentMethod) ? ' tl-bk-btn--ghost' : ''}`} onClick={fetchOrder} disabled={checking} aria-busy={checking}>
               <RefreshCw className="w-4 h-4" aria-hidden="true" /> {checking ? 'Checking…' : 'Check status'}
             </button>
             {eventId && <Link to={`/events/${eventId}/checkout`} className="tl-bk-btn tl-bk-btn--ghost">Back to checkout</Link>}
             <Link to="/my-bookings" className="tl-bk-btn tl-bk-btn--ghost">My orders</Link>
           </div>
-          <p className="tl-bk-muted">No tickets are issued until the payment is confirmed.</p>
+          {providerCheck.msg && <p className={`tl-co-check-msg is-${providerCheck.msg.tone}`} role="alert">{providerCheck.msg.text}</p>}
+          <p className="tl-bk-muted">No tickets or entry QR codes are issued until the payment is confirmed.</p>
         </section>
       </BookingShell>
     );

@@ -155,7 +155,7 @@ export const getMyRefunds = async (req, res) => {
   try {
     const refunds = await prisma.refund.findMany({
       where: { userId: req.user.id },
-      include: { event: { select: { id: true, name: true, date: true, venue: true, city: true } }, ticket: { select: { seat: { select: { section: true, row: true, seatNumber: true } } } } },
+      include: { event: { select: { id: true, name: true, date: true, time: true, venue: true, city: true } }, ticket: { select: { seat: { select: { section: true, row: true, seatNumber: true } } } } },
       orderBy: { createdAt: 'desc' },
     });
     return res.json({ success: true, data: { refunds } });

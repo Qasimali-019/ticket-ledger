@@ -4,7 +4,10 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import AccountShell, { AccountSection, AccountPortal } from '../components/account/AccountShell';
 import { HERO_IMAGE } from '../components/home/homeData';
-import WalletPass from '../components/account/WalletPass';
+import WalletPass, { seatParts } from '../components/account/WalletPass';
+import DetailsModal, { ticketRef, when } from '../components/account/DetailsModal';
+import { getEventVisual } from '../utils/eventMedia';
+import { formatEventDate, formatEventTime } from '../utils/eventTime';
 import Pager, { pageOf } from '../components/dash/Pager';
 import AccountSearch, { haystack, matchesQuery } from '../components/account/AccountSearch';
 import '../components/account/passes.css';
@@ -42,6 +45,61 @@ import {
 
 const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
 
+const METHOD_NAME = { STRIPE: 'Card (Stripe)', SAFEPAY: 'Safepay', JAZZCASH: 'JazzCash', EASYPAISA: 'EasyPaisa', MOCK: 'Test payment' };
+
+/** Ticket details pop-up: what it is, when and where it is valid, when it was bought, and every reference. */
+function TicketDetails({ ticket: t, onClose }) {
+  if (!t) return null;
+  const ev = t.event || {};
+  const seat = seatParts(t.seat);
+  const o = t.order || {};
+  const time = formatEventTime(ev.time);
+  const pkr = (n) => (n || n === 0 ? `PKR ${Number(n).toLocaleString()}` : '');
+  return (
+    <DetailsModal
+      open
+      onClose={onClose}
+      image={getEventVisual(ev).imageUrl}
+      kicker="Ticket details"
+      title={ev.name || 'Ticket'}
+      badge={{ label: t.status === 'ACTIVE' ? 'Valid for entry' : t.status, tone: t.status === 'ACTIVE' ? 'ok' : 'muted' }}
+      subtitle={ticketRef(t.id)}
+      sections={[
+        { title: 'Ticket information', icon: <TicketIcon aria-hidden="true" />, rows: [
+          { label: 'Enclosure', value: t.seat?.tierName },
+          { label: 'Section', value: t.seat?.section },
+          { label: seat.general ? 'Entry / No.' : 'Row / Seat', value: seat.general ? `General / ${seat.seat}` : `${seat.row} / ${seat.seat}` },
+          { label: 'Ticket price', value: pkr(t.price) },
+          { label: 'Order total', value: o.totalAmount !== t.price ? pkr(o.totalAmount) : '' },
+        ] },
+        { title: 'Event schedule', icon: <Calendar aria-hidden="true" />, rows: [
+          { label: 'Event date', value: ev.date ? `${formatEventDate(ev.date)}${time ? `, ${time}` : ''}` : 'Date to be announced' },
+          { label: 'Order placed', value: when(o.orderedAt) },
+          { label: 'Payment confirmed', value: o.status === 'SUCCESSFUL' ? when(o.paidAt) : '' },
+          { label: 'Checked in', value: when(t.checkedInAt) },
+        ] },
+        { title: 'Venue', icon: <MapPin aria-hidden="true" />, rows: [
+          { label: 'Venue', value: ev.venue },
+          { label: 'City', value: ev.city },
+          { label: 'Gate used', value: t.gate },
+        ] },
+        { title: 'Payment & references', icon: <FileText aria-hidden="true" />, rows: [
+          { label: 'Ticket reference', value: ticketRef(t.id), copy: ticketRef(t.id), mono: true },
+          { label: 'Manual entry code', value: t.qr?.manualCode, copy: t.qr?.manualCode, mono: true },
+          { label: 'Ticket ID', value: t.id, copy: t.id, mono: true },
+          { label: 'Order ID', value: o.id, copy: o.id, mono: true },
+          { label: 'Invoice', value: o.invoiceNumber, copy: o.invoiceNumber, mono: true },
+          { label: 'Paid with', value: METHOD_NAME[o.paymentMethod] || o.paymentMethod },
+          { label: 'Transaction', value: o.transactionId, copy: o.transactionId, mono: true },
+          { label: 'NFT token', value: t.nft?.tokenId ? `#${t.nft.tokenId}` : '' },
+          { label: 'NFT transaction', value: t.nft?.txHash, copy: t.nft?.txHash, mono: true },
+        ] },
+      ]}
+      footer={<span>Quote the ticket reference or the transaction to support. The QR on this ticket stops working after a transfer or resale.</span>}
+    />
+  );
+}
+
 export default function DigitalWallet() {
   const dialog = useDialog();
   const { user, token } = useAuth();
@@ -50,6 +108,7 @@ export default function DigitalWallet() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
+  const [detailsTicket, setDetailsTicket] = useState(null);
   const [expandedPayloadId, setExpandedPayloadId] = useState(null);
   const [copiedField, setCopiedField] = useState(null);
   const [qrVerifyResult, setQrVerifyResult] = useState(null);
@@ -132,22 +191,24 @@ export default function DigitalWallet() {
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const handleDownloadPDF = async (ticket) => {
+  // format: 'a4' (full pass) or 'standard' (3.5 × 2 in ticket)
+  const handleDownloadPDF = async (ticket, format = 'a4') => {
     setDownloadingId(ticket.id);
     try {
-      const res = await fetch(`${API_BASE}/tickets/${ticket.id}/pdf`, {
+      const res = await fetch(`${API_BASE}/tickets/${ticket.id}/pdf?format=${format === 'standard' ? 'standard' : 'a4'}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
 
       if (!res.ok) {
-        throw new Error('Failed to generate PDF ticket');
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.message || 'Failed to generate PDF ticket');
       }
 
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `TicketLedger-${ticket.event?.name?.replace(/[^a-zA-Z0-9]/g, '_') || 'Pass'}-${ticket.id.slice(0, 6)}.pdf`;
+      a.download = `TicketLedger-${ticket.event?.name?.replace(/[^a-zA-Z0-9]/g, '_') || 'Pass'}-${format === 'standard' ? 'ticket-' : ''}${ticket.id.slice(0, 6)}.pdf`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -494,7 +555,8 @@ export default function DigitalWallet() {
                   verifying={verifyingId === t.id}
                   verifyResult={qrVerifyResult?.ticketId === t.id ? qrVerifyResult : null}
                   payloadOpen={expandedPayloadId === t.id}
-                  onDownload={() => handleDownloadPDF(t)}
+                  onDownload={(format) => handleDownloadPDF(t, format)}
+                  onDetails={() => setDetailsTicket(t)}
                   onTransfer={() => {
                     setTransferModalTicket(t);
                     setRecipientEmail('');
@@ -541,6 +603,7 @@ export default function DigitalWallet() {
 
     <AccountPortal>
       <div>
+        <TicketDetails ticket={detailsTicket} onClose={() => setDetailsTicket(null)} />
         {/* MODAL 1: Direct P2P Ticket Transfer Modal */}
         {transferModalTicket && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
