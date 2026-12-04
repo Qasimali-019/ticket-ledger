@@ -54,7 +54,7 @@ How to read this:
 | returning | customer_prior_sessions > 0 | VisitorType = Returning_Visitor |
 | weekend | ts on Saturday/Sunday | Weekend |
 
-Not mapped (exists on one side only): synthetic: price, seat selections, days to event, checkout started; real: PageValues (leaks the outcome), bounce/exit rates; both: month (the real data covers one year, so the Nov-Dec test months are never seen in training; with month the real-only AUC fell from 0.63 to 0.54).
+Not mapped (exists on one side only): synthetic: price, seat selections, days to event, checkout started; real: PageValues (leaks the outcome), bounce/exit rates; both: month (the real data covers one year, so the Nov-Dec test months are never seen in training; with month the real-only AUC falls from 0.60 to 0.54).
 
 ### Fraud (automated buyers)
 

@@ -100,7 +100,7 @@ def spec_intent():
                          ("weekend", "ts on Saturday/Sunday", "Weekend")],
                 not_mapped="synthetic: price, seat selections, days to event, checkout started; real: PageValues (leaks the outcome), "
                            "bounce/exit rates; both: month (the real data covers one year, so the Nov-Dec test months are never seen in "
-                           "training; with month the real-only AUC fell from 0.63 to 0.54)",
+                           "training; with month the real-only AUC falls from 0.60 to 0.54)",
                 syn_tr=st, syn_ca=sc, real_tr=r[r["month"] <= 9], real_ca=r[r["month"] == 10], real_te=r[r["month"] >= 11], v0="intent")
 
 

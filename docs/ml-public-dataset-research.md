@@ -1,6 +1,7 @@
 # Real-world datasets for the 8 ML models: research and experiments
 
-Status: 2026-12-03 (final for this round). Goal agreed with the team: for **every** model, look for a real, openly licensed dataset, check
+Status: 2026-12-04, final. All figures checked against the generated reports and every experiment re-run (see
+[Verification](#verification-2026-12-04)). Goal agreed with the team: for **every** model, look for a real, openly licensed dataset, check
 its features and labels, adapt it to the model's task and train / evaluate wherever it fits. Document the models with
 no suitable dataset.
 
@@ -42,7 +43,7 @@ no suitable dataset.
 calibration, threshold fixed at 1% false flags). The model catches 85% of frauds; flagging the largest amounts catches
 1%. Report: `credit_card_fraud.md`.
 
-**Bots (new):** 67,351 labelled sessions of a university library search engine (20% bots). Two variants: only the
+**Bots (new):** 67,352 labelled sessions of a university library search engine (20% bots). Two variants: only the
 timing / volume features the app also records, and all 35 features (adds content and navigation features).
 
 | Features | AUC | Flags at 1% false flags: precision / bots caught |
@@ -50,6 +51,9 @@ timing / volume features the app also records, and all 35 features (adds content
 | Timing only | 0.947 | 0.92 / 0.29 |
 | All 35 | 0.996 | 0.95 / 0.93 |
 | Rule: many requests at short intervals | 0.188 | 0.03 / 0.01 |
+
+The threshold is fixed on the calibration split for 1% false flags. On the test split it gives 0.64% false flags
+(timing only) and 1.1% (all features).
 
 **Finding:** the median bot session is one request; humans make 30. Bots that spread out look quieter than people
 per session, so a speed/volume rule ranks them *below* humans. This supports the app's design: the rule catches
@@ -164,9 +168,86 @@ What it shows:
 - Where enough real rows exist, real-only wins; combining adds little. This supports the plan to retrain on genuine
   TicketLedger data once it exists (`ML_GENUINE_FROM`).
 - Month was left out for intent: the real data covers one year, so the test months are never seen in training (with
-  month, real-only AUC fell from 0.63 to 0.54).
+  month, real-only AUC falls from 0.60 to 0.54; re-checked 2026-12-04).
 - Only the shared features are used, so these scores are below the full-feature results in the table above.
 - Crowd flow and checkout abandonment (model 8) have no real comparison, for the reasons in sections 6 and 8.
+
+## Why OTTO gives AUC 0.70 alone but 0.62 in the comparison
+
+The two results are **not in conflict**. They use the same 170,113 week-4 test carts, the same label (item not
+ordered within 24 h) and the same train / calibration weeks. They differ in the **features**:
+
+- The standalone experiment (`otto_cart_abandonment.md`, AUC 0.704) uses all **16** features OTTO can give at the
+  cart add: the user's earlier clicks, carts and orders, days active, recent activity (last hour / day, time since the
+  last event, item carted before), clicks on the item and the item's week-1 popularity and order rate.
+- The comparison (`comparison.md`, real-only AUC 0.622) may only use the **5** features that also exist in the
+  synthetic file (item views, earlier purchases, first-time buyer, hour, weekday). Otherwise the synthetic-only and
+  combined models could not be scored on the real test carts.
+
+Ablation on the cached cart rows (`python -m ml.public_otto_ablation`, report `otto_feature_ablation.md`):
+
+| Run | Test AUC |
+|---|---|
+| Standalone setup, all 16 features (= published standalone) | 0.704 |
+| Comparison setup, all 16 features | 0.706 |
+| Standalone setup, 5 shared features | 0.620 |
+| Comparison setup, 5 shared features (= published real-only) | 0.622 |
+| 5 shared + item popularity | 0.645 |
+| 5 shared + recent session activity | 0.647 |
+| 5 shared + user history (earlier clicks, carts, orders, days active) | 0.662 |
+
+Swapping the training setup changes AUC by 0.002 at most. Dropping from 16 to 5 features costs 0.08, and every
+feature group adds part of it back. **0.70 is the cart-abandonment result. 0.62 is only for comparing the three
+cases with each other.** The comparison's synthetic-only 0.55 also crosses labels (trained on "started checkout, did
+not pay", tested on "carted, not ordered"), so it is a weaker test of the synthetic data than for the other models.
+
+## Coverage of all 8 models
+
+| # | Model | Real-data experiment (full features) | Synthetic vs real vs combined | Why incomplete |
+|---|---|---|---|---|
+| 1 | Purchase intent | Yes: Online Shoppers | Yes | – |
+| 2 | Fraud | Yes: card fraud + web-robot bots | Yes (bots) | Card fraud has anonymised features (V1–V28) that cannot be mapped to the synthetic file, so only bots are compared |
+| 3 | Attendance | Yes: hotel bookings (+ medical, negative) | Yes (hotel) | – |
+| 4 | Demand at sales open | Yes: hotel nights (weak analogue) | Yes | – |
+| 5 | Demand next 24 h | Yes: hotel booking curves | Yes (24 h) | – |
+| 6 | Crowd flow | **No** | **No** | Real arrival counts were fetched (MTA hourly entries at two stadium stations), but no reachable source gave event start times, so no row can be placed relative to a start and nothing can be labelled. Also hourly counts, not per 5 minutes, and station entries include non-fans. Stays synthetic. |
+| 7 | Abandonment (session) | Yes: OTTO, cart-level analogue | Yes (cart-level) | The real label is cart-level, not session / checkout-level (see label limits below) |
+| 8 | Abandoned checkout (at start) | **No genuine label** | **No** | Needs a "checkout started" event. OTTO and the other shop logs considered (Retailrocket, Coveo, Online Shoppers) record views, cart actions and purchases, but none records a checkout start, so this label cannot be built from them. The cart-level OTTO result (model 7) is the closest evidence. Stays synthetic. |
+
+All 8 models are covered: 6 have real-data results and a three-way comparison, and 2 (crowd flow, checkout
+abandonment) are documented as synthetic-only, with the reason and what would unblock them (a schedule file with
+date, start time and venue for crowd flow; any open log with a checkout-start event for model 8).
+
+## Label limitations: what each real label does and does not measure
+
+Every real label is an **analogue**. The table states the gap between it and the app's label, so no result is read
+as more than it is.
+
+| Model | App label | Real label used | Gaps that limit the result |
+|---|---|---|---|
+| Purchase intent | Paid order for the event within 7 days of the session (`purchased_7d`) | `Revenue`: the session itself ended with a purchase (Online Shoppers) | Same session vs within 7 days: later purchases count as "no" in the real data. One shop, one year. `PageValues` leaks the outcome, so it is excluded and 0.67 is the honest score (0.82 with it). Test months (Nov–Dec) have twice the training buyer rate (20.7% vs 11.6%), a seasonal shift. |
+| Fraud | Bot or scalper checkout as a reviewer would decide (`is_fraud`) | Card fraud: labelled fraudulent card transactions. Bots: `ROBOT` web session (library search engine) | Neither real dataset has scalpers (humans buying to resell), so the scalper part of the app's label is untested. Card fraud features are anonymised, so it checks the method only. Bot sessions have no timestamps: random split, optimistic numbers. Bot ≠ buyer: sessions are searches, not purchases. |
+| Attendance | Ticket valid at the event not checked in (`1 - checked_in`) | Hotel booking still active 24 h before arrival that was a No-Show **or cancelled in the last day** | Last-day cancellations are counted as "did not turn up", which a ticket usually cannot do. `previous_cancellations` stands in for earlier no-shows (cancellations are not no-shows). Bookings are rooms for several nights and often groups, not single seats. Low base rate (2.7% test, 3.7% train): the AUC rests on about 410 test positives. Medical data: label is a true no-show, but there is no lead time or person history, so its 0.49 says only that context alone is not enough. |
+| Demand at sales open | Tickets sold in the first 48 h / capacity | A hotel night's **total** arrivals, predicted 120 days ahead / the most arrivals of any training night | Not a 48-hour window: hotels have no "sales open" moment, so total demand stands in for early demand. "Capacity" is a proxy (busiest training night), not room count. Arrivals per night, not occupancy. 1,236 nights from two hotels: 309 test nights, so WAPE differences of ±0.03 are within noise. |
+| Demand next 24 h | Tickets sold in the next 24 h | Hotel bookings made in the next 24 h for a night, sampled every 7 days up to 120 days before | Hotels sell a few rooms per night per day: 77% of 24 h labels are 0, much sparser than event ticket sales, so the 24 h WAPE (1.38 vs pace 1.31) is not a fair test. The 7-day window (0.79 vs 0.93) shows the signal. Cancellations are known in the real data but not mapped to the synthetic side. |
+| Abandonment (models 7 and 8) | 7: started checkout, did not pay. 8: abandoned at checkout start | Cart add with no order of that item (or none at all) within 24 h / 7 days (OTTO) | Cart-level, not checkout-level: carting is a weaker commitment than starting checkout, so most carts are abandoned (61–72% vs the app's checkout-level rate). No payment or cart-removal event: a removed item looks the same as a forgotten one. Orders of items carted before the data period have no cart. Carts whose window runs past the data end are dropped, not counted as abandoned. Model 8 has no real label at all. |
+
+These are limits of the open data, not errors in the experiments. Each is stated where its result is reported. The
+fix is the one already planned: retrain on genuine TicketLedger data once it exists (`ML_GENUINE_FROM`), where the
+labels are exact.
+
+## Verification (2026-12-04)
+
+- Every experiment except the OTTO stream was re-run from the fetched raw files: `ml.public_experiment` (intent,
+  card fraud), `ml.public_analogues` (bots, hotel attendance, medical no-show, both hotel demand tasks) and
+  `ml.public_compare all`. All JSON and Markdown reports came out **byte-identical** to the committed ones (seeded).
+- The OTTO standalone result was reproduced from its cached cart rows (AUC 0.7039, same as the report). The 11.3 GB
+  re-stream was not repeated.
+- Every figure in this document was checked against the JSON reports. Corrections made: bot sessions 67,352 (was
+  67,351); intent with month falls from 0.60 (not 0.63) to 0.54, also fixed in `ml/public_compare.py` and the
+  regenerated `comparison.md`; the bots threshold note above.
+- Separation from production: these modules only write to `reports/public/`. `ml.train` refuses `PUBLIC` data and
+  no experiment model is registered or promoted. `reports/v0/` and the model registry were not changed.
 
 ## Reproducing
 
@@ -175,7 +256,7 @@ What it shows:
   never reads or stores the token itself. `python scripts/fetch_public_datasets.py --only otto_recsys` downloads the
   11.3 GB train file (1.86 GB transfer).
 - Everything else: `python scripts/fetch_public_datasets.py`, then `python -m ml.public_analogues all` and
-  `python -m ml.public_experiment`.
+  `python -m ml.public_experiment`. For the OTTO feature ablation (needs the cached cart rows): `python -m ml.public_otto_ablation`.
 
 ## Not done (out of scope for this round)
 - **Crowd flow on real data:** needs event start times (see section 6).
@@ -188,4 +269,5 @@ What it shows:
   hotel attendance, medical no-show, both hotel demand tasks, OTTO cart abandonment).
 - `apps/ml-service/ml/public_compare.py`: synthetic vs real vs combined on shared features (reads the cached OTTO
   cart rows `data/public/otto_recsys/cart_rows.csv`, written by `python -m ml.public_analogues otto_cart_abandonment`).
+- `apps/ml-service/ml/public_otto_ablation.py`: why the OTTO standalone and comparison AUCs differ (feature ablation).
 - `apps/ml-service/reports/public/*.md|json`: one report per experiment.
