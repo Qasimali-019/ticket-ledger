@@ -114,7 +114,9 @@ export const getMyNFTTickets = async (req, res) => {
     const formattedNFTs = await Promise.all(
       tickets.map(async (t) => {
         const { tokenId, txHash, contractAddress } = t;
-        const ownerWallet = t.ownerWallet || req.user.walletAddress;
+        // The managed (custodial) wallet the NFT was minted or moved to; never the personal wallet on the profile,
+        // which tickets are not sent to
+        const ownerWallet = t.ownerWallet || null;
         const mint = mintView(t);
 
         const originalPrice = Number(t.price);
@@ -164,7 +166,10 @@ export const getMyNFTTickets = async (req, res) => {
       success: true,
       data: {
         totalTickets: formattedNFTs.length,
-        walletAddress: req.user.walletAddress || null,
+        // Where the ticket NFTs are held: the wallet TicketLedger manages for this customer (null until the first
+        // on-chain ticket). The personal wallet linked on the profile is reported separately and holds no tickets.
+        walletAddress: (await prisma.custodialWallet.findUnique({ where: { userId }, select: { address: true } }))?.address || null,
+        personalWalletAddress: req.user.walletAddress || null,
         tickets: formattedNFTs,
       },
     });

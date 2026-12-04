@@ -38,8 +38,10 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 export default function MyNFTTickets() {
   const dialog = useDialog();
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [tickets, setTickets] = useState([]);
+  // The wallet TicketLedger manages for the customer, where the ticket NFTs are (not a linked MetaMask)
+  const [nftWallet, setNftWallet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copiedTx, setCopiedTx] = useState(null);
@@ -63,6 +65,7 @@ export default function MyNFTTickets() {
 
       if (res.data.success) {
         setTickets(res.data.data.tickets);
+        setNftWallet(res.data.data.walletAddress || null);
       }
     } catch (err) {
       console.error('Error fetching NFT tickets:', err);
@@ -186,10 +189,10 @@ export default function MyNFTTickets() {
           <div className="tl-acct-wallet">
             <Wallet className="w-4 h-4" aria-hidden="true" />
             <span>
-              <small>Connected wallet</small>
-              {user?.walletAddress ? `0x...${user.walletAddress.substring(36)}` : 'Platform Custodian'}
+              <small>NFT wallet (managed for you)</small>
+              {nftWallet ? `0x…${nftWallet.slice(-6)}` : 'Created with your first on-chain ticket'}
             </span>
-            <Link to="/profile" className="tl-acct-wallet-link">Manage</Link>
+            <Link to="/wallet" className="tl-acct-wallet-link">Details</Link>
           </div>
           <Link to="/resale" className="tl-btn tl-btn--ghost">
             Fan resale <ArrowRight className="w-4 h-4" aria-hidden="true" />

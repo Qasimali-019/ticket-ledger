@@ -313,7 +313,8 @@ export class NFTService {
       return {
         tokenId: Number(BigInt(fingerprint) % 1000000n) + 1000,
         txHash: `0x${crypto.randomBytes(32).toString('hex')}`,
-        ownerWallet: user.walletAddress || null,
+        // A simulated record has no owner on any chain (and the profile's personal wallet never holds tickets)
+        ownerWallet: null,
         resaleCap,
         tokenURI,
         adopted: false,

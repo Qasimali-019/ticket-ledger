@@ -903,7 +903,7 @@ export default function Profile() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                        Active Wallet in Database
+                        Personal wallet (not used for tickets)
                       </div>
                       {profile?.walletAddress ? (
                         <div className="flex items-center gap-2">
@@ -921,8 +921,8 @@ export default function Profile() {
                           </a>
                         </div>
                       ) : (
-                        <div className="text-xs text-amber-700 flex items-center gap-1.5 font-medium">
-                          <AlertCircle className="w-4 h-4 text-amber-500" /> No wallet currently linked.
+                        <div className="text-xs text-slate-500 flex items-center gap-1.5 font-medium">
+                          <AlertCircle className="w-4 h-4 text-slate-400" /> No personal wallet linked (not needed).
                         </div>
                       )}
                     </div>
@@ -1508,12 +1508,12 @@ export default function Profile() {
                   <Ticket className="tl-ov-art" aria-hidden="true" />
                 </section>
                 <section className="tl-ov-stat">
-                  <h3>Connected wallet</h3>
+                  <h3>Ticket NFT wallet</h3>
                   <div className="tl-ov-stat-row">
                     <span className="tl-ov-stat-icon"><Wallet className="w-5 h-5" aria-hidden="true" /></span>
-                    <strong>{profile?.walletAddress ? 'Polygon linked' : 'Custodial vault'}</strong>
+                    <strong>Managed for you</strong>
                   </div>
-                  <button type="button" className="tl-ov-outline" onClick={() => goTab('security')}>Manage wallet <ArrowRight className="w-4 h-4" aria-hidden="true" /></button>
+                  <button type="button" className="tl-ov-outline" onClick={() => goTab('security')}>Wallet details <ArrowRight className="w-4 h-4" aria-hidden="true" /></button>
                   <Boxes className="tl-ov-art" aria-hidden="true" />
                 </section>
               </div>
