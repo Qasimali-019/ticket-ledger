@@ -2,6 +2,7 @@ import paymentService from './services/paymentService.js';
 import express from 'express';
 import { handleStripeWebhook } from './services/stripeWebhookService.js';
 import { handleSafepayWebhook } from './services/safepayWebhookService.js';
+import { verifyTicketRef, verifyToken, VerifyError } from './services/chainVerifyService.js';
 import cors from 'cors';
 import { corsOrigin } from './config/cors.js';
 import morgan from 'morgan';
@@ -98,6 +99,18 @@ app.get('/api/payments/methods', (req, res) => {
   const a = paymentService.availability();
   res.json({ success: true, data: { methods: Object.entries(a).map(([method, v]) => ({ method, available: v.available, test: Boolean(v.test), mode: v.mode || null, reason: v.available ? null : v.reason })) } });
 });
+// Public NFT verification (no sign-in): on-chain facts read from the contract, no personal data
+const verifyReply = (fn) => async (req, res) => {
+  try {
+    return res.json({ success: true, data: await fn(req) });
+  } catch (e) {
+    if (e instanceof VerifyError) return res.status(e.status).json({ success: false, code: e.code, message: e.message });
+    console.error('[verify]', e.message);
+    return res.status(500).json({ success: false, message: 'Verification failed.' });
+  }
+};
+app.get('/api/verify/nft/:tokenId', verifyReply((req) => verifyToken(req.params.tokenId, { withHistory: req.query.history !== '0' })));
+app.get('/api/verify/ticket/:ref', verifyReply((req) => verifyTicketRef(req.params.ref)));
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/companies', companyRoutes);

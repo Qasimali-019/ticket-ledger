@@ -24,7 +24,7 @@ function useReturnTarget() {
   const rawType = p.type || q.get('type') || '';
   const rawId = p.id || q.get('id') || '';
   return {
-    type: rawType.startsWith('cart') ? 'cart' : 'order',
+    type: rawType.startsWith('cart') ? 'cart' : rawType.startsWith('resale') ? 'resale' : 'order',
     // The id may carry Safepay's appended "?tracker=..." in the older query form: take the UUID only
     id: (rawId.match(UUID) || [''])[0].toLowerCase(),
     cancelled: Boolean(p.cancelled) || (q.get('cancelled') || '').startsWith('1'),
@@ -48,6 +48,11 @@ export default function SafepayReturn({ cancelled: cancelledRoute = false }) {
     setState((s) => ({ kind: 'checking', text: s.kind === 'checking' ? s.text : undefined }));
     setStage(1);
     try {
+      if (type === 'resale') {
+        const r = await api.post(`/resale/purchases/${id}/confirm`, {}, { timeout: 120000 });
+        setStage(2); await wait(650); setStage(3); await wait(750);
+        return setState({ kind: 'cartDone', data: { message: r.data.message, data: { confirmed: [], lapsed: [] } } });
+      }
       if (type === 'cart') {
         const r = await api.post('/bookings/cart/confirm', { groupId: id, paymentDetails: {} }, { timeout: 60000 });
         window.dispatchEvent(new Event('tl:holds-changed'));
@@ -80,7 +85,7 @@ export default function SafepayReturn({ cancelled: cancelledRoute = false }) {
   }, [cancelled, confirm]);
 
   const again = () => { tries.current = 0; confirm(); };
-  const backTo = type === 'cart' ? { to: '/cart', label: 'Back to cart' } : { to: '/my-bookings', label: 'My bookings' };
+  const backTo = type === 'cart' ? { to: '/cart', label: 'Back to cart' } : type === 'resale' ? { to: '/resale', label: 'Back to fan resale' } : { to: '/my-bookings', label: 'My bookings' };
   const ref = id ? `#${id.slice(0, 8).toUpperCase()}` : '';
   const TITLES = { checking: 'Confirming your payment', cancelled: 'Payment not completed', error: 'Payment not confirmed', cartDone: 'Payment confirmed' };
 
@@ -88,7 +93,7 @@ export default function SafepayReturn({ cancelled: cancelledRoute = false }) {
     <BookingShell dark>
       <header className="tl-bk-head tl-bk-rise">
         <div>
-          <p className="tl-bk-kicker">Safepay · {type === 'cart' ? 'Cart checkout' : 'Order'} {ref}</p>
+          <p className="tl-bk-kicker">Safepay · {type === 'cart' ? 'Cart checkout' : type === 'resale' ? 'Resale purchase' : 'Order'} {ref}</p>
           <h1 className="tl-bk-title">{TITLES[state.kind]}</h1>
         </div>
         <BookingSteps current={state.kind === 'cartDone' ? 'confirmation' : 'checkout'} />

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { walletKeyProblems } from '../services/walletService.js';
 
 // Secrets that were once hardcoded in this repository: they are public and must never be accepted
 const PUBLISHED_SECRETS = new Set(['ticketledger_jwt_super_secret_key_2026_fyp', 'ticketledger_qr_master_secret_key_2026_fyp', 'change-me-to-a-long-random-string']);
@@ -21,6 +22,8 @@ export function assertSecrets({ fatal = true } = {}) {
   if (production) {
     // Payout account numbers are encrypted with this key (services/financeCrypto.js)
     if (!process.env.FINANCE_ENCRYPTION_KEY) problems.push('FINANCE_ENCRYPTION_KEY must be set in production (encrypts payout account numbers).');
+    // Custodial NFT wallets: keys are stored only encrypted with this (services/walletService.js)
+    if (process.env.NFT_MINTER_PRIVATE_KEY) problems.push(...walletKeyProblems(process.env));
     // Gate passes: production must use its own Ed25519 key, never the development key file
     const pem = process.env.QR_SIGNING_PRIVATE_KEY?.replace(/\\n/g, '\n');
     if (!pem) {

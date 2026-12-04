@@ -161,10 +161,13 @@ export async function evaluateOffline(pack, raw, gate, { direction = 'ENTRY', ga
     if (!ticket) return { result: 'RED', reason: 'No ticket has this code' };
     version = ticket.qrVersion;
   } else {
+    // TL2.<ticket>.<event>.<qrVersion>.<tokenRef>.<sig> (current) or TL1.<ticket>.<event>.<qrVersion>.<sig> (older)
     const parts = text.split('.');
-    if (parts.length !== 5 || parts[0] !== 'TL1') return { result: 'RED', reason: 'Not a TicketLedger pass' };
-    const [, ticketId, passEvent, v, sig] = parts;
-    const ok = await verifySignature(pack, parts.slice(0, 4).join('.'), sig);
+    const v2 = parts.length === 6 && parts[0] === 'TL2';
+    if (!v2 && !(parts.length === 5 && parts[0] === 'TL1')) return { result: 'RED', reason: 'Not a TicketLedger pass' };
+    const [, ticketId, passEvent, v] = parts;
+    const sig = parts[parts.length - 1];
+    const ok = await verifySignature(pack, parts.slice(0, -1).join('.'), sig);
     if (ok === false) return { result: 'RED', reason: 'Invalid ticket (signature check failed)' };
     if (passEvent !== eventId) return { result: 'RED', reason: 'Ticket is for a different event' };
     ticket = pack.tickets.find((t) => t.id === ticketId) || null;

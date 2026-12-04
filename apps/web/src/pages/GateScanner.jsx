@@ -153,7 +153,11 @@ function Verdict({ verdict, eventName, gate, online, onNext, onManual, onExcepti
         )}
 
         {verdict.result === 'GREEN' && (
-          <p className="tl-gv-ok"><CheckCircle2 aria-hidden="true" /> {verdict.offline ? 'Valid on this device (offline) • checked against the other gates when it uploads' : 'Ticket valid • Ownership verified'}</p>
+          <p className="tl-gv-ok"><CheckCircle2 aria-hidden="true" /> {verdict.offline
+            ? 'Valid on this device (offline): Ed25519 signature only, blockchain NOT checked • checked against the other gates when it uploads'
+            : verdict.chain?.verified
+              ? `Ticket valid • NFT #${verdict.chain.tokenId} ownership verified on-chain`
+              : `Ticket valid (database + signature) • ${verdict.chain?.reason || 'blockchain not checked'}`}</p>
         )}
 
         {verdict.result === 'YELLOW' && (exceptionBox || (

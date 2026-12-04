@@ -194,3 +194,6 @@
 @keyframes tl-dm-fade { from { opacity: 0; } }
 @keyframes tl-dm-rise { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) { .tl-dm-backdrop, .tl-dm { animation: none; } }
+
+.tl-dm-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.tl-dm-link:hover { opacity: 0.8; }

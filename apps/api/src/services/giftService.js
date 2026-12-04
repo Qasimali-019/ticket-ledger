@@ -3,6 +3,7 @@ import prisma from '../config/prisma.js';
 import { eventTiming, moveRefusal, TIMING_SELECT } from './eventTiming.js';
 import { sha256 } from './tokenService.js';
 import { sendEmailNotification } from './emailService.js';
+import { moveOwnership, TransferError } from './transferService.js';
 
 /*
  * Gift tickets and group bookings. The buyer sends one or more of their paid tickets to someone by email:
@@ -23,24 +24,24 @@ export class GiftError extends Error {
 
 const FRONTEND = () => (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
 
-/** Moves one ticket to `recipient` (inside a transaction). */
-async function moveTicket(tx, ticket, recipient, fromUserId) {
-  const newNonce = crypto.randomUUID();
-  await tx.resaleListing.updateMany({ where: { ticketId: ticket.id, status: 'ACTIVE' }, data: { status: 'CANCELLED' } });
-  await tx.ticket.update({
-    where: { id: ticket.id },
-    data: { userId: recipient.id, ownerWallet: recipient.walletAddress || ticket.ownerWallet, qrNonce: newNonce, qrIssuedAt: new Date(), qrVersion: { increment: 1 }, manualCode: null },
-  });
-  await tx.ticketTransferHistory.create({ data: { ticketId: ticket.id, fromUserId, toUserId: recipient.id, transferType: 'DIRECT_TRANSFER', price: 0, oldNonce: ticket.qrNonce, newNonce, txHash: ticket.txHash } });
-}
-
-async function claimInTx(tx, gift, recipient) {
-  const ticket = await tx.ticket.findUnique({ where: { id: gift.ticketId }, include: { event: { select: TIMING_SELECT } } });
-  if (!ticket || ticket.userId !== gift.senderId || ticket.status !== 'ACTIVE') throw new GiftError(409, 'This ticket can no longer be given (it was used, refunded or moved).');
-  // A gift sent before the event can be claimed until it ends (e.g. a group member at the gate), never after
-  if (ticket.event.status === 'CANCELLED' || eventTiming(ticket.event).ended) throw new GiftError(410, `${ticket.event.name} has ended or was cancelled, so this ticket can no longer be claimed.`);
-  await moveTicket(tx, ticket, recipient, gift.senderId);
-  await tx.ticketGift.update({ where: { id: gift.id }, data: { status: 'CLAIMED', claimedById: recipient.id, claimedAt: new Date() } });
+/**
+ * Delivers a gift: the ticket and its NFT move to the recipient through transferService.moveOwnership (on-chain
+ * first, then the database: new holder, QR version +1, transfer history). The gift is marked claimed in the same
+ * database transaction. A gift sent before the event can be claimed until it ends, never after.
+ */
+async function deliverGift(gift, recipient) {
+  try {
+    return await moveOwnership({
+      ticketId: gift.ticketId, fromUserId: gift.senderId, toUserId: recipient.id, untilEnd: true,
+      onCommit: async (tx) => {
+        const c = await tx.ticketGift.updateMany({ where: { id: gift.id, status: 'PENDING' }, data: { status: 'CLAIMED', claimedById: recipient.id, claimedAt: new Date() } });
+        if (!c.count) throw new GiftError(410, 'This ticket was already claimed.');
+      },
+    });
+  } catch (e) {
+    if (e instanceof TransferError) throw new GiftError(e.status, e.code === 'NOT_HOLDER' || e.code === 'NOT_ACTIVE' ? 'This ticket can no longer be given (it was used, refunded or moved).' : e.message);
+    throw e;
+  }
 }
 
 /**
@@ -75,13 +76,23 @@ export async function sendGifts(user, { ticketIds, recipients, email, name, mess
     const recipient = await prisma.user.findUnique({ where: { email: p.email }, select: { id: true, name: true, email: true, walletAddress: true, status: true } });
     const gift = await prisma.$transaction(async (tx) => {
       const g = await tx.ticketGift.create({ data: { ticketId: ticket.id, orderId: ticket.orderId, senderId: user.id, recipientEmail: p.email, recipientName: p.name || null, message: message || null, kind, tokenHash: sha256(raw) } });
-      if (recipient?.status === 'ACTIVE') {
-        await claimInTx(tx, g, recipient);
-        await tx.notification.create({ data: { userId: recipient.id, type: 'TICKET_RECEIVED', title: kind === 'GROUP' ? `${user.name} added you to their group` : `🎁 ${user.name} sent you a ticket`, message: `${ticket.event.name} · ${ticket.seat?.tier?.name || 'Ticket'}. It's in your ticket wallet now${message ? `. "${message}"` : ''}.`, link: '/wallet' } });
-      }
-      await tx.auditLog.create({ data: { userId: user.id, action: kind === 'GROUP' ? 'TICKET_GROUP_ASSIGNED' : 'TICKET_GIFTED', targetType: 'Ticket', targetId: ticket.id, details: { recipientEmail: p.email, delivered: Boolean(recipient) } } });
+      await tx.auditLog.create({ data: { userId: user.id, action: kind === 'GROUP' ? 'TICKET_GROUP_ASSIGNED' : 'TICKET_GIFTED', targetType: 'Ticket', targetId: ticket.id, details: { recipientEmail: p.email, recipientHasAccount: Boolean(recipient) } } });
       return g;
     });
+    // An existing account gets it at once (NFT moved on-chain first); if that can't happen now the gift stays open
+    // and the recipient claims it from their account later
+    let delivered = false;
+    let deliveryError = null;
+    if (recipient?.status === 'ACTIVE') {
+      try {
+        await deliverGift(gift, recipient);
+        delivered = true;
+        await prisma.notification.create({ data: { userId: recipient.id, type: 'TICKET_RECEIVED', title: kind === 'GROUP' ? `${user.name} added you to their group` : `🎁 ${user.name} sent you a ticket`, message: `${ticket.event.name} · ${ticket.seat?.tier?.name || 'Ticket'}. It's in your ticket wallet now${message ? `. "${message}"` : ''}.`, link: '/wallet' } }).catch(() => {});
+      } catch (e) {
+        deliveryError = e.message;
+        await prisma.notification.create({ data: { userId: recipient.id, type: 'TICKET_GIFT_WAITING', title: `${user.name} sent you a ticket`, message: `${ticket.event.name}: claim it from My bookings.`, link: '/my-bookings' } }).catch(() => {});
+      }
+    }
     if (!recipient || recipient.status !== 'ACTIVE') {
       // No account yet: an email with the claim link (this is the only way they can get the ticket)
       await sendEmailNotification({
@@ -93,7 +104,7 @@ export async function sendGifts(user, { ticketIds, recipients, email, name, mess
         action: { label: 'Claim your ticket', url: `${FRONTEND()}/gifts/${raw}` },
       }).catch((e) => console.warn('[Gift email]', e.message));
     }
-    out.push({ id: gift.id, ticketId: ticket.id, email: p.email, delivered: Boolean(recipient && recipient.status === 'ACTIVE') });
+    out.push({ id: gift.id, ticketId: ticket.id, email: p.email, delivered, ...(deliveryError ? { pendingReason: deliveryError } : {}) });
   }
   return out;
 }
@@ -116,14 +127,8 @@ export async function claimGift(user, rawToken) {
   if (g.status === 'CLAIMED') throw new GiftError(410, 'This ticket was already claimed.');
   if (g.status === 'CANCELLED') throw new GiftError(410, 'The sender cancelled this gift.');
   if (user.email.toLowerCase() !== g.recipientEmail) throw new GiftError(403, `This ticket was sent to ${g.recipientEmail}. Sign in with that email to claim it.`);
-  const recipient = await prisma.user.findUnique({ where: { id: user.id }, select: { id: true, walletAddress: true } });
-  await prisma.$transaction(async (tx) => {
-    // The row is re-read under the transaction: two claims can't both succeed
-    const fresh = await tx.ticketGift.updateMany({ where: { id: g.id, status: 'PENDING' }, data: { status: 'PENDING' } });
-    if (!fresh.count) throw new GiftError(410, 'This ticket was already claimed.');
-    await claimInTx(tx, g, recipient);
-    await tx.notification.create({ data: { userId: g.senderId, type: 'TICKET_GIFT_CLAIMED', title: 'Your gift was claimed', message: `${user.name} (${user.email}) claimed the ticket you sent.`, link: '/my-bookings' } });
-  });
+  await deliverGift(g, { id: user.id });
+  await prisma.notification.create({ data: { userId: g.senderId, type: 'TICKET_GIFT_CLAIMED', title: 'Your gift was claimed', message: `${user.name} (${user.email}) claimed the ticket you sent.`, link: '/my-bookings' } }).catch(() => {});
   return { claimed: true, ticketId: g.ticketId };
 }
 
@@ -147,12 +152,7 @@ export async function claimWaiting(user, giftId) {
   const g = await prisma.ticketGift.findUnique({ where: { id: giftId } });
   if (!g || g.recipientEmail !== user.email.toLowerCase()) throw new GiftError(404, 'Gift not found.');
   if (g.status !== 'PENDING') throw new GiftError(410, g.status === 'CLAIMED' ? 'This ticket was already claimed.' : 'The sender cancelled this gift.');
-  const recipient = await prisma.user.findUnique({ where: { id: user.id }, select: { id: true, walletAddress: true } });
-  await prisma.$transaction(async (tx) => {
-    const fresh = await tx.ticketGift.updateMany({ where: { id: g.id, status: 'PENDING' }, data: { status: 'PENDING' } });
-    if (!fresh.count) throw new GiftError(410, 'This ticket was already claimed.');
-    await claimInTx(tx, g, recipient);
-    await tx.notification.create({ data: { userId: g.senderId, type: 'TICKET_GIFT_CLAIMED', title: 'Your gift was claimed', message: `${user.name} (${user.email}) claimed the ticket you sent.`, link: '/my-bookings' } });
-  });
+  await deliverGift(g, { id: user.id });
+  await prisma.notification.create({ data: { userId: g.senderId, type: 'TICKET_GIFT_CLAIMED', title: 'Your gift was claimed', message: `${user.name} (${user.email}) claimed the ticket you sent.`, link: '/my-bookings' } }).catch(() => {});
   return { claimed: true, ticketId: g.ticketId };
 }

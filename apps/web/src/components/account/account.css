@@ -357,3 +357,7 @@
 .tl-acct-skin .fixed.inset-0 form button[type='submit'],
 .tl-acct-skin .fixed.inset-0 form button[type='button'] { min-height: 42px; padding-inline: 18px; border-radius: 12px; }
 .tl-acct-skin .fixed.inset-0 strong, .tl-acct-skin .fixed.inset-0 .font-bold { font-weight: 700; }
+
+/* Account pages (Ticket wallet, NFT tickets, Orders): the same navy background as the Categories page
+   (.tl-allcats-page in home.css) instead of the green-black night tone */
+.tl-home.tl-acct { --tl-night: #050d1c; background-color: #050d1c; }

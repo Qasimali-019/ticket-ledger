@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { walletKeyProblems } from '../services/walletService.js';
 
 /*
  * Blockchain configuration for NFT issuance, and the checks that keep the API's key separate from the
@@ -9,8 +10,9 @@ import { ethers } from 'ethers';
  *     API never has it. Hardhat reads it as DEPLOYER_PRIVATE_KEY (contracts/hardhat.config.cjs) only.
  *   - API minter: NFT_MINTER_PRIVATE_KEY. May only mint and invalidate (onlyMinterOrOwner). Checked on start:
  *     it must be an authorized minter and must NOT be the owner.
- *   - Custodian: PLATFORM_CUSTODIAN_WALLET, a wallet the platform controls, receives NFTs of customers with no
- *     wallet. No default: a made-up address would make those NFTs unrecoverable.
+ *   - Customer wallets: one custodial wallet per customer (services/walletService.js), keys encrypted with
+ *     WALLET_ENCRYPTION_KEY. Every NFT is minted to its buyer's own wallet; live mode needs that key.
+ *     PLATFORM_CUSTODIAN_WALLET is no longer used for new mints (kept readable for older records).
  *
  * Modes:
  *   live        key + contract + custodian configured and every check passed
@@ -76,7 +78,7 @@ export function readChainConfig() {
     problems.push(`The minter key belongs to a public test account (${minterAddress}); its private key is published. It is only accepted on a local chain outside production.`);
   }
   if (key && !contractAddress) problems.push('TICKET_NFT_CONTRACT_ADDRESS is missing or not a valid checksummed address.');
-  if (key && !custodian) problems.push('PLATFORM_CUSTODIAN_WALLET is missing or not a valid checksummed address.');
+  if (key) problems.push(...walletKeyProblems());
 
   let mode;
   if (!key) mode = isProduction() || rawKey ? 'disabled' : 'simulation';

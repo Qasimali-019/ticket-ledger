@@ -17,6 +17,10 @@ import { runLifecycleJobs } from './services/eventLifecycleService.js';
 import { escalateOverdue } from './services/supportService.js';
 import { runAutoRecovery } from './services/recoveryService.js';
 import { reconcilePayments } from './services/paymentRecoveryService.js';
+import { processNftSyncTasks } from './services/nftSyncService.js';
+import { reconcileTransfers } from './services/transferService.js';
+import { reconcilePurchases } from './services/resaleService.js';
+import { expireOffers } from './services/waitlistService.js';
 import { expireStaleHolds } from './services/venueService.js';
 import { runPayouts } from './services/payoutService.js';
 import { runScheduledBroadcasts } from './services/broadcastService.js';
@@ -114,6 +118,18 @@ async function startServer() {
     .catch((e) => console.error('[Payment reconciliation] failed:', e.message));
   setTimeout(paymentReconciliation, 60 * 1000).unref();
   setInterval(paymentReconciliation, 5 * 60 * 1000).unref();
+
+  // Every minute: blockchain consistency (scope 6 / 6.8). Refunds / admissions pushed to the contract, transfer
+  // invitations expired and interrupted moves finished from the chain's owner, resale purchases completed or
+  // expired, waitlist offers moved on to the next customer.
+  const chainJobs = () => Promise.all([
+    processNftSyncTasks().then((r) => (r.sent || r.failed) && console.log('[NFT sync]', JSON.stringify(r))).catch((e) => console.error('[NFT sync] failed:', e.message)),
+    reconcileTransfers().then((r) => (r.completed || r.failed) && console.log('[Transfers]', JSON.stringify(r))).catch((e) => console.error('[Transfers] failed:', e.message)),
+    reconcilePurchases().then((r) => (r.completed || r.expired) && console.log('[Resale purchases]', JSON.stringify(r))).catch((e) => console.error('[Resale purchases] failed:', e.message)),
+    expireOffers().catch((e) => console.error('[Waitlist offers] failed:', e.message)),
+  ]);
+  setTimeout(chainJobs, 50 * 1000).unref();
+  setInterval(chainJobs, 60 * 1000).unref();
 
   // Every 5 minutes: ticket sale phases (early bird → regular…) and events whose scheduled publication has come
   // …and events whose end has passed: marked COMPLETED, their open resale listings closed (services/eventTiming.js)

@@ -889,10 +889,15 @@ export default function Profile() {
                     <Wallet className="w-4 h-4" />
                   </span>
                   <div>
-                    <h3 className="font-extrabold text-[#212b36] text-base">MetaMask Web3 Wallet Integration</h3>
+                    <h3 className="font-extrabold text-[#212b36] text-base">Personal wallet (optional)</h3>
                     <p className="text-xs text-slate-500">Polygon Amoy Testnet (Chain ID 80002)</p>
                   </div>
                 </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  You don’t need MetaMask or any cryptocurrency. Your ticket NFTs are held in a wallet TicketLedger creates and
+                  manages for you (its address is shown in your ticket wallet), and TicketLedger pays the test-network fees.
+                  A personal address linked here is kept on your profile only: tickets are not sent to it.
+                </p>
 
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

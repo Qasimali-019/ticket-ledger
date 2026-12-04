@@ -51,7 +51,10 @@ All requests and responses use JSON (`application/json`). Authentication uses Be
 - `GET /api/tickets/my-tickets` - Customer ticket wallet.
 - `GET /api/tickets/:id/qr` - Dynamic cryptographic QR payload.
 - `GET /api/tickets/:id/pdf` - Download PDF ticket with QR code.
-- `POST /api/gate/validate` - Gate staff scanner dual validation (DB + Blockchain).
+- `POST /api/checkin/scan` - Gate scan: database + Ed25519 pass, plus an on-chain NFT check when online (`chain.status`: VERIFIED, UNVERIFIED, or a blocking code).
+- `GET /api/verify/nft/:tokenId`, `GET /api/verify/ticket/:ref` - Public NFT verification read from the contract (no sign-in).
+- `GET /api/tickets/transfers`, `POST /api/tickets/transfers/:id/{accept|decline|cancel}` - Transfer invitations.
+- `POST /api/resale/buy/:listingId` (Safepay checkout), `POST /api/resale/purchases/:id/confirm`, `GET /api/resale/offers`, `POST /api/resale/offers/:id/decline` - Controlled resale and waitlist.
 - `POST /api/tickets/transfer` - Peer-to-peer ticket transfer.
 - `POST /api/marketplace/list` - List ticket for resale (<= 110% cap).
 - `POST /api/marketplace/buy` - Purchase resale ticket.

@@ -7,8 +7,10 @@ import prisma from '../config/prisma.js';
 /**
  * Signed gate passes.
  *
- * A pass is `TL1.<ticketId>.<eventId>.<qrVersion>.<signature>`: the server signs the first four parts with
- * an Ed25519 private key. Gate devices only ever receive the public key, which can verify passes but never
+ * A pass is `TL2.<ticketId>.<eventId>.<qrVersion>.<tokenRef>.<signature>`: the server signs the first five parts
+ * with an Ed25519 private key. tokenRef = `<chainId>-<tokenId>` of the ticket's on-chain NFT, or `0` before it is
+ * minted (or for a simulated record); the token reference alone proves nothing, the signature over it does.
+ * Older `TL1.<ticketId>.<eventId>.<qrVersion>.<signature>` passes stay valid. Gate devices only ever receive the public key, which can verify passes but never
  * create them, so a stolen scanner can't mint tickets. `qrVersion` goes up on every transfer / resale, so the
  * previous owner's QR stops working. The pass carries no personal data.
  *
@@ -16,7 +18,13 @@ import prisma from '../config/prisma.js';
  * apps/api/.keys/ (git-ignored) so passes stay valid across restarts.
  */
 
-export const PASS_PREFIX = 'TL1';
+export const PASS_PREFIX = 'TL2';
+export const LEGACY_PASS_PREFIX = 'TL1';
+
+/** `<chainId>-<tokenId>` for a ticket whose NFT is on-chain, else '0' (never a simulated token id). */
+export const tokenRefOf = (ticket) => (ticket && ticket.mintSimulated === false && ticket.tokenId != null && ticket.contractAddress
+  ? `${ticket.mintedChainId || Number(process.env.NFT_CHAIN_ID || 80002)}-${ticket.tokenId}`
+  : '0');
 const KEY_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.keys/qr-ed25519.pem');
 
 let keys = null;
@@ -53,30 +61,34 @@ export const getPublicKey = () => {
 
 /** The signed pass string for a ticket (generated on demand, never stored). */
 export const signPass = (ticket) => {
-  const payload = `${PASS_PREFIX}.${ticket.id}.${ticket.eventId}.${ticket.qrVersion}`;
+  const payload = `${PASS_PREFIX}.${ticket.id}.${ticket.eventId}.${ticket.qrVersion}.${tokenRefOf(ticket)}`;
   const sig = crypto.sign(null, Buffer.from(payload), loadKeys().privateKey).toString('base64url');
   return `${payload}.${sig}`;
 };
 
 /**
- * Checks a scanned string's format and signature. Returns { ok: true, ticketId, eventId, qrVersion }
- * or { ok: false, reason }.
+ * Checks a scanned string's format and signature. Returns { ok: true, ticketId, eventId, qrVersion, tokenRef }
+ * (tokenRef null for a TL1 pass) or { ok: false, reason }.
  */
 export const verifyPass = (raw) => {
   const text = String(raw || '').trim();
   const parts = text.split('.');
-  if (parts.length !== 5 || parts[0] !== PASS_PREFIX) return { ok: false, reason: 'Not a TicketLedger pass' };
-  const [, ticketId, eventId, version, sig] = parts;
+  const v2 = parts.length === 6 && parts[0] === PASS_PREFIX;
+  const v1 = parts.length === 5 && parts[0] === LEGACY_PASS_PREFIX;
+  if (!v1 && !v2) return { ok: false, reason: 'Not a TicketLedger pass' };
+  const [, ticketId, eventId, version] = parts;
+  const tokenRef = v2 ? parts[4] : null;
+  const sig = parts[parts.length - 1];
   const qrVersion = Number(version);
-  if (!ticketId || !eventId || !Number.isInteger(qrVersion) || qrVersion < 1 || !sig) return { ok: false, reason: 'Not a TicketLedger pass' };
+  if (!ticketId || !eventId || !Number.isInteger(qrVersion) || qrVersion < 1 || !sig || (v2 && !/^(0|\d+-\d+)$/.test(tokenRef))) return { ok: false, reason: 'Not a TicketLedger pass' };
   let valid = false;
   try {
-    valid = crypto.verify(null, Buffer.from(parts.slice(0, 4).join('.')), loadKeys().publicKey, Buffer.from(sig, 'base64url'));
+    valid = crypto.verify(null, Buffer.from(parts.slice(0, -1).join('.')), loadKeys().publicKey, Buffer.from(sig, 'base64url'));
   } catch {
     valid = false;
   }
   if (!valid) return { ok: false, reason: 'Invalid ticket (signature check failed)' };
-  return { ok: true, ticketId, eventId, qrVersion };
+  return { ok: true, ticketId, eventId, qrVersion, tokenRef };
 };
 
 // ---------- Manual codes: TL-XXXX-XXXX (no 0/O/1/I/L, so they read back without mistakes) ----------
@@ -119,5 +131,5 @@ export const ensureManualCodes = async (tickets) => {
 /** The data passed to the wallet / PDF for a ticket. */
 export const passFor = async (ticket) => {
   if (!ticket.manualCode) await ensureManualCodes([ticket]);
-  return { code: signPass(ticket), manualCode: ticket.manualCode, qrVersion: ticket.qrVersion };
+  return { code: signPass(ticket), manualCode: ticket.manualCode, qrVersion: ticket.qrVersion, tokenRef: tokenRefOf(ticket) };
 };

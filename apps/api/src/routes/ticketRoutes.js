@@ -11,6 +11,10 @@ import {
 } from '../controllers/ticketController.js';
 import {
   transferTicketDirectly,
+  listMyTransferRequests,
+  acceptTransferRequest,
+  declineTransferRequest,
+  cancelTransferRequest,
   getMyTransferHistory,
   getTicketTransferHistory,
 } from '../controllers/ticketTransferController.js';
@@ -21,6 +25,11 @@ const router = Router();
 router.use(requireAuth);
 
 router.post('/transfer', transferTicketDirectly);
+// Transfer invitations: the recipient accepts or declines; the sender may cancel while it is open
+router.get('/transfers', listMyTransferRequests);
+router.post('/transfers/:id/accept', acceptTransferRequest);
+router.post('/transfers/:id/decline', declineTransferRequest);
+router.post('/transfers/:id/cancel', cancelTransferRequest);
 router.get('/my-transfers', getMyTransferHistory);
 router.post('/mint/:orderId', mintOrderNFTs);
 router.get('/my-nfts', getMyNFTTickets);

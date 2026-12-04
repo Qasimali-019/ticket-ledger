@@ -10,6 +10,7 @@ import test from 'node:test';
 import 'dotenv/config';
 
 const { default: prisma } = await import('./src/config/prisma.js');
+const { walletAddressFor } = await import('./src/services/walletService.js');
 const { default: nftService } = await import('./src/services/nftService.js');
 
 import { fakeChain } from './test-support/fakeChain.mjs';
@@ -55,6 +56,8 @@ test('NFT issuance failure modes', async (t) => {
   t.before(async () => {
     made.organizer = await prisma.user.create({ data: { email: `${tag}_org@example.test`, passwordHash: 'x', name: 'FM Organizer', role: 'ORGANIZER', status: 'ACTIVE' } });
     made.customer = await prisma.user.create({ data: { email: `${tag}_fan@example.test`, passwordHash: 'x', name: 'FM Fan', status: 'ACTIVE', walletAddress: (await import('ethers')).ethers.Wallet.createRandom().address } });
+    // NFTs go to the customer's custodial wallet (services/walletService.js), not the profile address
+    made.customer.walletAddress = await walletAddressFor(made.customer.id);
     made.company = await prisma.company.create({ data: { userId: made.organizer.id, companyName: `FM Co ${tag}`, ownerName: 'T', phone: '0', email: `${tag}_co@example.test`, city: 'Lahore', ntnCnic: '0', documentUrl: 'x', status: 'APPROVED' } });
     made.event = await prisma.event.create({ data: { companyId: made.company.id, name: `FM ${tag}`, description: 't', type: 'MUSIC_CONCERT', date: new Date(Date.now() + 30 * 864e5), time: '19:00', city: 'Lahore', venue: 'Hall', status: 'PUBLISHED' } });
     made.tier = await prisma.ticketTier.create({ data: { eventId: made.event.id, name: 'Std', price: 1000, totalQuantity: 100, availableQuantity: 0 } });
@@ -73,6 +76,7 @@ test('NFT issuance failure modes', async (t) => {
     if (made.company) await prisma.company.delete({ where: { id: made.company.id } });
     for (const u of [made.organizer, made.customer].filter(Boolean)) {
       await prisma.notification.deleteMany({ where: { userId: u.id } });
+      await prisma.custodialWallet.deleteMany({ where: { userId: u.id } });
       await prisma.user.delete({ where: { id: u.id } });
     }
     await prisma.notification.deleteMany({ where: { type: 'ADMIN_MINT_FAILED', message: { contains: tag } } });

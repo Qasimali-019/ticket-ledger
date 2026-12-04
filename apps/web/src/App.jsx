@@ -27,6 +27,7 @@ import SeatMap from './pages/SeatMap';
 import Checkout from './pages/Checkout';
 import BookingSuccess from './pages/BookingSuccess';
 import SafepayReturn from './pages/SafepayReturn';
+import VerifyTicket from './pages/VerifyTicket';
 import MyBookings from './pages/MyBookings';
 import MyNFTTickets from './pages/MyNFTTickets';
 import ResaleMarketplace from './pages/ResaleMarketplace';
@@ -233,6 +234,9 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<Signup />} />
               <Route path="/verify" element={<VerifyOtp />} />
+              {/* Public NFT verification (no sign-in): facts read from the contract */}
+              <Route path="/verify-ticket" element={<VerifyTicket />} />
+              <Route path="/verify-ticket/:tokenId" element={<VerifyTicket />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/invite/:token" element={<AcceptInvite />} />

@@ -332,6 +332,11 @@ model User {
   transfersSent      TicketTransferHistory[] @relation("TransfersSent")
   transfersReceived  TicketTransferHistory[] @relation("TransfersReceived")
   waitlistEntries    Waitlist[]
+  custodialWallet    CustodialWallet?
+  transferRequestsSent     TicketTransferRequest[] @relation("TransferRequestsSent")
+  transferRequestsReceived TicketTransferRequest[] @relation("TransferRequestsReceived")
+  resalePurchases    ResalePurchase[]
+  waitlistOffers     WaitlistOffer[]
   refundsReceived    Refund[]                @relation("RefundsReceived")
   mintResolutions    MintResolution[]        @relation("MintResolutionAdmin")
   memberships        OrganizationMember[]    @relation("OrgMemberships")
@@ -840,6 +845,15 @@ model Ticket {
   nftVerifiedOwner    String?
   nftVerifiedChainId  Int?
   nftVerifiedContract String?
+  // Chain the token was minted on (with contractAddress). Null for simulated or unminted tickets.
+  mintedChainId       Int?
+  // Synchronized to the contract by NftSyncTask: a refunded / cancelled ticket is invalidated on-chain, an
+  // admitted one marked used. *TxHash = the confirmed transaction.
+  nftInvalidatedAt    DateTime?
+  nftInvalidateReason String?
+  nftInvalidateTxHash String?
+  nftUsedAt           DateTime?
+  nftUsedTxHash       String?
 
   // Dynamic secure QR metadata
   qrNonce       String    @default(uuid())
@@ -866,6 +880,8 @@ model Ticket {
   checkIns        CheckIn[]
   resaleListings  ResaleListing[]
   transferHistory TicketTransferHistory[]
+  nftSyncTasks    NftSyncTask[]
+  transferRequests TicketTransferRequest[]
   refund          Refund?
   mintResolutions MintResolution[]
 
@@ -885,7 +901,11 @@ model ResaleListing {
   buyerId        String?
   originalPrice  Decimal      @db.Decimal(10, 2)
   resalePrice    Decimal      @db.Decimal(10, 2)
-  maxResalePrice Decimal      @db.Decimal(10, 2) // enforced <= 1.10 * originalPrice
+  maxResalePrice Decimal      @db.Decimal(10, 2) // <= 1.10 * originalPrice; the contract enforces the same cap on transfer
+  // Waitlist priority: until openToAllAt only the customer holding the current offer may buy it
+  openToAllAt    DateTime?
+  purchases      ResalePurchase[]
+  waitlistOffers WaitlistOffer[]
   status         ResaleStatus @default(ACTIVE)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -929,6 +949,10 @@ model CheckIn {
   result         CheckInResult
   reason         String
   offline        Boolean       @default(false)
+  // Blockchain check at this scan (scope 6.7): VERIFIED | UNVERIFIED (chain not confirmed, decided on the database
+  // and Ed25519 pass) | OFFLINE (scanned offline, signature only) | a refusal code (NFT_INVALIDATED, ...)
+  chainStatus    String?
+  chainDetail    String?
   conflict       Boolean       @default(false) // two devices admitted the same ticket while offline
   direction      ScanDirection @default(ENTRY)
   gateId         String?
@@ -1046,6 +1070,7 @@ model TicketTransferHistory {
 
 model Waitlist {
   id        String   @id @default(uuid())
+  offers    WaitlistOffer[]
   eventId   String
   event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
   userId    String
@@ -2107,4 +2132,147 @@ model EventReminderDelivery {
 
   @@unique([eventId, userId, kind])
   @@index([eventId, kind])
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Custodial blockchain wallets (services/walletService.js). Each customer gets their own address; TicketLedger keeps
+// the private key encrypted (AES-256-GCM, key WALLET_ENCRYPTION_KEY, the address as associated data) and signs
+// transfer authorizations for them. Keys never leave the API and are never stored in plain text.
+model CustodialWallet {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  address      String   @unique
+  encryptedKey String
+  keyVersion   Int      @default(1)
+  createdAt    DateTime @default(now())
+}
+
+enum NftSyncAction {
+  INVALIDATE // refund, cancellation, reissue: the token can no longer move and gates refuse it
+  MARK_USED // admitted at the gate: the token can no longer be transferred
+}
+
+enum NftSyncStatus {
+  PENDING
+  DONE
+  FAILED // retries exhausted: admins are alerted
+}
+
+// Database facts the contract cannot read for itself, pushed to it by the relayer with retries
+// (services/nftSyncService.js). One task per ticket and action.
+model NftSyncTask {
+  id            String        @id @default(uuid())
+  ticketId      String
+  ticket        Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  action        NftSyncAction
+  // The token this task is about, captured when it was queued (a reissue later clears the ticket's own tokenId)
+  tokenId         Int
+  contractAddress String
+  chainId         Int
+  reason        String?
+  status        NftSyncStatus @default(PENDING)
+  attempts      Int           @default(0)
+  nextAttemptAt DateTime      @default(now())
+  txHash        String?
+  error         String?
+  createdAt     DateTime      @default(now())
+  doneAt        DateTime?
+
+  @@unique([ticketId, action, tokenId])
+  @@index([status, nextAttemptAt])
+}
+
+enum TransferRequestStatus {
+  PENDING // waiting for the recipient
+  PROCESSING // accepted: the on-chain transfer is being sent
+  COMPLETED
+  DECLINED
+  EXPIRED
+  CANCELLED // by the sender, or because the ticket changed
+  FAILED // the on-chain transfer failed; the ticket stayed with the sender
+}
+
+// A peer-to-peer transfer invitation (services/transferService.js). The database shows the new owner only after
+// the on-chain transfer is confirmed.
+model TicketTransferRequest {
+  id          String                @id @default(uuid())
+  ticketId    String
+  ticket      Ticket                @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  fromUserId  String
+  fromUser    User                  @relation("TransferRequestsSent", fields: [fromUserId], references: [id])
+  toUserId    String
+  toUser      User                  @relation("TransferRequestsReceived", fields: [toUserId], references: [id])
+  status      TransferRequestStatus @default(PENDING)
+  expiresAt   DateTime
+  txHash      String?
+  error       String?
+  createdAt   DateTime              @default(now())
+  respondedAt DateTime?
+  completedAt DateTime?
+
+  @@index([ticketId, status])
+  @@index([toUserId, status])
+  @@index([fromUserId, status])
+}
+
+enum ResalePurchaseStatus {
+  PENDING_PAYMENT
+  PAID // payment verified with the gateway; the on-chain transfer comes next
+  TRANSFERRING
+  COMPLETED
+  FAILED // paid but the transfer could not be completed: refunded / flagged
+  EXPIRED // not paid in time: the listing is free again
+}
+
+// One customer's purchase of a resale listing (services/resaleService.js). At most one purchase per listing is
+// in progress at a time (partial unique index in the migration), so two customers can never buy the same ticket.
+model ResalePurchase {
+  id            String               @id @default(uuid())
+  listingId     String
+  listing       ResaleListing        @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyerId       String
+  buyer         User                 @relation(fields: [buyerId], references: [id])
+  amount        Decimal              @db.Decimal(10, 2)
+  paymentMethod PaymentMethod
+  paymentRef    String?
+  paymentTxId   String?
+  status        ResalePurchaseStatus @default(PENDING_PAYMENT)
+  expiresAt     DateTime
+  chainTxHash   String?
+  error         String?
+  createdAt     DateTime             @default(now())
+  paidAt        DateTime?
+  completedAt   DateTime?
+
+  @@index([listingId, status])
+  @@index([buyerId, status])
+}
+
+enum WaitlistOfferStatus {
+  OFFERED
+  ACCEPTED // the customer started buying it
+  DECLINED
+  EXPIRED
+  CLOSED // the listing was sold, cancelled or opened to everyone
+}
+
+// Priority access to a resale listing for the waitlist, one customer at a time in joining order
+// (services/waitlistService.js). At most one OFFERED offer per listing (partial unique index in the migration).
+model WaitlistOffer {
+  id          String              @id @default(uuid())
+  listingId   String
+  listing     ResaleListing       @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  waitlistId  String
+  waitlist    Waitlist            @relation(fields: [waitlistId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status      WaitlistOfferStatus @default(OFFERED)
+  offeredAt   DateTime            @default(now())
+  expiresAt   DateTime
+  respondedAt DateTime?
+
+  @@unique([listingId, userId])
+  @@index([listingId, status])
+  @@index([userId, status])
 }

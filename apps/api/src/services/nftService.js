@@ -4,6 +4,7 @@ import prisma from '../config/prisma.js';
 import { readChainConfig, checkOnChain } from '../config/chain.js';
 import { notifyAdmins } from './notificationService.js';
 import { nftState } from './ticketStatus.js';
+import { signTransfer, walletAddressFor } from './walletService.js';
 
 /*
  * NFT ticket issuance with recovery, verification and an admin resolution workflow.
@@ -52,7 +53,27 @@ const TICKET_NFT_ABI = [
   'function seatToTokenId(string seatKey) view returns (uint256)',
   'function tickets(uint256 tokenId) view returns (uint256 tokenId, string eventId, string tierId, string seatId, uint256 originalPrice, uint256 resalePriceCap, bytes32 ticketHash, bool isInvalidated, uint256 mintedAt)',
   'function ownerOf(uint256 tokenId) view returns (address)',
+  // v2: contract-enforced transfers and state synchronized from TicketLedger
+  'function transferWithAuthorization(uint256 tokenId, address to, uint256 price, uint256 deadline, bytes signature)',
+  'function markUsed(uint256 tokenId)',
+  'error ERC721NonexistentToken(uint256 tokenId)',
+  'error NonexistentToken(uint256 tokenId)',
+  'error TicketIsInvalidated(uint256 tokenId)',
+  'error TicketIsUsed(uint256 tokenId)',
+  'error ResalePriceAboveCap(uint256 price, uint256 cap)',
+  'error TransfersRestricted()',
+  'error AuthorizationExpired()',
+  'error InvalidOwnerSignature()',
+  'function ticketState(uint256 tokenId) view returns (address currentOwner, bool isInvalidated, bool isUsed, bytes32 ticketHash, uint256 nonce, uint32 transferCount)',
+  'function transferNonces(uint256 tokenId) view returns (uint256)',
+  'event TicketTransferred(uint256 indexed tokenId, address indexed from, address indexed to, uint256 price, bool isResale)',
 ];
+
+/** PKR -> paisa, the contract's price unit (PRICE_CURRENCY PKR, PRICE_DECIMALS 2). */
+export const toPaisa = (pkr) => BigInt(Math.round(Number(pkr) * 100));
+const GATE_CHAIN_TIMEOUT_MS = Number(process.env.GATE_CHAIN_TIMEOUT_MS || 2000);
+const GATE_CACHE_MS = 10 * 1000;
+const TRANSFER_DEADLINE_S = 15 * 60;
 
 /** A mint failure. `permanent` ones go straight to FAILED; `code` says why (SEAT_CONFLICT, …). */
 export class MintError extends Error {
@@ -80,8 +101,12 @@ const withTimeout = (promise, label, ms = RPC_TIMEOUT_MS) => {
 };
 const isLockBusy = (e) => /lock timeout|55P03|lock_not_available|canceling statement due to lock timeout/i.test(`${e?.code || ''} ${e?.message || ''} ${e?.meta?.code || ''}`);
 
-/** The fingerprint stored on-chain with a ticket's token. */
-export const ticketFingerprint = (ticket) => ethers.keccak256(ethers.toUtf8Bytes(`${ticket.id}:${ticket.eventId}:${ticket.seatId}:${Number(ticket.price)}`));
+/**
+ * The fingerprint stored on-chain with a ticket's token. It uses the seat key the token was issued for
+ * (chainSeatId, set on a seat change), so a later seat change in the database does not break the match; for a
+ * ticket that never changed seat it is the same value as before.
+ */
+export const ticketFingerprint = (ticket) => ethers.keccak256(ethers.toUtf8Bytes(`${ticket.id}:${ticket.eventId}:${ticket.chainSeatId || ticket.seatId}:${Number(ticket.price)}`));
 /** The contract's seat key for this ticket's current issuance. */
 export const seatKeyOf = (ticket) => `${ticket.eventId}-${ticket.chainSeatId || ticket.seatId}`;
 
@@ -111,7 +136,9 @@ export class NFTService {
     this.problems = [...config.problems];
     this.provider = this.signer = this.contract = null;
     if (config.mode === 'pending-checks') {
-      const provider = new ethers.JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: ethers.Network.from(config.chainId) });
+      // cacheTimeout -1: ethers otherwise reuses identical RPC answers for 250 ms, so two relayer transactions in quick
+      // succession could read the same pending nonce ("nonce has already been used"). Sends are serialized by the lock.
+      const provider = new ethers.JsonRpcProvider(config.rpcUrl, config.chainId, { staticNetwork: ethers.Network.from(config.chainId), cacheTimeout: -1 });
       const result = check ? await checkOnChain({ ...config }, provider) : { ok: true, problems: [] };
       this.problems.push(...result.problems);
       if (result.ok) {
@@ -246,6 +273,7 @@ export class NFTService {
     const tier = seat.tier;
     const originalPrice = Number(ticket.price);
     const resaleCap = Math.floor((originalPrice * 110) / 100);
+    const pricePaisa = toPaisa(originalPrice);
     const fingerprint = ticketFingerprint(ticket);
     const chainSeatId = ticket.chainSeatId || seat.id;
     const seatKey = seatKeyOf(ticket);
@@ -270,15 +298,10 @@ export class NFTService {
       };
     }
 
-    // Recipient: the customer's wallet, or the platform custodian (configured, never a made-up default)
-    let recipient = ethers.getAddress(this.config.custodian);
-    if (user.walletAddress) {
-      try {
-        recipient = ethers.getAddress(user.walletAddress.toLowerCase());
-      } catch {
-        // an invalid profile wallet falls back to the custodian
-      }
-    }
+    // Recipient: the buyer's own custodial wallet (created on first need). An external wallet the customer linked
+    // in their profile is only displayed: tokens always go to the wallet TicketLedger can sign transfers for.
+    void user;
+    const recipient = ethers.getAddress(await walletAddressFor(ticket.userId));
     // A token an earlier attempt minted: its owner is whoever the chain says
     const adopt = async (tokenId) => ({
       tokenId,
@@ -294,7 +317,7 @@ export class NFTService {
       const existing = await this.findExistingToken(seatKey, fingerprint);
       if (existing) return adopt(existing);
 
-      const tx = await withTimeout(this.contract.mintTicket(recipient, tokenURI, event.id, tier.id, chainSeatId, originalPrice, fingerprint), 'mintTicket');
+      const tx = await withTimeout(this.contract.mintTicket(recipient, tokenURI, event.id, tier.id, chainSeatId, pricePaisa, fingerprint), 'mintTicket');
       // Keep the hash at once: if the wait below times out, the next attempt adopts the token with it
       await prisma.ticket.update({ where: { id: ticket.id }, data: { txHash: tx.hash } });
       const receipt = await tx.wait(1, TX_WAIT_TIMEOUT_MS);
@@ -388,6 +411,7 @@ export class NFTService {
           tokenId: minted.tokenId,
           txHash: minted.txHash,
           contractAddress: minted.simulated ? null : this.config.contractAddress,
+          mintedChainId: minted.simulated ? null : this.config.chainId,
           ownerWallet: minted.ownerWallet,
           mintStatus: 'MINTED',
           mintSimulated: minted.simulated,
@@ -569,6 +593,128 @@ export class NFTService {
    * An admin's decision on a ticket whose NFT failed permanently (or was waived). The note is required and kept
    * on the resolution and in the audit log. RETRY and REISSUE run now; REISSUE is resumable if it stops part-way.
    */
+  /** Is this ticket's token on the chain this API is configured for? (Simulated and unminted tickets are not.) */
+  onThisChain(ticket) {
+    return Boolean(
+      ticket && ticket.mintStatus === 'MINTED' && ticket.mintSimulated === false && ticket.tokenId != null && ticket.contractAddress &&
+      this.config?.contractAddress && ticket.contractAddress.toLowerCase() === this.config.contractAddress.toLowerCase() &&
+      (ticket.mintedChainId == null || ticket.mintedChainId === this.config.chainId),
+    );
+  }
+
+  /** The token's on-chain state: { ok, owner, isInvalidated, isUsed, ticketHash, nonce } | { ok:false, missing } | { ok:false, unavailable }. */
+  async readTokenState(tokenId, timeoutMs = RPC_TIMEOUT_MS) {
+    try {
+      const s = await withTimeout(this.contract.ticketState(tokenId), 'ticketState', timeoutMs);
+      return { ok: true, owner: s.currentOwner, isInvalidated: s.isInvalidated, isUsed: s.isUsed, ticketHash: s.ticketHash, nonce: s.nonce, transferCount: Number(s.transferCount) };
+    } catch (e) {
+      const text = `${e.shortMessage || ''} ${e.message || ''} ${e.revert?.name || ''}`;
+      if (/NonexistentToken|nonexistent token/i.test(text)) return { ok: false, missing: true };
+      return { ok: false, unavailable: true, error: e.shortMessage || e.message };
+    }
+  }
+
+  /**
+   * Online gate check (scope 6.7). Never throws. Returns { status, verified, block?, code?, reason, tokenId?, owner? }:
+   *   VERIFIED      token exists, carries this ticket's fingerprint, owned by the holder's wallet, not invalidated
+   *   UNVERIFIED    not checked: chain unavailable / not live / ticket not on-chain (yet). Entry is decided by the
+   *                 database and the Ed25519 pass; the result says plainly that the blockchain was not verified.
+   *   blocked       token missing, invalidated, fingerprint or owner mismatch, already used on-chain -> RED
+   */
+  async gateCheck(ticket, { firstEntry = true } = {}) {
+    await this.ready();
+    if (!this.isLive) return { status: 'UNVERIFIED', verified: false, reason: `Blockchain not checked (NFT service in ${this.mode} mode)` };
+    if (!this.onThisChain(ticket)) {
+      const why = ticket?.mintSimulated ? 'simulated NFT record, not on-chain' : ticket?.mintStatus === 'MINTED' ? 'minted on another contract' : 'NFT not minted yet';
+      return { status: 'UNVERIFIED', verified: false, reason: `Blockchain not verified: ${why}` };
+    }
+    const cached = this.gateCache?.get(ticket.tokenId);
+    let state = cached && cached.until > Date.now() ? cached.state : null;
+    if (!state) {
+      state = await this.readTokenState(ticket.tokenId, GATE_CHAIN_TIMEOUT_MS);
+      if (state.ok) (this.gateCache ||= new Map()).set(ticket.tokenId, { state, until: Date.now() + GATE_CACHE_MS });
+    }
+    const base = { tokenId: ticket.tokenId, chainId: this.config.chainId, contractAddress: this.config.contractAddress };
+    if (state.unavailable) return { ...base, status: 'UNVERIFIED', verified: false, reason: 'Blockchain unreachable: not verified (admitted on the database check)' };
+    if (state.missing) return { ...base, status: 'MISSING', verified: false, block: true, code: 'NFT_MISSING', reason: `NFT #${ticket.tokenId} does not exist on-chain` };
+    if (state.isInvalidated) return { ...base, status: 'INVALIDATED', verified: false, block: true, code: 'NFT_INVALIDATED', reason: 'NFT is invalidated on-chain (refunded or cancelled)', owner: state.owner };
+    if (state.ticketHash !== ticketFingerprint(ticket)) return { ...base, status: 'MISMATCH', verified: false, block: true, code: 'NFT_FINGERPRINT_MISMATCH', reason: 'On-chain NFT belongs to a different ticket record', owner: state.owner };
+    const holder = await prisma.custodialWallet.findUnique({ where: { userId: ticket.userId }, select: { address: true } });
+    if (!holder || holder.address.toLowerCase() !== state.owner.toLowerCase()) {
+      return { ...base, status: 'OWNER_MISMATCH', verified: false, block: true, code: 'NFT_OWNER_MISMATCH', reason: 'On-chain owner is not this ticket holder', owner: state.owner };
+    }
+    if (firstEntry && state.isUsed) return { ...base, status: 'USED', verified: false, block: true, code: 'NFT_USED', reason: 'NFT is already marked used on-chain', owner: state.owner };
+    return { ...base, status: 'VERIFIED', verified: true, reason: `NFT #${ticket.tokenId} verified on-chain`, owner: state.owner };
+  }
+
+  /**
+   * Moves a ticket's NFT from one customer's custodial wallet to another's (scope 6.8). The sender's key signs an
+   * EIP-712 authorization for exactly (tokenId, to, price, nonce, deadline); the relayer submits it; the contract
+   * checks the signature, the 110% cap, invalidation and use. Resolves only after the transaction is mined and the
+   * new owner is read back. Idempotent: if the token already belongs to the recipient, that is reported as done.
+   * price = resale price in PKR (0 for a gift / transfer). Throws MintError on failure (nothing moved).
+   */
+  async transferOnChain({ ticket, fromUserId, toUserId, price = 0 }) {
+    await this.ready();
+    if (!this.isLive) throw new MintError(`On-chain transfers are unavailable (NFT service in ${this.mode} mode).`, { code: 'CHAIN_UNAVAILABLE' });
+    if (!this.onThisChain(ticket)) throw new MintError('This ticket has no NFT on the configured chain yet.', { code: 'NOT_ON_CHAIN' });
+    const toAddress = ethers.getAddress(await walletAddressFor(toUserId));
+    const fromAddress = ethers.getAddress(await walletAddressFor(fromUserId));
+    const done = await this.coordinated(async () => {
+      const state = await this.readTokenState(ticket.tokenId);
+      if (!state.ok) throw new MintError(state.missing ? `NFT #${ticket.tokenId} does not exist on-chain.` : `Polygon RPC: ${state.error}`, { code: state.missing ? 'NFT_MISSING' : 'RPC' });
+      if (state.owner.toLowerCase() === toAddress.toLowerCase()) return { txHash: null, toAddress, adopted: true };
+      if (state.owner.toLowerCase() !== fromAddress.toLowerCase()) throw new MintError('The NFT is not held by the seller on-chain.', { permanent: true, code: 'NFT_OWNER_MISMATCH' });
+      if (state.isInvalidated) throw new MintError('The NFT is invalidated on-chain.', { permanent: true, code: 'NFT_INVALIDATED' });
+      if (state.isUsed) throw new MintError('The NFT is already used on-chain.', { permanent: true, code: 'NFT_USED' });
+      const pricePaisa = toPaisa(price);
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + TRANSFER_DEADLINE_S);
+      const signature = await signTransfer(fromUserId, { chainId: this.config.chainId, verifyingContract: this.config.contractAddress }, { tokenId: ticket.tokenId, to: toAddress, price: pricePaisa, nonce: state.nonce, deadline });
+      let tx;
+      try {
+        tx = await withTimeout(this.contract.transferWithAuthorization(ticket.tokenId, toAddress, pricePaisa, deadline, signature), 'transferWithAuthorization');
+      } catch (e) {
+        const reason = e.shortMessage || e.revert?.name || e.reason || e.message;
+        throw new MintError(`On-chain transfer refused: ${reason}`, { permanent: /ResalePriceAboveCap|TicketIsInvalidated|TicketIsUsed|InvalidOwnerSignature/.test(`${reason} ${e.message}`), code: 'TRANSFER_REVERTED' });
+      }
+      const receipt = await tx.wait(1, TX_WAIT_TIMEOUT_MS);
+      if (!receipt || receipt.status !== 1) throw new MintError('The transfer transaction was reverted on-chain.', { code: 'TRANSFER_REVERTED' });
+      const after = await this.readTokenState(ticket.tokenId);
+      if (!after.ok || after.owner.toLowerCase() !== toAddress.toLowerCase()) throw new MintError('Transfer mined but the new owner could not be read back.', { code: 'READBACK_FAILED' });
+      this.gateCache?.delete(ticket.tokenId);
+      return { txHash: receipt.hash, toAddress, fromAddress, adopted: false };
+    }, null);
+    // null = another API instance holds the relayer lock: nothing was sent, try again shortly
+    if (!done) throw new MintError('The relayer is busy with another transaction; try again in a moment.', { code: 'RELAYER_BUSY' });
+    return done;
+  }
+
+  /** Sends one NftSyncTask (INVALIDATE / MARK_USED) to the contract. Returns { txHash } or throws MintError. */
+  async sendSync(task) {
+    await this.ready();
+    if (!this.isLive) throw new MintError(`NFT service in ${this.mode} mode`, { code: 'CHAIN_UNAVAILABLE' });
+    if (task.contractAddress.toLowerCase() !== this.config.contractAddress.toLowerCase() || task.chainId !== this.config.chainId) {
+      throw new MintError('Task is for another contract or chain.', { permanent: true, code: 'OTHER_CONTRACT' });
+    }
+    const done = await this.coordinated(async () => {
+      const state = await this.readTokenState(task.tokenId);
+      if (!state.ok) throw new MintError(state.missing ? 'Token does not exist.' : `Polygon RPC: ${state.error}`, { permanent: Boolean(state.missing), code: state.missing ? 'NFT_MISSING' : 'RPC' });
+      if (task.action === 'INVALIDATE' && state.isInvalidated) return { txHash: null, already: true };
+      if (task.action === 'MARK_USED' && (state.isUsed || state.isInvalidated)) return { txHash: null, already: true };
+      const tx = await withTimeout(
+        task.action === 'INVALIDATE' ? this.contract.invalidateTicket(task.tokenId, (task.reason || 'TicketLedger').slice(0, 100)) : this.contract.markUsed(task.tokenId),
+        task.action,
+      );
+      if (task.id) await prisma.nftSyncTask.update({ where: { id: task.id }, data: { txHash: tx.hash } }).catch(() => {});
+      const receipt = await tx.wait(1, TX_WAIT_TIMEOUT_MS);
+      if (!receipt || receipt.status !== 1) throw new MintError(`${task.action} reverted on-chain.`);
+      this.gateCache?.delete(task.tokenId);
+      return { txHash: receipt.hash };
+    }, null);
+    if (!done) throw new MintError('The relayer is busy; retried later.', { code: 'RELAYER_BUSY' });
+    return done;
+  }
+
   async resolve({ ticketId, action, note, adminId }) {
     await this.ready();
     const text = String(note || '').trim();

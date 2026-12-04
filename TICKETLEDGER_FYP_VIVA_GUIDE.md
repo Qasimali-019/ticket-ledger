@@ -14,9 +14,9 @@
 3. **Internal Database Corruption / Lack of Trust:** Centralized ticketing databases allow rogue database administrators or compromised servers to secretly duplicate seats or inflate prices off-record.
 
 ### The TicketLedger Solution:
-- **ERC-721 Smart Contract on Polygon Amoy (Chain ID 80002):** An immutable on-chain record for every seat. Anti-scalping is enforced directly at the EVM bytecode level (`validateResalePrice`), capping secondary resales at **maximum 110% of face value**.
+- **ERC-721 Smart Contract on Polygon Amoy testnet (Chain ID 80002):** one token per seat, owned by the customer's custodial wallet. The contract disables free transfers and approvals; the only transfer path, `transferWithAuthorization`, needs the owner's EIP-712 signature and reverts above the **110% resale cap** stored at mint (`ResalePriceAboveCap`). See `docs/blockchain-architecture.md`.
 - **Dynamic 30-Second Rolling HMAC-SHA256 QR Passes:** Solves screenshot fraud. The QR code regenerates every 30 seconds using a cryptographically signed time-step nonce. A static screenshot dies within 30 seconds.
-- **Web2.5 Hybrid Custody Model:** Non-crypto attendees (`CUSTOMER`) pay via credit card, JazzCash, or EasyPaisa without needing crypto or paying gas fees (custodian wallet mints on-chain). Web3 users can link their personal **MetaMask** wallet for direct self-custody.
+- **Custodial wallets, no crypto needed:** every customer gets their own wallet, created by the API; its private key is stored only encrypted (AES-256-GCM) and never leaves the server. Customers pay in PKR through Safepay; the platform relayer pays the (testnet) gas. No MetaMask is required, and tickets are never sent to a personal wallet linked on the profile.
 - **Distributed Concurrency Guard (Redis + PostgreSQL):** Two-layer seat reservation prevents double-booking race conditions during high-concurrency ticket drops.
 - **Python FastAPI ML Microservice:** Provides Calibrated Random Forest bot/fraud scoring at checkout and Gradient Boosting demand forecasting for organizers.
 
@@ -28,17 +28,17 @@
 | :--- | :---: | :--- |
 | **Monorepo Architecture** (`web`, `api`, `ml-service`, `contracts`) | ✅ Implemented | Verified in root workspace, `apps/`, and `contracts/`. |
 | **JWT Authentication & Role-Based Access Control** (4 Roles) | ✅ Implemented | `CUSTOMER`, `ORGANIZER`, `GATE_STAFF`, `SUPER_ADMIN` in Prisma enum and `auth.js` middleware. |
-| **User Profile & MetaMask Integration** | ✅ Implemented | Native EIP-3085 & EIP-3326 in `Profile.jsx`; wallet stored in `User.walletAddress`. |
+| **User Profile (optional personal wallet)** | ✅ Implemented | `Profile.jsx` can link a MetaMask address (`User.walletAddress`); it is informational only: NFTs are held in the custodial wallet. |
 | **Company Registration & Approval Workflow** | ✅ Implemented | `Company` model, document upload, admin approve/reject endpoints in `adminService.js`. |
 | **Event & Tier Creation with Venue Editor** | ✅ Implemented | `Event`, `TicketTier`, `VenueLayout` (Draft/Published versioning), and `Seat` grid generator. |
 | **Interactive 2D Seat Map & Seat Selection** | ✅ Implemented | `SeatMap.jsx` with real-time status, section layouts, and interactive visual grid. |
 | **Distributed Seat Locking (10-Min Reservation)** | ✅ Implemented | Redis `SET NX EX` with atomic in-memory Map fallback and PostgreSQL transactional hold. |
 | **Multi-Gateway Payment Integration** | 🟡 Partially Implemented | Real Stripe Sandbox API client implemented; JazzCash, EasyPaisa, and Mock are simulated sandboxes. |
 | **Solidity Smart Contract (ERC-721)** | ✅ Implemented | `TicketLedgerNFT.sol` deployed on EVM (Chain ID 31337 / Amoy 80002) with 110% resale cap. |
-| **Gasless Minter / Relayer Engine** | ✅ Implemented | Node.js backend uses deployer wallet to mint tokens directly to buyer or custodian without user gas. |
+| **Relayer + custodial wallets** | ✅ Implemented | The API relayer mints to each buyer's own custodial wallet and submits owner-signed transfers; it cannot move a ticket without the owner's signature. |
 | **Dynamic Anti-Screenshot Rotating QR Codes** | ✅ Implemented | `qrTicketService.js` creates 30s HMAC-SHA256 time-step payloads; countdown UI in `DigitalWallet.jsx`. |
 | **Gate Scanner Application** | ✅ Implemented | `GateScanner.jsx` using `jsqr` webcam stream, offline conflict tracking, and atomic SQL redemption. |
-| **P2P Controlled Resale (110% Cap)** | ✅ Implemented | `ResaleMarketplace.jsx`, `resaleController.js`, and on-chain contract enforcement. |
+| **P2P Controlled Resale (110% Cap)** | ✅ Implemented | `resaleService.js` + Safepay; waitlist priority (`waitlistService.js`); the contract enforces the cap on the on-chain transfer at the paid price. |
 | **Ticket Transfer System** | ✅ Implemented | `TicketTransferHistory` model, transfers re-mint nonce and bump `qrVersion` to burn old QR. |
 | **In-App Notifications** | ✅ Implemented | Database `Notification` model with Socket.io real-time push dispatch. |
 | **Email Notifications** | 🟡 Partially Implemented | `nodemailer` transporter configured, but runs in ethereal/simulated logging if SMTP unconfigured. |
@@ -116,7 +116,7 @@
 2. **It is NOT a pure centralized database (Web2):** A pure Web2 system suffers from database tampering, untracked secondary scalping, and fraudulent screenshots.
 3. **It IS a Web2.5 Hybrid Monorepo:** 
    - Web2 handles fast, gasless checkouts, high-concurrency seat maps, fiat payments, and 30s rotating QR generation.
-   - Web3 guarantees immutable asset ownership, single-seat uniqueness on-chain, and EVM-enforced 110% maximum resale price caps.
+   - The blockchain gives ownership anyone can verify independently, one token per seat, and Solidity-enforced transfer rules including the 110% resale cap.
    - Microservice separation isolates Python ML computation from the I/O-bound Node.js event loop.
 
 ---
@@ -439,7 +439,7 @@ mapping(address => bool) public authorizedMinters; // Backend custodian relayer 
 
 - **ERC-721 vs. ERC-20:** ERC-20 tokens are fungible (identical, like currency). Event tickets are **strictly non-fungible**: Seat Row A-10 in the VIP Enclosure is completely different from Seat Row K-40 in the General Stand. Each token must carry unique seat attributes.
 - **ERC-721 vs. ERC-1155:** ERC-1155 supports multi-token batching for identical items. For assigned seating with individual rotating QR nonces and unique physical chairs, ERC-721 with URI storage is the cleanest standard for distinct digital assets.
-- **ERC-721 vs. Plain Database:** A database record can be modified or deleted by a database admin. An ERC-721 NFT minted on Polygon represents immutable, decentralized ownership that cannot be forged, duplicated, or censored.
+- **ERC-721 vs. Plain Database:** PostgreSQL remains the system of record for ticketing. The NFT adds an ownership record that customers and third parties can check without trusting TicketLedger, and transfer rules the database cannot override; a refund is reflected on-chain by invalidating the token.
 
 ---
 
@@ -462,7 +462,7 @@ mapping(address => bool) public authorizedMinters; // Backend custodian relayer 
 
 - **Library:** `ethers` v6 (`apps/api/src/services/nftService.js`).
 - **Provider:** `new ethers.JsonRpcProvider(POLYGON_AMOY_RPC)` connects to the EVM node to query on-chain state without gas.
-- **Signer / Relayer:** `new ethers.Wallet(POLYGON_PRIVATE_KEY, provider)` acts as the automated custodian relayer that pays gas and signs mint transactions on behalf of fiat-paying customers.
+- **Signer / Relayer:** `new ethers.Wallet(NFT_MINTER_PRIVATE_KEY, provider)` pays gas and submits mints, invalidations and owner-signed transfers; customer keys (encrypted, `walletService.js`) sign the EIP-712 transfer authorizations.
 - **Frontend Interaction (`apps/web`):** Uses native `window.ethereum.request(...)` (EIP-1193) to request accounts and prompt network switches (`wallet_addEthereumChain` / `wallet_switchEthereumChain`).
 
 ---
@@ -559,7 +559,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 | **Seat Double-Booking** | High | Redis atomic `SET NX EX` lock + PostgreSQL conditional SQL constraints | `apps/api/src/config/redis.js` |
 | **Screenshot Ticket Duplication** | High | 30-Second rotating dynamic QR codes with HMAC-SHA256 signatures | `apps/api/src/services/qrTicketService.js` |
 | **Duplicate Gate Entry** | High | Atomic database state transition (`WHERE status = 'ACTIVE'`) | `apps/api/src/controllers/checkInController.js` |
-| **Price Gouging / Black Market** | High | Solidity Smart Contract mathematical cap (`resalePrice <= 110%`) | `contracts/contracts/TicketLedgerNFT.sol` |
+| **Price Gouging / Black Market** | High | API check at listing + Solidity cap in `transferWithAuthorization` (`ResalePriceAboveCap`); standard transfers disabled | `contracts/contracts/TicketLedgerNFT.sol` |
 | **Credential Stuffing** | Medium | Salted bcrypt password hashing with 12 rounds + OTP account verification | `apps/api/src/controllers/authController.js` |
 | **Cross-Site Scripting (XSS)** | Medium | React JSX auto-escaping of rendered values | `apps/web/src` |
 | **Reentrancy Attacks** | Medium | OpenZeppelin `ReentrancyGuard` modifier on minting functions | `TicketLedgerNFT.sol` |
@@ -621,7 +621,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 9. PostgreSQL $transaction marks Order SUCCESSFUL and Seat SOLD
    ↓
 10. Backend calls nftService.batchMintOrderTickets:
-    EVM Smart Contract mints ERC-721 NFT Token #5 to user's connected MetaMask address
+    The contract mints ERC-721 token #5 to the buyer's custodial wallet; the API reads the owner back before showing "NFT verified"
    ↓
 11. Fan opens Digital Wallet (/wallet):
     Dynamic 30-second rolling HMAC QR code pass displays with active countdown bar
@@ -658,7 +658,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 - **Handling:** `redis.js` catches the connection error and switches to an in-memory `Map` lock store. Simultaneously, PostgreSQL's conditional SQL update (`WHERE status = 'AVAILABLE'`) enforces the lock at the database level. Zero double-bookings occur.
 
 ### 3. What if a buyer’s payment succeeds, but the blockchain node is temporarily offline?
-- **Handling:** `nftService.js` wraps the on-chain mint in a try/catch block. If the EVM RPC call times out, the system generates a deterministic cryptographic sandbox token and transaction hash, completes the PostgreSQL booking, and issues the ticket pass immediately. The buyer never loses their money or ticket.
+- **Handling:** the booking completes in PostgreSQL and the ticket and its signed QR are issued immediately (entry never depends on the chain). The mint stays PENDING and is retried with backoff; admins are alerted if it keeps failing. No fake token is ever presented as on-chain: development records without a relayer are labelled SIMULATED.
 
 ### 4. What if someone presents a screenshot of a QR code at the gate?
 - **Handling:** The dynamic QR code rotates every 30 seconds based on an HMAC-SHA256 time-step. When scanned, the gate scanner checks the signature against the current timestamp. If the screenshot is older than 60 seconds, validation fails with `INVALID_OR_EXPIRED_QR`.
@@ -682,7 +682,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 2. **Relayer / Custodian Pattern:** Backend signs and submits blockchain transactions using a funded platform key, abstracting Web3 gas fee friction from non-crypto users.
 3. **Observer / Event-Driven Pattern:** Socket.io emits state mutations (`seat:status_change`, `gate:scan`) to listening clients.
 4. **Middleware Pattern:** Express authentication and role verification filters requests prior to controller execution.
-5. **Circuit Breaker / Graceful Fallback:** Redis operations transparently fall back to in-memory stores; blockchain operations fall back to cryptographic hash persistence if the RPC node experiences latency.
+5. **Circuit Breaker / Graceful Fallback:** Redis operations fall back to in-memory stores; blockchain work is queued and retried (mints, invalidations, used marks, interrupted transfers reconciled from the on-chain owner).
 
 ---
 
@@ -730,7 +730,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 
 ### Blockchain & Smart Contracts:
 14. **Why use blockchain if a database exists?**  
-    *A database can be altered by a rogue admin or hacker to duplicate seats or inflate prices. The smart contract provides immutable ownership and mathematically enforces the 110% resale cap on-chain.*
+    *PostgreSQL runs the ticketing transactions; the blockchain gives ownership anyone can verify without trusting us, and Solidity enforces the transfer rules (owner signature required, 110% cap) even if the API or database were bypassed.*
 15. **What token standard is used?**  
     *ERC-721 (Non-Fungible Token) with URI Storage from OpenZeppelin.*
 16. **Why not ERC-20?**  
@@ -742,15 +742,15 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 19. **What is the contract address?**  
     *`0x5FbDB2315678afecb367f032d93F642f64180aa3` (deployed on local EVM node).*
 20. **Who pays the gas fees?**  
-    *The platform's backend custodian relayer wallet signs and sponsors the mint transaction on behalf of the customer.*
+    *The platform relayer wallet pays the testnet gas for mints and transfers; customers need no crypto. Transfers still require the owner's (custodial) signature.*
 21. **How is the 110% price cap enforced?**  
-    *In `TicketLedgerNFT.sol` via `validateResalePrice`: `attemptedPrice <= (originalPrice * 110) / 100`.*
+    *In `TicketLedgerNFT.sol`, `transferWithAuthorization`: `if (price > t.resalePriceCap) revert ResalePriceAboveCap(price, cap)`, with the cap stored at mint as 110% of face value.*
 22. **What is an ABI?**  
     *Application Binary Interface: the JSON specification that allows external programs (Ethers.js) to interact with compiled Solidity smart contracts.*
 23. **What is Ethers.js?**  
     *A JavaScript library used in our Node API to connect to EVM nodes, sign transactions, and call smart contract methods.*
-24. **How does a user connect MetaMask?**  
-    *On their Profile page, clicking "Connect MetaMask" triggers EIP-3085 (`wallet_addEthereumChain`) to automatically configure Polygon Amoy.*
+24. **Does a customer need MetaMask?**  
+    *No. Each customer has a custodial wallet managed by TicketLedger. The profile can still record a personal MetaMask address (EIP-3085 adds Polygon Amoy), but tickets are not sent to it.*
 
 ### QR Codes & Gate Scanner:
 25. **How does your QR code prevent screenshot fraud?**  
@@ -798,7 +798,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 43. **Is payment processing live or simulated?**  
     *Stripe Sandbox API is integrated for test cards (`4242...`), while JazzCash and EasyPaisa use simulated sandboxes.*
 44. **What happens if a ticket is refunded?**  
-    *The smart contract executes `invalidateTicket(tokenId, reason)`, permanently disabling entry at the gate.*
+    *The ticket is cancelled in the database at once (the gate refuses it), and a queued job calls `invalidateTicket(tokenId, reason)` on-chain; after that the token cannot be transferred and the gate's chain check returns RED.*
 45. **What is an account freeze?**  
     *An administrative action in `adminService.js` that updates `User.status` to `SUSPENDED` and revokes all active refresh tokens.*
 46. **How are venue seat maps created?**  
@@ -817,9 +817,9 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 ## 35. 20 Difficult Examiner-Level Questions
 
 1. **"If the blockchain is decentralized, why does your backend hold the deployer private key?"**  
-   *Answer:* In our Web2.5 hybrid model, the backend acts as a Gas Relayer to achieve mass adoption. However, web3 power users can connect their own MetaMask to hold direct self-custody of the minted token.
+   *Answer:* It doesn't: the owner (deployer) key stays off the API server. The API holds a relayer key that can mint and submit transactions, and the customers' custodial keys (encrypted). The contract will not move a ticket without the current owner's EIP-712 signature, so the relayer alone cannot reassign tickets.*
 2. **"Can an organizer bypass the 110% resale cap in the database?"**  
-   *Answer:* No. Even if an attacker manually updates the PostgreSQL database, the Solidity contract method `validateResalePrice` mathematically rejects prices above 110%, making unauthorized secondary trades invalid on-chain.
+   *Answer:* Not on-chain. The contract checks every transfer's price against the cap stored at mint and rejects anything above 110%, and the standard ERC-721 transfer functions are disabled. (A database-only change would not move the NFT, and the gate's chain check would show the owner mismatch.)*
 3. **"What happens if there is clock drift between the client phone and the gate scanner?"**  
    *Answer:* The validation algorithm checks a $\pm 1$ time-step window (providing a 60-second grace window), accommodating reasonable device clock variances.
 4. **"Why not store the QR code directly on IPFS?"**  
@@ -831,7 +831,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 7. **"What prevents an attacker from forging the dynamic QR signature?"**  
    *Answer:* The signature is computed using HMAC-SHA256 with a 256-bit server-side secret (`QR_HMAC_SECRET`) that is never exposed to the client.
 8. **"How does the system ensure ACID transactions across PostgreSQL and the Blockchain?"**  
-   *Answer:* PostgreSQL acts as the primary transaction boundary. The on-chain mint is triggered post-confirmation. If the RPC fails, a retry queue handles the on-chain mint while the database guarantees seat ownership.
+   *Answer:* They are not one transaction. Mints happen after payment, from a retry queue. For transfers the chain moves first, the owner is read back, then the database commits; if the process dies in between, `reconcileTransfers` finishes the database from the on-chain owner.*
 9. **"Why did you use Redis `SET NX` instead of PostgreSQL `SELECT FOR UPDATE`?"**  
    *Answer:* `SELECT FOR UPDATE` holds database connections and locks row tables in disk-backed storage, which degrades under thousands of concurrent requests. Redis operates in-memory at sub-millisecond latency.
 10. **"Could an organizer publish an event and then secretly change seat prices?"**  
@@ -888,7 +888,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 
 | Viva Topic | File Path | Function / Line | What to Point at on Screen |
 | :--- | :--- | :--- | :--- |
-| **Anti-Scalping 110% Cap** | [`contracts/contracts/TicketLedgerNFT.sol`](file:///D:/ticket-ledger/contracts/contracts/TicketLedgerNFT.sol) | `validateResalePrice` (Line 181) | Show `attemptedPrice <= ticket.resalePriceCap;` |
+| **Anti-Scalping 110% Cap** | [`contracts/contracts/TicketLedgerNFT.sol`](file:///D:/ticket-ledger/contracts/contracts/TicketLedgerNFT.sol) | `transferWithAuthorization` | Show `if (price > t.resalePriceCap) revert ResalePriceAboveCap(...)` and the disabled `approve` / `_update` paths |
 | **Seat Collision Prevention** | [`contracts/contracts/TicketLedgerNFT.sol`](file:///D:/ticket-ledger/contracts/contracts/TicketLedgerNFT.sol) | `mintTicket` (Line 94) | Show `require(seatToTokenId[seatKey] == 0);` |
 | **Atomic Redis Seat Lock** | [`apps/api/src/config/redis.js`](file:///D:/ticket-ledger/apps/api/src/config/redis.js) | `acquireSeatLock` (Line 48) | Show `redis.set(lockKey, userId, 'NX', 'EX', ttlSeconds);` |
 | **Auto-Minting on Booking**| [`apps/api/src/controllers/bookingController.js`](file:///D:/ticket-ledger/apps/api/src/controllers/bookingController.js) | `confirmBooking` (Line 497) | Show `nftService.batchMintOrderTickets(updatedOrder.id);` |
@@ -896,7 +896,7 @@ The ML microservice is built with **Python 3 and FastAPI**, providing 3 distinct
 | **Bot Detection Enforcement**| [`apps/api/src/controllers/bookingController.js`](file:///D:/ticket-ledger/apps/api/src/controllers/bookingController.js) | `initiateBooking` (Line 63) | Show `mlService.checkFraudRisk` check blocking critical bots |
 | **ML Fraud Model Training** | [`apps/ml-service/scripts/train_fraud_model.py`](file:///D:/ticket-ledger/apps/ml-service/scripts/train_fraud_model.py) | `train_fraud` (Line 74) | Show `CalibratedClassifierCV(RandomForestClassifier)` pipeline |
 | **Demand Forecasting Model**| [`apps/ml-service/scripts/train_demand_model.py`](file:///D:/ticket-ledger/apps/ml-service/scripts/train_demand_model.py) | `train_demand` (Line 27) | Show `GradientBoostingRegressor` fitting pipeline |
-| **MetaMask Auto-Switching** | [`apps/web/src/pages/Profile.jsx`](file:///D:/ticket-ledger/apps/web/src/pages/Profile.jsx) | `switchToPolygonAmoy` (Line 261) | Show `wallet_addEthereumChain` with Polygon Amoy parameters |
+| **Public verification** | [`apps/web/src/pages/VerifyTicket.jsx`](file:///D:/ticket-ledger/apps/web/src/pages/VerifyTicket.jsx) | `/verify-ticket/:tokenId` | Owner, flags, cap and event history read from the contract |
 | **Gate Check-In Validation** | [`apps/api/src/controllers/checkInController.js`](file:///D:/ticket-ledger/apps/api/src/controllers/checkInController.js) | `processScan` (Line 22) | Show HMAC signature verification and atomic `SCANNED` update |
 
 ---

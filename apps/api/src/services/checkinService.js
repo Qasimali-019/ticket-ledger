@@ -1,7 +1,9 @@
+import nftService from './nftService.js';
+import { queueNftSync } from './nftSyncService.js';
 import prisma from '../config/prisma.js';
 import { entryRefusal, eventTiming } from './eventTiming.js';
 import { getIO } from '../config/socket.js';
-import { verifyPass, normaliseManualCode, looksLikeManualCode, ensureManualCodes, getPublicKey } from './qrPassService.js';
+import { verifyPass, normaliseManualCode, looksLikeManualCode, ensureManualCodes, getPublicKey, tokenRefOf } from './qrPassService.js';
 import { announceConflicts, classifyConflict, conflictReason, recordConflict } from './scanConflictService.js';
 
 /**
@@ -94,6 +96,9 @@ export async function evaluate(raw, eventId, { direction = 'ENTRY', gate = null,
     ticket = await db.ticket.findUnique({ where: { id: pass.ticketId }, include: ticketInclude });
     if (!ticket || ticket.eventId !== pass.eventId) return { result: 'RED', code: 'NOT_FOUND', reason: 'Invalid ticket (not found)' };
     qrVersion = pass.qrVersion;
+    // A TL2 pass names the NFT it was issued with: a different token than the ticket's is refused ('0' = issued
+    // before the NFT was minted, still valid)
+    if (pass.tokenRef && pass.tokenRef !== '0' && pass.tokenRef !== tokenRefOf(ticket)) return { result: 'RED', code: 'TOKEN_MISMATCH', reason: 'QR names a different NFT than this ticket', ticket };
   }
 
   // 3. Right event
@@ -173,6 +178,8 @@ async function logScan({ verdict, eventId, staffId, deviceId, gate, gateId, dire
       result: verdict.result,
       reason: verdict.reason,
       offline,
+      chainStatus: offline ? 'OFFLINE' : verdict.chain ? (verdict.chain.block ? verdict.chain.code : verdict.chain.status) : null,
+      chainDetail: offline ? 'Scanned offline: Ed25519 signature only, no blockchain check' : verdict.chain?.reason?.slice(0, 300) || null,
       conflict,
       exceptionId,
       scannedAt,
@@ -312,6 +319,8 @@ const response = (verdict, extra = {}) => ({
   reentry: Boolean(verdict.reentry),
   ticket: ticketView(verdict.ticket),
   firstScan: verdict.firstScan || null,
+  // Blockchain check (online entries): { status, verified, reason, tokenId?, chainId?, contractAddress? }
+  chain: verdict.chain ? { status: verdict.chain.block ? verdict.chain.code : verdict.chain.status, verified: Boolean(verdict.chain.verified), reason: verdict.chain.reason, tokenId: verdict.chain.tokenId ?? null, chainId: verdict.chain.chainId ?? null, contractAddress: verdict.chain.contractAddress ?? null } : null,
   ...extra,
 });
 
@@ -365,9 +374,24 @@ async function replay(row, extra = {}) {
 export async function scan({ code, eventId, staffId, gate, gateId, direction = 'ENTRY', deviceId, deviceRecordId = null, clientScanId = null, supervisor = false, scannedAt = new Date() }) {
   const g = await resolveGate({ eventId, gateId, gate, direction, staffId, supervisor });
   const opts = { direction, gate: g.row, gates: g.gates, at: scannedAt };
+  // Online blockchain check (scope 6.7), done before the transaction so network latency never holds row locks:
+  // a ticket the database would admit is checked on-chain (token exists, fingerprint, owner = holder's wallet,
+  // not invalidated / used). A missing, invalidated or wrongly owned token is refused; an unreachable chain or a
+  // not-yet-minted NFT leaves the database + Ed25519 decision in place, marked "blockchain not verified".
+  let chain = null;
+  if (direction === 'ENTRY') {
+    const pre = await evaluate(code, eventId, opts);
+    if (pre.result === 'GREEN' && pre.ticket) chain = await nftService.gateCheck(pre.ticket, { firstEntry: !pre.reentry }).catch(() => ({ status: 'UNVERIFIED', verified: false, reason: 'Blockchain check failed: not verified' }));
+  }
   const out = await onceForScan(deviceRecordId, clientScanId, async (tx) => {
     let verdict = await evaluate(code, eventId, opts, tx);
-    if (verdict.result === 'GREEN') verdict = await admit(verdict, { code, eventId, staffId, gate: g.gate, gateId: g.gateId, direction, at: new Date(), opts }, tx);
+    if (verdict.result === 'GREEN' && chain?.block) verdict = { result: 'RED', code: chain.code, reason: chain.reason, ticket: verdict.ticket };
+    if (verdict.result === 'GREEN') {
+      verdict = await admit(verdict, { code, eventId, staffId, gate: g.gate, gateId: g.gateId, direction, at: new Date(), opts }, tx);
+      // First admission: the NFT is marked used on-chain (queued here, sent by the relayer)
+      if (verdict.admitted && direction === 'ENTRY' && !verdict.reentry) await queueNftSync(tx, verdict.ticket, 'MARK_USED', 'gate admission');
+    }
+    if (chain) verdict.chain = chain;
     const row = await logScan({ verdict, eventId, staffId, deviceId, gate: g.gate, gateId: g.gateId, direction, offline: false, scannedAt, evidence: { clientScanId, deviceRecordId } }, tx);
     return { verdict, row };
   });

@@ -101,7 +101,8 @@ const UNAVAILABLE = 'Safepay is not available right now. You have not been charg
 // Path-only return URLs: Safepay appends "?tracker=..." to them, which must not end up inside our own parameters
 function returnUrls(orderId, context) {
   const base = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
-  const path = `${base}/payment/safepay/${context === 'cart' ? 'cart' : 'order'}/${encodeURIComponent(orderId)}`;
+  const kind = ['cart', 'resale'].includes(context) ? context : 'order';
+  const path = `${base}/payment/safepay/${kind}/${encodeURIComponent(orderId)}`;
   return { redirect: path, cancel: `${path}/cancelled` };
 }
 

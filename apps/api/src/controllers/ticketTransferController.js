@@ -3,6 +3,7 @@ import { z } from 'zod';
 import prisma from '../config/prisma.js';
 import { eventTiming, moveRefusal } from '../services/eventTiming.js';
 import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.js';
+import { acceptTransfer, cancelTransfer, declineTransfer, listTransfers, requestTransfer, TransferError } from '../services/transferService.js';
 
 const transferSchema = z.object({
   ticketId: z.string().uuid('Invalid ticket ID'),
@@ -10,179 +11,58 @@ const transferSchema = z.object({
 });
 
 /**
- * 1. Customer can transfer ticket directly to another registered user
+ * 1. Peer-to-peer transfer (scope 6.8): the holder invites a registered customer. The ticket and its NFT move only
+ * when the recipient accepts, and the database shows the new owner only after the on-chain transfer is confirmed
+ * (services/transferService.js).
  */
+const sendErr = (res, error) => {
+  if (error instanceof z.ZodError) return res.status(400).json({ success: false, message: error.errors[0]?.message });
+  if (error instanceof TransferError) return res.status(error.status).json({ success: false, code: error.code, message: error.message });
+  console.error('Transfer error:', error);
+  return res.status(500).json({ success: false, message: 'The transfer could not be completed.' });
+};
+
 export const transferTicketDirectly = async (req, res) => {
   try {
     const { ticketId, recipientEmail } = transferSchema.parse(req.body);
-    const senderId = req.user.id;
-    const normalizedEmail = recipientEmail.toLowerCase().trim();
-
-    // Check sender owns the ticket
-    const ticket = await prisma.ticket.findUnique({
-      where: { id: ticketId },
-      include: {
-        event: true,
-        seat: { include: { tier: true } },
-        resaleListings: { where: { status: 'ACTIVE' } },
-      },
-    });
-
-    if (!ticket) {
-      return res.status(404).json({ success: false, message: 'Ticket not found' });
-    }
-
-    if (ticket.userId !== senderId) {
-      return res.status(403).json({ success: false, message: 'Access denied. You do not own this ticket.' });
-    }
-
-    if (ticket.status !== 'ACTIVE') {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot transfer ticket with status '${ticket.status}'. Only active, unscanned tickets can be transferred.`,
-      });
-    }
-
-    // Only before the event starts (eventTiming.js): an ended or started event's tickets can't change hands
-    const timing = moveRefusal(ticket.event, 'transferred');
-    if (timing) return res.status(409).json({ success: false, code: 'EVENT_STARTED_OR_ENDED', message: timing });
-
-    // Lookup recipient in database
-    const recipient = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (!recipient) {
-      return res.status(404).json({
-        success: false,
-        message: `Recipient account '${recipientEmail}' is not registered on TicketLedger. Both parties must be registered users.`,
-      });
-    }
-
-    if (recipient.id === senderId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot transfer a ticket to your own account.',
-      });
-    }
-
-    const oldNonce = ticket.qrNonce;
-    const newNonce = crypto.randomUUID();
-
-    // Perform atomic ownership transfer & QR nonce regeneration
-    const transferResult = await prisma.$transaction(async (tx) => {
-      // 1. Cancel any active resale listings if present
-      if (ticket.resaleListings && ticket.resaleListings.length > 0) {
-        await tx.resaleListing.updateMany({
-          where: { ticketId: ticket.id, status: 'ACTIVE' },
-          data: { status: 'CANCELLED' },
-        });
-      }
-
-      // 2. Transfer ticket ownership & regenerate QR nonce (invalidating old QR)
-      const updated = await tx.ticket.update({
-        where: { id: ticket.id },
-        data: {
-          userId: recipient.id,
-          ownerWallet: recipient.walletAddress || ticket.ownerWallet,
-          qrNonce: newNonce,
-          qrIssuedAt: new Date(),
-          // The previous owner's QR and manual code stop working
-          qrVersion: { increment: 1 },
-          manualCode: null,
-        },
-        include: {
-          event: true,
-          seat: { include: { tier: true } },
-          user: { select: { id: true, name: true, email: true, walletAddress: true } },
-        },
-      });
-
-      // 3. Store in TicketTransferHistory table
-      const historyRecord = await tx.ticketTransferHistory.create({
-        data: {
-          ticketId: ticket.id,
-          fromUserId: senderId,
-          toUserId: recipient.id,
-          transferType: 'DIRECT_TRANSFER',
-          price: 0,
-          oldNonce,
-          newNonce,
-          txHash: ticket.txHash,
-        },
-      });
-
-      // 4. Send in-app notification to recipient
-      await tx.notification.create({
-        data: {
-          userId: recipient.id,
-          type: 'TICKET_RECEIVED',
-          title: '🎟️ You Received a Ticket!',
-          message: `${req.user.name} transferred a ticket for ${ticket.event.name} (Tier: ${ticket.seat.tier.name}, Row ${ticket.seat.row} #${ticket.seat.seatNumber}) to your account. A fresh QR code is now in your wallet!`,
-        },
-      });
-
-      // 5. Send in-app notification to sender
-      await tx.notification.create({
-        data: {
-          userId: senderId,
-          type: 'TICKET_TRANSFERRED',
-          title: '✓ Ticket Transfer Completed',
-          message: `Your ticket for ${ticket.event.name} has been transferred to ${recipient.name} (${recipient.email}). Your gate pass has been revoked.`,
-        },
-      });
-
-      // 6. Audit Log
-      await tx.auditLog.create({
-        data: {
-          userId: senderId,
-          action: 'TICKET_TRANSFERRED_DIRECTLY',
-          targetType: 'Ticket',
-          targetId: ticket.id,
-          details: {
-            fromUserId: senderId,
-            toUserId: recipient.id,
-            recipientEmail,
-            oldNonce,
-            newNonce,
-          },
-        },
-      });
-
-      return { updated, historyRecord };
-    });
-
-    // Module 13: Track ticket_transferred
-    behaviorService.trackBehavior({
-      req,
-      userId: senderId,
-      action: BEHAVIOR_ACTIONS.TICKET_TRANSFERRED,
-      eventId: ticket.eventId,
-      metadata: {
-        ticketId: ticket.id,
-        recipientEmail: recipient.email,
-        recipientId: recipient.id,
-      },
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: `Ticket successfully transferred to ${recipient.name} (${recipient.email})! Gate pass QR has been refreshed for the new owner.`,
-      data: {
-        ticketId: transferResult.updated.id,
-        newOwner: {
-          id: recipient.id,
-          name: recipient.name,
-          email: recipient.email,
-        },
-        oldNonceInvalidated: oldNonce,
-        newNonceIssued: newNonce,
-        historyId: transferResult.historyRecord.id,
-      },
-    });
+    const out = await requestTransfer(req.user, { ticketId, recipientEmail });
+    behaviorService.trackBehavior({ req, userId: req.user.id, action: BEHAVIOR_ACTIONS.TICKET_TRANSFERRED, metadata: { ticketId, requestId: out.id, stage: 'requested' } });
+    return res.status(201).json({ success: true, message: `Transfer sent to ${out.recipient.name} (${out.recipient.email}). The ticket stays yours until they accept.`, data: out });
   } catch (error) {
-    console.error('Error transferring ticket:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return sendErr(res, error);
+  }
+};
+
+export const listMyTransferRequests = async (req, res) => {
+  try {
+    return res.json({ success: true, data: await listTransfers(req.user) });
+  } catch (error) {
+    return sendErr(res, error);
+  }
+};
+
+export const acceptTransferRequest = async (req, res) => {
+  try {
+    const out = await acceptTransfer(req.user, req.params.id);
+    return res.json({ success: true, message: out.onChain ? 'Ticket received. Its NFT is now in your wallet and you have a new QR.' : 'Ticket received. You have a new QR.', data: out });
+  } catch (error) {
+    return sendErr(res, error);
+  }
+};
+
+export const declineTransferRequest = async (req, res) => {
+  try {
+    return res.json({ success: true, message: 'Transfer declined.', data: await declineTransfer(req.user, req.params.id) });
+  } catch (error) {
+    return sendErr(res, error);
+  }
+};
+
+export const cancelTransferRequest = async (req, res) => {
+  try {
+    return res.json({ success: true, message: 'Transfer cancelled.', data: await cancelTransfer(req.user, req.params.id) });
+  } catch (error) {
+    return sendErr(res, error);
   }
 };
 

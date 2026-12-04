@@ -4,6 +4,8 @@ import crypto from 'crypto';
 import prisma from '../config/prisma.js';
 import { moveRefusal } from '../services/eventTiming.js';
 import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.js';
+import { confirmPurchase, myPurchases, ResaleError, startPurchase } from '../services/resaleService.js';
+import { closeOffers, declineOffer, myOffers, offerNext } from '../services/waitlistService.js';
 
 // Schemas
 const listTicketSchema = z.object({
@@ -84,7 +86,7 @@ export const listTicketForResale = async (req, res) => {
     if (resalePrice > maxResalePrice) {
       return res.status(400).json({
         success: false,
-        message: `Anti-scalping violation: Maximum allowed resale price is Rs. ${maxResalePrice.toLocaleString()} (110% of original price Rs. ${originalPrice.toLocaleString()}). Predatory markups are blocked on-chain.`,
+        message: `Anti-scalping violation: Maximum allowed resale price is Rs. ${maxResalePrice.toLocaleString()} (110% of original price Rs. ${originalPrice.toLocaleString()}). The blockchain contract also rejects any resale above this cap.`,
         data: {
           originalPrice,
           maxResalePrice,
@@ -181,9 +183,11 @@ export const listTicketForResale = async (req, res) => {
       },
     });
 
+    // Waitlisted customers get first access, one at a time (services/waitlistService.js)
+    await offerNext(listing.id).catch((e) => console.warn('[waitlist] offer failed:', e.message));
     return res.status(201).json({
       success: true,
-      message: `Ticket successfully listed on secondary marketplace for Rs. ${resalePrice.toLocaleString()} (Compliant with 110% Anti-Scalping Rule).`,
+      message: `Ticket listed for Rs. ${resalePrice.toLocaleString()}, within the 110% cap. Waitlisted fans get first access.`,
       data: { listing },
     });
   } catch (error) {
@@ -222,10 +226,14 @@ export const cancelResaleListing = async (req, res) => {
       });
     }
 
+    // Not while a buyer is paying for it
+    const buying = await prisma.resalePurchase.findFirst({ where: { listingId, status: { in: ['PENDING_PAYMENT', 'PAID', 'TRANSFERRING'] } }, select: { id: true } });
+    if (buying) return res.status(409).json({ success: false, code: 'PURCHASE_IN_PROGRESS', message: 'A buyer is paying for this ticket right now, so the listing cannot be cancelled now.' });
     const updated = await prisma.resaleListing.update({
       where: { id: listingId },
       data: { status: 'CANCELLED' },
     });
+    await closeOffers(listingId);
 
     await prisma.notification.create({
       data: {
@@ -361,7 +369,7 @@ export const getMarketListings = async (req, res) => {
       success: true,
       data: {
         totalActiveListings: formatted.length,
-        antiScalpingPolicy: 'All resale tickets are price-capped at max 110% of primary cost on-chain',
+        antiScalpingPolicy: 'Resale prices are capped at 110% of face value: checked when listing, and enforced by the TicketLedgerNFT contract on every on-chain resale transfer',
         listings: formatted,
       },
     });
@@ -403,168 +411,59 @@ export const getMyListings = async (req, res) => {
 /**
  * 5. Purchase a secondary market resale ticket
  */
+const resaleErr = (res, error) => {
+  // retryable: the gateway is still processing; the Safepay return page checks again (pages/SafepayReturn.jsx)
+  if (error instanceof ResaleError) return res.status(error.status).json({ success: error.status === 202, code: error.code, message: error.message, retryable: error.status === 503 });
+  console.error('Resale error:', error);
+  return res.status(500).json({ success: false, message: 'The resale purchase could not be completed.' });
+};
+
+/**
+ * 4. Buy a resale ticket (scope 6.8): waitlist priority, one buyer at a time, paid through Safepay. Returns the
+ * gateway checkout; the ticket moves only after the server verified the payment (POST /purchases/:id/confirm).
+ */
 export const buyResaleTicket = async (req, res) => {
   try {
-    const { listingId } = req.params;
-    const buyerId = req.user.id;
-    // FAIL-CLOSED: resale has no provider payment flow yet, so a ticket may only change hands through the
-    // development test checkout. Wherever real payments are required (production, Stripe live mode, test
-    // checkout off) a resale purchase is refused instead of transferring a ticket nobody paid for.
-    if (!testCheckoutAllowed()) {
-      return res.status(503).json({ success: false, code: 'RESALE_PAYMENTS_UNAVAILABLE', message: 'Buying resale tickets is not available yet.' });
-    }
-    const method = req.body?.paymentMethod ?? 'TEST_INSTANT';
-    if (!['TEST_INSTANT', 'MOCK'].includes(method)) {
-      return res.status(400).json({ success: false, code: 'PAYMENT_METHOD_UNAVAILABLE', message: 'Only the test checkout is available for resale tickets.' });
-    }
-
-    // Fetch listing with ticket
-    const listing = await prisma.resaleListing.findUnique({
-      where: { id: listingId },
-      include: {
-        seller: true,
-        ticket: {
-          include: {
-            event: true,
-            seat: { include: { tier: true } },
-          },
-        },
-      },
-    });
-
-    if (!listing) {
-      return res.status(404).json({ success: false, message: 'Resale listing not found' });
-    }
-
-    if (listing.status !== 'ACTIVE') {
-      return res.status(400).json({
-        success: false,
-        message: 'This resale listing is no longer active (already sold or cancelled).',
-      });
-    }
-
-    // The event moved, was postponed or cancelled since the listing went up
-    const ev = listing.ticket.event;
-    if (ev.status !== 'PUBLISHED' || ev.postponedAt || listing.ticket.status !== 'ACTIVE') {
-      return res.status(409).json({ success: false, message: 'This event is no longer on sale, so this ticket can’t be bought.' });
-    }
-    const timing = moveRefusal(ev, 'bought on resale');
-    if (timing) return res.status(409).json({ success: false, code: 'EVENT_STARTED_OR_ENDED', message: timing });
-
-    // Buyer cannot buy their own ticket
-    if (listing.sellerId === buyerId) {
-      return res.status(400).json({
-        success: false,
-        message: 'You cannot purchase your own resale listing.',
-      });
-    }
-
-    const oldNonce = listing.ticket.qrNonce;
-    const newNonce = crypto.randomUUID();
-
-    // Execute atomic secondary ownership transfer
-    const updatedTicket = await prisma.$transaction(async (tx) => {
-      // 1. Mark listing as SOLD
-      await tx.resaleListing.update({
-        where: { id: listingId },
-        data: {
-          status: 'SOLD',
-          buyerId,
-        },
-      });
-
-      // 2. Transfer Ticket ownership, reset dynamic QR nonce (revokes seller's gate access!)
-      const transferred = await tx.ticket.update({
-        where: { id: listing.ticketId },
-        data: {
-          userId: buyerId,
-          ownerWallet: req.user.walletAddress || listing.ticket.ownerWallet,
-          status: 'ACTIVE',
-          // Generate new QR nonce so old seller's screenshot/QR pass is destroyed
-          qrNonce: newNonce,
-          qrIssuedAt: new Date(),
-          // The previous owner's QR and manual code stop working
-          qrVersion: { increment: 1 },
-          manualCode: null,
-        },
-        include: {
-          event: true,
-          seat: { include: { tier: true } },
-        },
-      });
-
-      // 3. Record in TicketTransferHistory table
-      await tx.ticketTransferHistory.create({
-        data: {
-          ticketId: listing.ticketId,
-          fromUserId: listing.sellerId,
-          toUserId: buyerId,
-          transferType: 'P2P_RESALE',
-          price: listing.resalePrice,
-          oldNonce,
-          newNonce,
-          txHash: listing.ticket.txHash,
-        },
-      });
-
-      // 3. Notify Seller
-      await tx.notification.create({
-        data: {
-          userId: listing.sellerId,
-          type: 'RESALE_TICKET_SOLD',
-          title: '💰 Ticket Sold on Secondary Market!',
-          message: `Your ticket for ${listing.ticket.event.name} (Section ${listing.ticket.seat.section} Row ${listing.ticket.seat.row} Seat ${listing.ticket.seat.seatNumber}) was purchased for Rs. ${Number(listing.resalePrice).toLocaleString()}. Funds have been credited.`,
-        },
-      });
-
-      // 4. Notify Buyer
-      await tx.notification.create({
-        data: {
-          userId: buyerId,
-          type: 'RESALE_TICKET_PURCHASED',
-          title: '🎟️ Verified Resale Ticket Acquired!',
-          message: `You successfully purchased a verified pass for ${listing.ticket.event.name} (Section ${listing.ticket.seat.section} Row ${listing.ticket.seat.row} Seat ${listing.ticket.seat.seatNumber}) at the regulated price of Rs. ${Number(listing.resalePrice).toLocaleString()}.`,
-        },
-      });
-
-      // 5. Audit Log
-      await tx.auditLog.create({
-        data: {
-          userId: buyerId,
-          action: 'RESALE_PURCHASE_COMPLETED',
-          targetType: 'Ticket',
-          targetId: listing.ticketId,
-          details: {
-            listingId,
-            sellerId: listing.sellerId,
-            buyerId,
-            originalPrice: Number(listing.originalPrice),
-            resalePrice: Number(listing.resalePrice),
-            seatId: listing.ticket.seatId,
-          },
-        },
-      });
-
-      return transferred;
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: 'Resale ticket purchased successfully! Ownership transferred and new dynamic QR pass issued.',
-      data: {
-        ticket: updatedTicket,
-        receipt: {
-          listingId,
-          amountPaid: Number(listing.resalePrice),
-          currency: 'PKR',
-          purchasedAt: new Date(),
-          sellerName: listing.seller.name,
-        },
-      },
-    });
+    const out = await startPurchase(req.user, req.params.listingId, { paymentMethod: req.body?.paymentMethod || 'SAFEPAY' });
+    behaviorService.trackBehavior({ req, userId: req.user.id, action: BEHAVIOR_ACTIONS.TICKET_TRANSFERRED, metadata: { listingId: req.params.listingId, purchaseId: out.purchaseId, stage: 'resale_checkout' } });
+    return res.status(201).json({ success: true, message: 'Complete the payment to receive the ticket.', data: out });
   } catch (error) {
-    console.error('Error buying resale ticket:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return resaleErr(res, error);
+  }
+};
+
+/** The server checks the payment with the gateway, then moves the ticket and its NFT. */
+export const confirmResalePurchase = async (req, res) => {
+  try {
+    const out = await confirmPurchase(req.params.purchaseId, req.user.id);
+    return res.json({ success: true, message: out.onChain ? 'Payment confirmed. The ticket and its NFT are now yours.' : 'Payment confirmed. The ticket is now yours.', data: out });
+  } catch (error) {
+    return resaleErr(res, error);
+  }
+};
+
+export const getMyResalePurchases = async (req, res) => {
+  try {
+    return res.json({ success: true, data: { purchases: await myPurchases(req.user.id) } });
+  } catch (error) {
+    return resaleErr(res, error);
+  }
+};
+
+export const getMyWaitlistOffers = async (req, res) => {
+  try {
+    return res.json({ success: true, data: { offers: await myOffers(req.user.id) } });
+  } catch (error) {
+    return resaleErr(res, error);
+  }
+};
+
+export const declineWaitlistOffer = async (req, res) => {
+  try {
+    const out = await declineOffer(req.user.id, req.params.offerId);
+    return res.json({ success: true, message: out.declined ? 'Passed to the next person on the waitlist.' : 'This offer is no longer open.', data: out });
+  } catch (error) {
+    return resaleErr(res, error);
   }
 };
 
@@ -589,6 +488,7 @@ export const relistResaleListing = async (req, res) => {
       return res.status(400).json({ success: false, message: `Choose a price up to Rs. ${Number(listing.maxResalePrice).toLocaleString()} (110% of face value).` });
     }
     const updated = await prisma.resaleListing.update({ where: { id: listing.id }, data: { status: 'ACTIVE', resalePrice: price } });
+    await offerNext(listing.id).catch(() => {});
     return res.json({ success: true, message: 'Your ticket is listed again with the new date.', data: { listing: updated } });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

@@ -48,19 +48,27 @@ export function entryState(ticket, order, event = ticket.event || order?.event, 
   return { status, valid: status === 'VALID', label };
 }
 
+const NETWORK_NAMES = { 80002: 'Polygon Amoy testnet', 137: 'Polygon mainnet', 31337: 'Local Hardhat chain' };
+const EXPLORERS = { 80002: 'https://amoy.polygonscan.com', 137: 'https://polygonscan.com' };
+
 export function nftState(ticket) {
   let status;
   if (ticket.mintStatus === 'WAIVED') status = 'WAIVED';
   else if (ticket.mintStatus === 'FAILED') status = 'FAILED';
   else if (ticket.mintStatus !== 'MINTED') status = 'PENDING';
   else if (ticket.mintSimulated === true) status = 'SIMULATED';
+  // Confirmed on-chain invalidation (refund / cancellation): only a mined transaction sets this
+  else if (ticket.nftInvalidatedAt) status = 'INVALIDATED';
   else if (ticket.nftVerifiedAt) status = 'VERIFIED';
   else status = 'RECORDED';
+  const chainId = ticket.mintedChainId || ticket.nftVerifiedChainId || null;
+  const onChain = ['VERIFIED', 'RECORDED', 'INVALIDATED'].includes(status) && ticket.mintSimulated === false && ticket.tokenId != null && ticket.contractAddress && chainId;
   const label = {
     PENDING: 'NFT pending',
     FAILED: 'NFT issuance delayed',
     WAIVED: 'No NFT (ticket still valid)',
     SIMULATED: 'NFT simulated (not on-chain)',
+    INVALIDATED: 'NFT invalidated on-chain',
     RECORDED: 'NFT recorded, not verified',
     VERIFIED: 'NFT verified',
   }[status];
@@ -72,6 +80,22 @@ export function nftState(ticket) {
     verifiedOwner: ticket.nftVerifiedOwner || null,
     attempts: ticket.mintAttempts || 0,
     nextAttemptAt: status === 'PENDING' ? ticket.mintNextAttemptAt || null : null,
+    // Where to check it independently. A simulated record never gets a chain, explorer or "verify" link.
+    onChain: onChain ? {
+      contractAddress: ticket.contractAddress,
+      chainId,
+      network: NETWORK_NAMES[chainId] || `Chain ${chainId}`,
+      mintTxHash: ticket.txHash || null,
+      explorerUrl: EXPLORERS[chainId] && ticket.txHash ? `${EXPLORERS[chainId]}/tx/${ticket.txHash}` : null,
+      tokenUrl: EXPLORERS[chainId] ? `${EXPLORERS[chainId]}/token/${ticket.contractAddress}?a=${ticket.tokenId}` : null,
+      verifyPath: `/verify-ticket/${ticket.tokenId}`,
+      usedAt: ticket.nftUsedAt || null,
+      usedTxHash: ticket.nftUsedTxHash || null,
+      invalidatedAt: ticket.nftInvalidatedAt || null,
+      invalidateReason: ticket.nftInvalidateReason || null,
+      invalidateTxHash: ticket.nftInvalidateTxHash || null,
+    } : null,
+    simulated: status === 'SIMULATED',
   };
 }
 

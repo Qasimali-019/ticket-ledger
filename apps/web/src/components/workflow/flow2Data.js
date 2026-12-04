@@ -148,7 +148,7 @@ export function buildWorkflowData() {
         S('Customer', 'Open wallet', 'GET /api/tickets/wallet', 'DigitalWallet lists the customer’s tickets, active first.'),
         S('API', 'Load paid tickets', 'Order SUCCESSFUL only', 'Placeholder tickets of an unfinished checkout are not shown.'),
         S('API', 'Mint if missing', 'Lazy NFT mint', 'A ticket without token data is minted (or simulated) on the way.'),
-        S('API', 'Sign pass', 'Ed25519 · TL1 code + manual code', 'passFor signs ticket, event and QR version; it is generated on demand and never stored.'),
+        S('API', 'Sign pass', 'Ed25519 · TL2 code + manual code', 'passFor signs ticket, event, QR version and the NFT token reference; it is generated on demand and never stored.'),
         S('Browser', 'Show QR pass', 'QR image · PDF download', 'The pass greys out live when it is scanned at the gate.'),
         S('Customer', 'Present at gate', 'Screen or PDF', 'The QR (or the TL-XXXX-XXXX code) is scanned by gate staff.'),
       ],
@@ -170,11 +170,11 @@ export function buildWorkflowData() {
     {
       id: 'transfer', group: 'Events & tickets', label: 'Ticket transfer', basis: BASIS,
       steps: [
-        S('Owner', 'Enter recipient e-mail', 'POST /api/tickets/transfer', 'The owner sends a ticket from the wallet.'),
-        S('API', 'Check ticket & recipient', 'Owned, active, registered recipient', 'The ticket must be the sender’s, ACTIVE and unscanned; the recipient must have an account and cannot be the sender.'),
-        S('Database', 'Move ownership', 'qrVersion + 1 · listing cancelled', 'Any active resale listing is cancelled, the old QR stops working at once, and a transfer-history row is written.'),
-        S('API', 'Notify both', 'Notifications + e-mail', 'Sender and recipient are notified.'),
-        S('Recipient', 'Ticket in wallet', 'New QR pass', 'The recipient’s wallet shows the ticket with a new pass.'),
+        S('Owner', 'Invite recipient', 'POST /api/tickets/transfer', 'The owner sends a transfer invitation (48 h); the ticket stays theirs until it is accepted.'),
+        S('Recipient', 'Accept', 'POST /api/tickets/transfers/:id/accept', 'The recipient accepts (or declines) in their wallet.'),
+        S('Blockchain', 'Owner-signed transfer', 'EIP-712 · relayer submits', 'The sender’s custodial key signs; the contract moves the NFT; the API reads the new owner back.'),
+        S('Database', 'Move ownership', 'qrVersion + 1 · history with tx hash', 'Only after the chain confirms: the old QR stops working, a history row records the transaction.'),
+        S('Recipient', 'Ticket in wallet', 'New QR pass', 'The recipient’s wallet shows the ticket, its NFT and a new pass.'),
       ],
     },
     {
@@ -182,9 +182,10 @@ export function buildWorkflowData() {
       steps: [
         S('Owner', 'List ticket', 'Price ≤ 110% of face value', 'The wallet or My NFTs page sends POST /api/resale/list.'),
         S('API', 'Check price & ticket', '110% cap', 'Prices above 110% of the original price, or tickets that cannot be sold, are rejected.'),
-        S('Database', 'Listing ACTIVE', 'Waitlist notified', 'Customers on the event waitlist are told a ticket is available.'),
+        S('Database', 'Listing ACTIVE', 'Waitlist first', 'Waitlisted customers get it one at a time for a limited window; decline or expiry passes it on.'),
         S('Buyer', 'Browse marketplace', 'Search, city, max price', 'ResaleMarketplace lists active listings.'),
-        S('Buyer', 'Buy ticket', 'POST /api/resale/buy/:id', 'No payment is taken at this stage (the purchase is simulated).'),
+        S('Buyer', 'Pay with Safepay', 'POST /api/resale/buy/:id', 'Hosted Safepay checkout; the server verifies the payment before anything moves.'),
+        S('Blockchain', 'Transfer at paid price', '≤ 110% enforced by the contract', 'The NFT moves with the seller’s signature; the contract rejects any price above the cap.'),
         S('Database', 'Transfer to buyer', 'qrVersion + 1 · listing SOLD', 'The seller’s QR stops working and the buyer gets a new pass.'),
         S('API', 'Notify seller & buyer', 'Notifications + e-mail', 'Both parties are notified of the sale.'),
       ],

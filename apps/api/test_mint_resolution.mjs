@@ -14,6 +14,7 @@ import { fakeChain } from './test-support/fakeChain.mjs';
 
 delete process.env.NFT_MINTER_PRIVATE_KEY;
 const { default: prisma } = await import('./src/config/prisma.js');
+const { walletAddressFor } = await import('./src/services/walletService.js');
 const { default: nftService, NFTService, ResolutionError, ticketFingerprint, seatKeyOf } = await import('./src/services/nftService.js');
 const { ticketStates } = await import('./src/services/ticketStatus.js');
 const { readChainConfig, checkOnChain } = await import('./src/config/chain.js');
@@ -87,12 +88,12 @@ test('Security configuration', async (t) => {
       assert.match(c.problems.join(' '), /no longer read/);
     }));
 
-  await t.test('made-up contract / custodian addresses (bad checksum) disable live mode', () =>
-    withEnv({ NFT_MINTER_PRIVATE_KEY: ethers.Wallet.createRandom().privateKey, NFT_CHAIN_ID: '80002', NODE_ENV: 'development', TICKET_NFT_CONTRACT_ADDRESS: '0x9a8F463F83C1c513dBd743aEb2F30113D1a30F21', PLATFORM_CUSTODIAN_WALLET: '0x71C8366420A094715FE4245b0a3A7e3848EaF220' }, () => {
+  await t.test('made-up contract address (bad checksum) or a weak wallet key disable live mode', () =>
+    withEnv({ NFT_MINTER_PRIVATE_KEY: ethers.Wallet.createRandom().privateKey, NFT_CHAIN_ID: '80002', NODE_ENV: 'development', TICKET_NFT_CONTRACT_ADDRESS: '0x9a8F463F83C1c513dBd743aEb2F30113D1a30F21', WALLET_ENCRYPTION_KEY: 'too-short' }, () => {
       const c = readChainConfig();
       assert.equal(c.mode, 'disabled');
       assert.match(c.problems.join(' '), /TICKET_NFT_CONTRACT_ADDRESS/);
-      assert.match(c.problems.join(' '), /PLATFORM_CUSTODIAN_WALLET/);
+      assert.match(c.problems.join(' '), /WALLET_ENCRYPTION_KEY/);
     }));
 
   await t.test('on-chain check: a minter that is the owner, or not authorized, is refused', async () => {
@@ -138,6 +139,8 @@ test('Ticket issuance: states, coordination, resolution', async (t) => {
     made.admin = await prisma.user.create({ data: { email: `${tag}_admin@example.test`, passwordHash: 'x', name: 'Res Admin', role: 'SUPER_ADMIN', status: 'ACTIVE' } });
     made.organizer = await prisma.user.create({ data: { email: `${tag}_org@example.test`, passwordHash: 'x', name: 'Res Org', role: 'ORGANIZER', status: 'ACTIVE' } });
     made.customer = await prisma.user.create({ data: { email: `${tag}_fan@example.test`, passwordHash: 'x', name: 'Res Fan', status: 'ACTIVE', walletAddress: ethers.Wallet.createRandom().address } });
+    // NFTs go to the customer's custodial wallet (services/walletService.js), not the profile address
+    made.customer.walletAddress = await walletAddressFor(made.customer.id);
     made.company = await prisma.company.create({ data: { userId: made.organizer.id, companyName: `Res Co ${tag}`, ownerName: 'T', phone: '0', email: `${tag}_co@example.test`, city: 'Lahore', ntnCnic: '0', documentUrl: 'x', status: 'APPROVED' } });
     made.event = await prisma.event.create({ data: { companyId: made.company.id, name: `Res ${tag}`, description: 't', type: 'MUSIC_CONCERT', date: new Date(Date.now() + 30 * 864e5), time: '19:00', city: 'Lahore', venue: 'Hall', status: 'PUBLISHED' } });
     made.tier = await prisma.ticketTier.create({ data: { eventId: made.event.id, name: 'Std', price: 1000, totalQuantity: 100, availableQuantity: 0 } });
@@ -156,6 +159,7 @@ test('Ticket issuance: states, coordination, resolution', async (t) => {
     if (made.company) await prisma.company.delete({ where: { id: made.company.id } });
     for (const u of [made.admin, made.organizer, made.customer].filter(Boolean)) {
       await prisma.notification.deleteMany({ where: { userId: u.id } });
+      await prisma.custodialWallet.deleteMany({ where: { userId: u.id } });
       await prisma.user.delete({ where: { id: u.id } });
     }
     await prisma.notification.deleteMany({ where: { type: { startsWith: 'ADMIN_MINT' }, message: { contains: tag } } });

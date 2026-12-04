@@ -3,7 +3,6 @@ import nftService, { mintView } from '../services/nftService.js';
 import { ticketStates } from '../services/ticketStatus.js';
 
 // Explorer links only for tokens on Amoy itself (never for simulated tokens or other chains)
-const onExplorer = (mint) => ['RECORDED', 'VERIFIED'].includes(mint.status) && nftService.status().chainId === 80002;
 import {
   createSignedQRPayload,
   generateQRDataUrl,
@@ -52,7 +51,9 @@ export const mintOrderNFTs = async (req, res) => {
       success: true,
       message: waiting
         ? `${mintResult.totalMinted} of ${order.tickets.length} NFT tickets minted; the rest will be retried automatically.`
-        : `Successfully minted ${mintResult.totalMinted} ERC721 NFT tickets on Polygon Amoy!`,
+        : nftService.isLive
+          ? `${mintResult.totalMinted} NFT ticket(s) minted on-chain.`
+          : `${mintResult.totalMinted} NFT record(s) created in ${nftService.mode} mode (not on a blockchain).`,
       data: mintResult,
     });
   } catch (error) {
@@ -135,17 +136,16 @@ export const getMyNFTTickets = async (req, res) => {
             tierName: t.seat.tier.name,
           },
           blockchain: {
-            network: 'Polygon Amoy Testnet',
-            chainId: 80002,
+            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            chainId: mint.onChain?.chainId || null,
+            simulated: mint.simulated,
+            onChain: mint.onChain,
             tokenId,
             contractAddress,
             ownerWallet,
             txHash,
-            polygonscanTxUrl: onExplorer(mint) && txHash ? `https://amoy.polygonscan.com/tx/${txHash}` : null,
-            polygonscanTokenUrl:
-              onExplorer(mint) && contractAddress && tokenId
-                ? `https://amoy.polygonscan.com/token/${contractAddress}?a=${tokenId}`
-                : null,
+            polygonscanTxUrl: mint.onChain?.explorerUrl || null,
+            polygonscanTokenUrl: mint.onChain?.tokenUrl || null,
             isMinted: mint.isMinted,
             mintStatus: mint.status,
             mintLabel: mint.label,
@@ -207,16 +207,22 @@ export const getNFTTicketById = async (req, res) => {
           resalePriceCap,
           event: ticket.event,
           seat: ticket.seat,
-          blockchain: {
-            network: 'Polygon Amoy Testnet (ChainId 80002)',
-            tokenId: ticket.tokenId,
-            contractAddress: ticket.contractAddress,
-            txHash: ticket.txHash,
-            ownerWallet: ticket.ownerWallet,
-            polygonscanUrl: ticket.txHash ? `https://amoy.polygonscan.com/tx/${ticket.txHash}` : null,
-            mintStatus: mintView(ticket).status,
-            mintLabel: mintView(ticket).label,
-          },
+          blockchain: (() => {
+            const mint = mintView(ticket);
+            return {
+              network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+              chainId: mint.onChain?.chainId || null,
+              simulated: mint.simulated,
+              onChain: mint.onChain,
+              tokenId: ticket.tokenId,
+              contractAddress: ticket.contractAddress,
+              txHash: ticket.txHash,
+              ownerWallet: ticket.ownerWallet,
+              polygonscanUrl: mint.onChain?.explorerUrl || null,
+              mintStatus: mint.status,
+              mintLabel: mint.label,
+            };
+          })(),
         },
       },
     });
@@ -276,7 +282,7 @@ export const getCustomerWallet = async (req, res) => {
     const walletTickets = await Promise.all(
       tickets.map(async (t) => {
         const { tokenId, txHash, contractAddress } = t;
-        const ownerWallet = t.ownerWallet || req.user.walletAddress;
+        const ownerWallet = t.ownerWallet || null;
         const mint = mintView(t);
 
         // Signed gate pass (TL1…) and its manual code; generated on demand, never stored
@@ -303,8 +309,12 @@ export const getCustomerWallet = async (req, res) => {
             tokenId: tokenId || null,
             txHash: txHash || null,
             contractAddress: contractAddress || null,
-            ownerWallet: ownerWallet || req.user.walletAddress || 'Platform Custodian',
-            network: 'Polygon Amoy Testnet (ChainId 80002)',
+            // The holder's custodial wallet as recorded at the last on-chain move (null until minted)
+            ownerWallet: ownerWallet || null,
+            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            chainId: mint.onChain?.chainId || null,
+            simulated: mint.simulated,
+            onChain: mint.onChain,
             isMinted: mint.isMinted,
             mintStatus: mint.status,
             mintLabel: mint.label,
@@ -312,14 +322,15 @@ export const getCustomerWallet = async (req, res) => {
             // Says "verified" only when ownership was read back from the chain
             ownershipBadge: {
               label: mint.label,
-              network: 'Polygon Amoy',
+              network: mint.onChain?.network || null,
               isOwner: mint.status === 'VERIFIED',
               wallet: mint.status === 'VERIFIED' ? t.nftVerifiedOwner : ownerWallet || null,
             },
-            polygonscanUrl: onExplorer(mint) && txHash ? `https://amoy.polygonscan.com/tx/${txHash}` : null,
+            polygonscanUrl: mint.onChain?.explorerUrl || null,
           },
           states: ticketStates(t),
           qr: {
+            tokenRef: pass.tokenRef,
             code: pass.code,
             manualCode: pass.manualCode,
             qrVersion: pass.qrVersion,
@@ -350,7 +361,8 @@ export const getCustomerWallet = async (req, res) => {
       success: true,
       data: {
         totalTickets: walletTickets.length,
-        walletAddress: req.user.walletAddress || null,
+        // The customer's custodial wallet (created with their first on-chain ticket; the key never leaves the server)
+        walletAddress: (await prisma.custodialWallet.findUnique({ where: { userId: req.user.id }, select: { address: true } }))?.address || null,
         tickets: walletTickets,
       },
     });
