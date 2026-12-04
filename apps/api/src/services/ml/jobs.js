@@ -6,8 +6,10 @@
  *
  *   scoreVisits        intent (every finished visit) + abandonment (visits that reached checkout)
  *   scoreCrowd         gate x 5-minute slots, once per event, 30 min - 26 h before it starts
- *   snapshotDemand     every event's demand inputs within an hour after its sales open
- *   snapshotAttendance every live ticket's attendance inputs ~24 h before its event
+ *   snapshotDemand     every event's demand inputs once its sales really opened (taken up to 24 h late if the API
+ *                      was down; context.captured_late_hours says how late)
+ *   snapshotAttendance every live ticket's attendance inputs 24 h before its event (or, if that moment was
+ *                      missed, at the first run before the start; context.snapshot_lead_hours)
  * Every row stores its exact inputs and, in output.context, the raw values training needs (captured_at = when
  * they were read), so training never rebuilds them from current values.
  *   sampleFraudOrders  places every scored order in a detector cell and picks the blind review sample
@@ -19,7 +21,7 @@ import { ATTENDANCE_LEAD_MS, LIVE_TICKET, MissingInput, attendanceSnapshot, dema
 import { logPredictions, snapshotsEnabled } from './shadow.js';
 import { finishedVisits, intentRule, parseVisitId, SOLD, visitFeatures, visitId, visitPrice } from './visits.js';
 import { showRate } from './attendanceBaseline.js';
-import { ABANDON_OUTCOME_WINDOW_MS, DEMAND_HOURLY_HORIZON_MS, checkoutAbandonmentLabel } from './labels.js';
+import { ABANDON_OUTCOME_WINDOW_MS, DEMAND_HOURLY_HORIZON_MS, NEVER_ON_SALE_GIVE_UP_MS, cancelledBy, checkoutAbandonmentLabel, salesOpenedAt } from './labels.js';
 import { arrivalHistory, crowdRows, entriesBySlot, parseSlotSubject, slotSubject } from './crowd.js';
 import { effectiveReview } from './fraudReview.js';
 
@@ -115,12 +117,15 @@ export async function scoreCrowd({ now = new Date() } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Demand at sales open: inputs read within an hour after sales open (organizer history as of the open)
-export async function snapshotDemand({ now = new Date(), windowMs = HOUR } = {}) {
+// Demand at sales open: inputs as of the moment sales really opened (organizer history as of the open). Only
+// events that went on sale (labels.js salesOpenedAt: never a draft or an event awaiting approval). Read within
+// 24 hours of the opening, so an API that was down at the opening still records it (the inputs are as of the
+// opening; the integrity check flags anything changed since).
+export async function snapshotDemand({ now = new Date(), windowMs = DAY } = {}) {
   const events = (await prisma.event.findMany({
     where: { cancelledAt: null, tiers: { some: {} } },
-    select: { id: true, salesOpenAt: true, publishAt: true, approvedAt: true, createdAt: true },
-  })).filter((e) => { const o = salesOpenOf(e).getTime(); return o <= now.getTime() && o > now.getTime() - windowMs; });
+    select: { id: true, status: true, cancelledAt: true, salesOpenAt: true, publishAt: true, approvedAt: true, createdAt: true },
+  })).filter((e) => { const o = salesOpenedAt(e)?.getTime(); return o != null && o <= now.getTime() && o > now.getTime() - windowMs; });
   const done = new Set((await prisma.mlPrediction.findMany({
     where: { modelName: 'demand', role: 'RULES', subjectType: 'EVENT_AT_SALES_OPEN', subjectId: { in: events.map((e) => e.id) } }, select: { subjectId: true },
   })).map((r) => r.subjectId));
@@ -128,9 +133,10 @@ export async function snapshotDemand({ now = new Date(), windowMs = HOUR } = {})
   const items = [];
   for (const e of events.filter((x) => !done.has(x.id))) {
     try {
-      const { features, context } = await demandSnapshot({ eventId: e.id, at: salesOpenOf(e) });
+      const opened = salesOpenedAt(e);
+      const { features, context } = await demandSnapshot({ eventId: e.id, at: opened });
       // Reference moment: sales open (prices and capacity must be unchanged since then)
-      items.push({ subjectType: 'EVENT_AT_SALES_OPEN', subjectId: e.id, eventId: e.id, asOf: now, windowStart: salesOpenOf(e), rule: { score: null, decision: null, output: { trigger: 'sales_open' } }, features, context: { ...context, captured_at: now.toISOString() } });
+      items.push({ subjectType: 'EVENT_AT_SALES_OPEN', subjectId: e.id, eventId: e.id, asOf: now, windowStart: opened, rule: { score: null, decision: null, output: { trigger: 'sales_open' } }, features, context: { ...context, captured_at: now.toISOString(), captured_late_hours: Math.round(((now - opened) / HOUR) * 100) / 100 } });
     } catch (err) {
       if (!(err instanceof MissingInput)) throw err;
       count(skipped, err.message);
@@ -165,11 +171,13 @@ export async function snapshotDemandHourly({ now = new Date() } = {}) {
   return { onSale: events.length, alreadyLogged: done.size, skipped, demandHourly: await logPredictions('demand_hourly', items) };
 }
 
-// Attendance ~24 h before the start: every live ticket of events starting 22-24 h from now
+// Attendance 24 h before the start: every live ticket of events starting within the next 24 h that have no
+// snapshot yet. Normally that is the first run after the 24-hour mark; if the API was down then, the next run
+// before the start still records it (context.snapshot_lead_hours says how long before the start it was taken).
 export async function snapshotAttendance({ now = new Date() } = {}) {
   const events = (await prisma.event.findMany({
     where: { cancelledAt: null }, select: { id: true, type: true, city: true, date: true, time: true, startsAt: true },
-  })).filter((e) => { const s = startOf(e).getTime() - ATTENDANCE_LEAD_MS; return s <= now.getTime() && s > now.getTime() - 2 * HOUR; });
+  })).filter((e) => { const s = startOf(e).getTime(); return s - ATTENDANCE_LEAD_MS <= now.getTime() && s > now.getTime(); });
   const skipped = {};
   let logged = { rules: 0, shadow: 0, skipped: 0, errors: 0 };
   for (const e of events) {
@@ -183,7 +191,7 @@ export async function snapshotAttendance({ now = new Date() } = {}) {
         items.push({
           subjectType: 'TICKET', subjectId: t.id, eventId: e.id, userId: context.holder_id, asOf: now,
           rule: { score: rate.rate / 100, decision: null, output: { basis: rate.basis } }, features,
-          context: { ...context, event_tickets_sold: tickets.length, captured_at: now.toISOString() },
+          context: { ...context, event_tickets_sold: tickets.length, captured_at: now.toISOString(), snapshot_lead_hours: Math.round(((startOf(e) - now) / HOUR) * 100) / 100 },
         });
       } catch (err) {
         if (!(err instanceof MissingInput)) throw err;
@@ -257,15 +265,40 @@ const pending = (modelName, subjectType, before, take = 500) => prisma.mlPredict
   select: { subjectId: true, eventId: true, asOf: true }, orderBy: { asOf: 'asc' }, take,
 });
 
+// Event fields the outcome rules need (labels.js salesOpenedAt / cancelledBy, endOf, startOf)
+const OUTCOME_EVENT = { id: true, status: true, cancelledAt: true, salesOpenAt: true, publishAt: true, approvedAt: true, createdAt: true, date: true, time: true, startsAt: true, endsAt: true };
+
+/*
+ * Rows that can never get a true label are closed with outcomeLabel null and the reason (data-collection audit
+ * 2026-12-05), instead of a false 0 or staying pending for ever:
+ *   - the order, event or ticket was deleted (a pending row would also hold a place at the head of the queue,
+ *     which takes the oldest rows first);
+ *   - the event was cancelled inside the outcome window (no purchase, sale, check-in or gate entry was possible);
+ *   - the ticket was refunded or cancelled before the event (not a no-show);
+ *   - the event never went on sale (demand).
+ */
 export async function attachOutcomes({ now = new Date() } = {}) {
-  const done = { intent: 0, abandonment: 0, demand: 0, attendance: 0, crowd: 0, fraud: 0 };
+  const done = { intent: 0, abandonment: 0, demand: 0, attendance: 0, crowd: 0, fraud: 0, closedWithoutLabel: 0 };
+  const events = new Map();
+  const eventOf = async (id) => {
+    if (!id) return null;
+    if (!events.has(id)) events.set(id, await prisma.event.findUnique({ where: { id }, select: OUTCOME_EVENT }));
+    return events.get(id);
+  };
+  const close = async (modelName, subjectType, subjectId, reason, extra = {}) => {
+    await setOutcome(modelName, subjectType, subjectId, null, { reason, ...extra }, now, true);
+    done.closedWithoutLabel += 1;
+  };
 
   // Intent: a paid order for that event within 7 days of the visit start
   for (const p of await pending('intent', 'VISIT', new Date(now - 7 * DAY))) {
     const v = parseVisitId(p.subjectId);
     const until = new Date(v.start.getTime() + 7 * DAY);
     const bought = await prisma.order.count({ where: { userId: v.userId, eventId: v.eventId, status: { in: SOLD }, createdAt: { gte: v.start, lte: until } } });
-    await setOutcome('intent', 'VISIT', p.subjectId, bought ? 1 : 0, { source: 'orders', window: [v.start, until] }, now);
+    const e = await eventOf(v.eventId);
+    if (!bought && !e) await close('intent', 'VISIT', p.subjectId, 'event deleted', { source: 'orders' });
+    else if (!bought && cancelledBy(e, until)) await close('intent', 'VISIT', p.subjectId, 'event cancelled within the 7-day window', { source: 'orders', window: [v.start, until] });
+    else await setOutcome('intent', 'VISIT', p.subjectId, bought ? 1 : 0, { source: 'orders', window: [v.start, until] }, now);
     done.intent += 1;
   }
 
@@ -273,18 +306,27 @@ export async function attachOutcomes({ now = new Date() } = {}) {
   for (const p of await pending('abandonment', 'VISIT', new Date(now - DAY))) {
     const v = parseVisitId(p.subjectId);
     const paid = await prisma.order.count({ where: { userId: v.userId, eventId: v.eventId, status: { in: SOLD }, createdAt: { gte: v.start, lte: p.asOf } } });
-    await setOutcome('abandonment', 'VISIT', p.subjectId, paid ? 0 : 1, { source: 'orders', window: [v.start, p.asOf] }, now);
+    const e = await eventOf(v.eventId);
+    if (!paid && !e) await close('abandonment', 'VISIT', p.subjectId, 'event deleted', { source: 'orders' });
+    else if (!paid && cancelledBy(e, p.asOf)) await close('abandonment', 'VISIT', p.subjectId, 'event cancelled during the visit', { source: 'orders', window: [v.start, p.asOf] });
+    else await setOutcome('abandonment', 'VISIT', p.subjectId, paid ? 0 : 1, { source: 'orders', window: [v.start, p.asOf] }, now);
     done.abandonment += 1;
   }
 
-  // Demand: tickets sold in the first 48 hours after sales opened (forecast views and sales-open snapshots)
+  // Demand: tickets sold in the first 48 hours after sales really opened (forecast views and sales-open snapshots)
   for (const subjectType of ['EVENT_FORECAST', 'EVENT_AT_SALES_OPEN']) {
     for (const p of await pending('demand', subjectType, now)) {
-      const e = await prisma.event.findUnique({ where: { id: p.eventId }, select: { salesOpenAt: true, publishAt: true, approvedAt: true, createdAt: true } });
-      if (!e) continue;
-      const open = salesOpenOf(e);
+      const e = await eventOf(p.eventId);
+      if (!e) { await close('demand', subjectType, p.subjectId, 'event deleted', { source: 'tickets' }); continue; }
+      const open = salesOpenedAt(e);
+      if (!open) {
+        // Not on sale (yet): wait, unless it never will be
+        if (['REJECTED', 'CANCELLED'].includes(e.status) || now - p.asOf > NEVER_ON_SALE_GIVE_UP_MS) await close('demand', subjectType, p.subjectId, 'event never went on sale', { source: 'tickets', status: e.status });
+        continue;
+      }
       const end = new Date(open.getTime() + 2 * DAY);
       if (end > now) continue;
+      if (cancelledBy(e, end)) { await close('demand', subjectType, p.subjectId, 'event cancelled within the first 48 hours', { source: 'tickets', window: [open, end] }); continue; }
       const sold = await prisma.ticket.count({ where: { eventId: p.eventId, createdAt: { gte: open, lt: end }, order: { status: { in: SOLD } } } });
       await setOutcome('demand', subjectType, p.subjectId, sold, { source: 'tickets', window: [open, end] }, now);
       done.demand += 1;
@@ -294,7 +336,7 @@ export async function attachOutcomes({ now = new Date() } = {}) {
   // Checkout abandonment (labels.js, the same definition the exporter uses)
   for (const p of await pending('checkout_abandonment', 'ORDER', new Date(now - ABANDON_OUTCOME_WINDOW_MS))) {
     const o = await prisma.order.findUnique({ where: { id: p.subjectId }, select: { status: true, createdAt: true, userId: true, eventId: true } });
-    if (!o) continue;
+    if (!o) { await close('checkout_abandonment', 'ORDER', p.subjectId, 'order deleted', { source: 'checkout end' }); continue; }
     const end = await prisma.auditLog.findFirst({ where: { action: 'CHECKOUT_ENDED', targetType: 'Order', targetId: p.subjectId }, select: { details: true } });
     const failedAttempt = await prisma.behaviorEvent.count({ where: { action: 'payment_failed', metadata: { path: ['orderId'], equals: p.subjectId } } });
     const bought = await prisma.order.count({ where: { userId: o.userId, eventId: o.eventId, id: { not: p.subjectId }, status: { in: SOLD }, createdAt: { gte: o.createdAt, lte: new Date(o.createdAt.getTime() + ABANDON_OUTCOME_WINDOW_MS) } } });
@@ -306,27 +348,30 @@ export async function attachOutcomes({ now = new Date() } = {}) {
 
   // Demand after publication: tickets sold in the 24 hours after each hourly snapshot
   for (const p of await pending('demand_hourly', 'EVENT_HOURLY', new Date(now - DEMAND_HOURLY_HORIZON_MS))) {
-    const sold = await prisma.ticket.count({ where: { eventId: p.eventId, createdAt: { gte: p.asOf, lt: new Date(p.asOf.getTime() + DEMAND_HOURLY_HORIZON_MS) }, order: { status: { in: SOLD } } } });
+    const e = await eventOf(p.eventId);
+    const horizonEnd = new Date(p.asOf.getTime() + DEMAND_HOURLY_HORIZON_MS);
+    if (!e) { await close('demand_hourly', 'EVENT_HOURLY', p.subjectId, 'event deleted', { source: 'tickets' }); continue; }
+    if (cancelledBy(e, horizonEnd)) { await close('demand_hourly', 'EVENT_HOURLY', p.subjectId, 'event cancelled within the 24-hour horizon', { source: 'tickets', horizonHours: 24 }); continue; }
+    const sold = await prisma.ticket.count({ where: { eventId: p.eventId, createdAt: { gte: p.asOf, lt: horizonEnd }, order: { status: { in: SOLD } } } });
     await setOutcome('demand_hourly', 'EVENT_HOURLY', p.subjectId, sold, { source: 'tickets', horizonHours: 24 }, now);
     done.demandHourly = (done.demandHourly || 0) + 1;
   }
 
-  // Attendance: was the ticket checked in (once the event has ended)
-  const att = await pending('attendance', 'TICKET', now, 3000);
-  const ended = new Map();
-  for (const p of att) {
-    if (!ended.has(p.eventId)) {
-      const e = await prisma.event.findUnique({ where: { id: p.eventId }, select: { date: true, time: true, startsAt: true, endsAt: true } });
-      ended.set(p.eventId, Boolean(e) && endOf(e) <= now);
-    }
-    if (!ended.get(p.eventId)) continue;
-    const t = await prisma.ticket.findUnique({ where: { id: p.subjectId }, select: { checkedInAt: true } });
-    if (!t) continue;
+  // Attendance: was the ticket checked in (once the event has ended). A refunded / cancelled ticket or a cancelled
+  // event is not a no-show: no label.
+  for (const p of await pending('attendance', 'TICKET', now, 3000)) {
+    const e = await eventOf(p.eventId);
+    if (!e) { await close('attendance', 'TICKET', p.subjectId, 'event deleted', { source: 'check-ins' }); continue; }
+    if (cancelledBy(e, now)) { await close('attendance', 'TICKET', p.subjectId, 'event cancelled', { source: 'check-ins' }); continue; }
+    if (endOf(e) > now) continue;
+    const t = await prisma.ticket.findUnique({ where: { id: p.subjectId }, select: { checkedInAt: true, status: true } });
+    if (!t) { await close('attendance', 'TICKET', p.subjectId, 'ticket deleted', { source: 'check-ins' }); continue; }
+    if (!t.checkedInAt && t.status === 'CANCELLED') { await close('attendance', 'TICKET', p.subjectId, 'ticket refunded or cancelled before the event', { source: 'check-ins' }); continue; }
     await setOutcome('attendance', 'TICKET', p.subjectId, t.checkedInAt ? 1 : 0, { source: 'check-ins' }, now);
     done.attendance = (done.attendance || 0) + 1;
   }
 
-  // Crowd: admitted first entries at that gate in that slot (a day after the event)
+  // Crowd: admitted first entries at that gate in that slot (a day after the event); none for a cancelled event
   const crowd = await pending('crowd', 'GATE_SLOT', now, 3000);
   const byEvent = new Map();
   for (const p of crowd) {
@@ -334,8 +379,12 @@ export async function attachOutcomes({ now = new Date() } = {}) {
     byEvent.get(p.eventId).push(p);
   }
   for (const [eventId, list] of byEvent) {
-    const e = await prisma.event.findUnique({ where: { id: eventId }, select: { date: true, time: true, startsAt: true } });
-    if (!e) continue;
+    const e = await eventOf(eventId);
+    const shut = !e ? 'event deleted' : cancelledBy(e, now) ? 'event cancelled' : null;
+    if (shut) {
+      for (const p of list) await close('crowd', 'GATE_SLOT', p.subjectId, shut, { source: 'check-ins' });
+      continue;
+    }
     const start = startOf(e);
     if (start.getTime() + DAY > now.getTime()) continue;
     const perGate = new Map();

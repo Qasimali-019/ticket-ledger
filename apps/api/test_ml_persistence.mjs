@@ -219,14 +219,25 @@ test('10. sampling-weighted metrics are computed from what was stored', async ()
 });
 
 test('11. a full job run is idempotent', async () => {
-  const notHourly = { modelName: { not: 'demand_hourly' } };
-  const before = await prisma.mlPrediction.count({ where: notHourly });
+  const byModel = async () => Object.fromEntries((await prisma.mlPrediction.groupBy({ by: ['modelName'], _count: true })).map((g) => [g.modelName, g._count]));
   const last = await prisma.behaviorEvent.findFirst({ orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
   await jobs.scoreVisits({ now: new Date(last.createdAt.getTime() + 2 * 3600_000), lookbackHours: 24 * 365 });
+  const before = await byModel();
   const at = new Date(startOf(globalThis.crowdEvent).getTime() - 6 * 3600_000);
   await jobs.runMlJobs({ now: at });
-  // A first run at a new hour may add only that hour's post-publication demand snapshots
-  assert.equal(await prisma.mlPrediction.count({ where: notHourly }), before);
+  // A first run at a new moment may add only snapshots that moment calls for: that hour's post-publication
+  // demand, and the attendance snapshot of an event starting within 24 h that has none yet (taken late, with its
+  // lead time, since the data-collection fixes of 2026-12-05). Everything already logged stays as it was.
+  const after = await byModel();
+  for (const [name, n] of Object.entries(after)) {
+    if (['demand_hourly', 'attendance'].includes(name)) continue;
+    assert.equal(n, before[name] ?? 0, `${name}: nothing added`);
+  }
+  if ((after.attendance ?? 0) > (before.attendance ?? 0)) {
+    const late = await prisma.mlPrediction.findFirst({ where: { modelName: 'attendance', role: 'RULES', eventId: globalThis.crowdEvent.id } });
+    const lead = late?.output?.context?.snapshot_lead_hours;
+    assert.ok(lead > 5.9 && lead <= 6, `attendance taken 6 h before the start, recorded as such (${lead})`);
+  }
   const afterFirst = await prisma.mlPrediction.count();
   await jobs.runMlJobs({ now: at });
   assert.equal(await prisma.mlPrediction.count(), afterFirst, 'the same run again adds nothing');

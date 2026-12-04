@@ -416,3 +416,44 @@ container with no external network.
 initial commit and expects the service name "TicketLedger ML Service", which an earlier commit (`6114e20`)
 renamed. It is not part of `tests/` (the suite run in Steps 4–5), so it was not reported before. It is left
 unchanged for a decision.
+
+## 15. Data-collection audit (2026-12-05)
+
+Six checks before automated retraining. Read-only queries on the development database, then fixes, each
+tested on a `*_verify` copy (`test_ml_collection_gaps.mjs`, 8 tests).
+
+| # | Check | Finding | Status |
+|---|---|---|---|
+| 1 | Features captured | Every RULES row stores its exact inputs; 11 fraud SHADOW rows were skipped for missing browser telemetry (logged as skipped, never invented) | OK |
+| 2 | Rule and ML predictions logged | RULES + SHADOW pairs for 7 models; attendance had 0 rows, because its snapshot ran only within 2 h after T-24 h and no real event has reached that moment while the API was running | Fixed (G4) |
+| 3 | Purchases recorded | Safepay orders carry `PAYMENT_SERVER_VERIFIED` and tickets; the QA event's orders come from `ml-demo-simulate.mjs` (demo accounts, excluded by the data policy) | OK |
+| 4 | Outcomes after 24 h / 48 h / 7 days | Windows correct; rows whose order, event or ticket was deleted stayed pending for ever and, as the job takes the oldest 500 first, could starve newer rows (10 such checkout rows) | Fixed (G1) |
+| 5 | Outcomes linked to predictions | Written onto both the RULES and the SHADOW row of the subject | OK |
+| 6 | Failed payments, refunds, cancellations | Checkout abandonment already handled them; other models gave false zeros (G3), and demand treated drafts as on sale (G2) | Fixed |
+
+**Fixes** (live outcome job `services/ml/jobs.js` and training exporter `services/ml/export.js`, one rule each in
+`services/ml/labels.js`):
+- **G1** a row whose order, event or ticket no longer exists is closed: `outcomeLabel` null, `outcome.reason`
+  "order deleted" / "event deleted" / "ticket deleted".
+- **G2** `salesOpenedAt(event)`: an event in DRAFT, PRELAUNCH_ANALYSIS, PENDING_APPROVAL or REJECTED (or cancelled
+  before approval) has not opened; otherwise the planned opening, never before the approval. No sales-open
+  snapshot for such events; a forecast of one waits, and is closed ("event never went on sale") when it is
+  rejected or cancelled, or after 90 days. The exporter uses the real opening for the 48-hour window.
+- **G3** `cancelledBy(event, moment)`: no label, with the reason, instead of a false 0, for intent (cancelled within
+  the 7 days, nothing bought), cart abandonment (cancelled during the visit), demand (within the first 48 hours),
+  post-publication demand (within the 24-hour horizon), attendance (cancelled event, or a ticket refunded /
+  cancelled before the event: not a no-show) and crowd (cancelled event). The exporter skips the same rows.
+- **G4** a missed snapshot is taken late: attendance at any run before the start once the event is within 24 h
+  (`context.snapshot_lead_hours`), demand at sales open up to 24 h after the opening, with the inputs as of the
+  opening (`context.captured_late_hours`; the integrity check flags anything changed since). Training can use or
+  exclude late rows by these fields.
+
+**Regression** (fresh copies with empty ML tables): `test_ml_export` 14, `test_ml_hardening_unit` 7,
+`test_ml_ops_unit` 9, `test_ml_review_blindness` 4, `test_ml_snapshot_concurrency` 9,
+`test_ml_snapshot_integrity` 12, `test_ml_step6_unit` 17, `test_ml_shadow` 23, `test_ml_step6_api` 10,
+`test_ml_shadow_e2e` 3, `test_ml_ops` 2, `test_ml_persistence` 11 (test 11 now allows the late attendance
+snapshot a first run at T-6 h correctly takes; a second run still adds nothing), `test_ml_demo_simulator` 2
+(after `ml-demo-simulate.mjs --reset` on the copy). All passing.
+
+**Operational note:** the jobs run inside the API server (every 15 minutes). While it is stopped nothing is
+snapshotted or labelled; G4 recovers snapshots missed by up to a day, and outcomes are attached at the next run.

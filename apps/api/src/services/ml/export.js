@@ -39,7 +39,7 @@ import { effectiveReview } from './fraudReview.js';
 import { accountExclusion, dataPolicy, eventExclusion } from './dataPolicy.js';
 import { liveEvidence } from '../paymentEvidence.js';
 import { INTEGRITY_VERSION } from './snapshotIntegrity.js';
-import { ABANDON_OUTCOME_WINDOW_MS, DEMAND_HOURLY_HORIZON_MS, LATE_CHECKIN_MS, REC_ATTRIBUTION_MS, REC_CLICK_WINDOW_MS, checkoutAbandonmentLabel } from './labels.js';
+import { ABANDON_OUTCOME_WINDOW_MS, DEMAND_HOURLY_HORIZON_MS, LATE_CHECKIN_MS, REC_ATTRIBUTION_MS, REC_CLICK_WINDOW_MS, checkoutAbandonmentLabel, cancelledBy, salesOpenedAt } from './labels.js';
 
 export { accountExclusion, eventExclusion };
 const HOUR = 3600_000;
@@ -276,7 +276,7 @@ async function loadContext(db, now, policy) {
   for await (const page of pages(db.event, {
     where: { createdAt: { lt: now } }, orderBy: [{ id: 'asc' }],
     select: {
-      companyId: true, type: true, city: true, date: true, time: true, startsAt: true, endsAt: true, cancelledAt: true,
+      companyId: true, type: true, city: true, date: true, time: true, startsAt: true, endsAt: true, cancelledAt: true, status: true,
       salesOpenAt: true, publishAt: true, approvedAt: true, createdAt: true,
       gates: { select: { id: true, name: true, active: true, capacityPerHour: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] },
     },
@@ -380,6 +380,8 @@ async function exportVisits(db, ctx, now, sink) {
       const mine = orders.get(key(v)) || [];
       const inWeek = mine.filter((o) => o.createdAt >= v.start && o.createdAt <= weekEnd);
       if (inWeek.some((o) => paidUnverified(ctx, o))) { t.skip('a purchase without live server-side payment evidence'); continue; }
+      // No purchase was possible after a cancellation: not a "did not buy" (labels.js cancelledBy)
+      if (!inWeek.some((o) => verifiedPaid(ctx, o)) && cancelledBy(ctx.eventById.get(v.eventId), weekEnd)) { t.skip('event cancelled within the 7-day window'); continue; }
       const f = p.features;
       let abandoned = -1;
       if (f.checkout_started) abandoned = mine.some((o) => o.createdAt >= v.start && o.createdAt <= p.asOf && verifiedPaid(ctx, o)) ? 0 : 1;
@@ -471,14 +473,17 @@ async function exportDemand(db, ctx, now, sink) {
       const list = [...(snaps.get(event.id) || [])].sort((a, b) => DEMAND_TYPES.indexOf(a.subjectType) - DEMAND_TYPES.indexOf(b.subjectType) || byTimeThenId('asOf')(a, b));
       const problems = list.map((p) => snapshotProblem(p, DEMAND_CONTEXT));
       const usable = list.filter((p, i) => !problems[i]);
+      // When sales really opened (labels.js): a draft or an event awaiting approval has sold nothing yet, and a
+      // forecast's planned opening may differ from the real one
+      const open = salesOpenedAt(event);
+      if (!open) { t.skip(list.length ? 'event never went on sale' : 'no prediction-time snapshot'); continue; }
       // A sales-open snapshot, else the latest forecast logged no later than sales open (as known then)
       const pick = usable.find((p) => p.subjectId === event.id)
-        || usable.filter((p) => p.asOf <= new Date(p.output.context.sales_open)).sort((a, b) => b.asOf - a.asOf || (a.id < b.id ? -1 : 1))[0];
+        || usable.filter((p) => p.asOf <= open).sort((a, b) => b.asOf - a.asOf || (a.id < b.id ? -1 : 1))[0];
       if (!pick) { t.skip(list.length ? problems.find(Boolean) || 'no snapshot at or before sales open' : 'no prediction-time snapshot'); continue; }
-      const c = pick.output.context;
-      const open = new Date(c.sales_open);
       const end = new Date(open.getTime() + 2 * DAY);
       if (end > now) { t.skip('first 48 hours not over yet'); continue; }
+      if (cancelledBy(event, end)) { t.skip('event cancelled within the first 48 hours'); continue; }
       if (!ctx.firstLive || open < ctx.firstLive) { t.skip('sales opened before the first server-verified live payment'); continue; }
       candidates.push({ event, pick, open, end });
     }
@@ -506,7 +511,7 @@ async function exportAttendance(db, ctx, now, sink) {
   const out = new Out('attendance_no_show', (r) => r.ticket_id, sink, ctx);
   const t = out.tally;
   for (const eventId of await snapshotEvents(db, 'attendance', 'TICKET', now)) {
-    const why = realEvent(ctx, eventId);
+    const why = realEvent(ctx, eventId) || (cancelledBy(ctx.eventById.get(eventId), now) ? 'event cancelled (no attendance to observe)' : null);
     if (why) { t.skip(why, await db.mlPrediction.count({ where: snapWhere('attendance', 'TICKET', now, { eventId }) })); continue; }
     const list = await eventSnapshots(db, 'attendance', 'TICKET', eventId, now);
     const bad = list.map((p) => snapshotProblem(p, ['ticket_price', 'event_start', 'holder_id', 'event_tickets_sold'])).find(Boolean);
@@ -551,14 +556,14 @@ async function exportCrowd(db, ctx, now, sink) {
   const has = new Set(withSnaps);
   const readiness = { snapshotted: withSnaps.length, finishedWithoutSnapshot: {} };
   for (const event of ctx.eventById.values()) {
-    if (has.has(event.id) || startOf(event).getTime() + DAY > now.getTime() || realEvent(ctx, event.id)) continue;
+    if (has.has(event.id) || startOf(event).getTime() + DAY > now.getTime() || realEvent(ctx, event.id) || cancelledBy(event, now)) continue;
     const r = crowdReadiness(event.gates);
     const reason = r.ready ? 'not scored before it started' : r.reason === 'NO_ACTIVE_GATES' ? 'no active gates' : 'gate capacity per hour missing';
     readiness.finishedWithoutSnapshot[reason] = (readiness.finishedWithoutSnapshot[reason] || 0) + 1;
     t.skip(`no snapshot: ${reason}`);
   }
   for (const eventId of withSnaps) {
-    const why = realEvent(ctx, eventId);
+    const why = realEvent(ctx, eventId) || (cancelledBy(ctx.eventById.get(eventId), now) ? 'event cancelled (no gate entries to observe)' : null);
     if (why) { t.skip(why); continue; }
     const list = await eventSnapshots(db, 'crowd', 'GATE_SLOT', eventId, now);
     const bad = list.map((p) => snapshotProblem(p, ['event_start'])).find(Boolean);
@@ -663,6 +668,7 @@ async function exportDemandHourly(db, ctx, now, sink) {
       if (bad) { t.skip(bad); continue; }
       const end = new Date(p.asOf.getTime() + DEMAND_HOURLY_HORIZON_MS);
       if (end > now) { t.skip('24-hour horizon not over yet'); continue; }
+      if (cancelledBy(ctx.eventById.get(p.eventId), end)) { t.skip('event cancelled within the 24-hour horizon'); continue; }
       if (!ctx.firstLive || p.asOf < ctx.firstLive) { t.skip('before the first server-verified live payment'); continue; }
       candidates.push({ p, end });
     }
