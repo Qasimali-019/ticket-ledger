@@ -42,7 +42,7 @@ module.exports = {
       chainId: 31337,
     },
     amoy: {
-      url: process.env.POLYGON_AMOY_RPC || "https://rpc-amoy.polygon.technology",
+      url: process.env.POLYGON_AMOY_RPC || "https://polygon-amoy-bor-rpc.publicnode.com",
       chainId: 80002,
       accounts: remoteAccounts(),
     },
