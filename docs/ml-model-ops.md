@@ -191,12 +191,13 @@ Settings: `ML_PYTHON` (default `apps/ml-service/.venv`), `ML_RETRAIN_MIN_NEW_ROW
 Exit codes: 0 ran (also "nothing to train"), 1 a step failed, 3 another run is in progress. The ML service does not
 need to be running; the database does.
 
-**Install on Windows (weekly, Sunday 03:00; a missed run starts when the PC is next on):**
+**Install on Windows (weekly, Sunday 03:00; a missed run starts when the PC is next on).** Without the two battery
+switches Windows keeps the task *Queued* while a laptop runs on battery (seen 2026-12-05):
 
 ```powershell
 $a = New-ScheduledTaskAction -Execute 'C:\Program Files\nodejs\node.exe' -Argument '"D:\ticket-ledger\apps\api\scripts\ml-retrain-run.mjs"' -WorkingDirectory 'D:\ticket-ledger\apps\api'
 $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3am
-$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 6)
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 6) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'TicketLedger ML candidate retraining' -Action $a -Trigger $t -Settings $s -Description 'Export -> validate -> retrain candidates. Never registers or deploys.'
 ```
 
