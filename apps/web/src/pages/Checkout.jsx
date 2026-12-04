@@ -23,13 +23,15 @@ const stripePromise = loadStripe(
 
 // Payment options; which ones can be used comes from the server (GET /api/payments/methods)
 const METHODS = [
-  { value: 'STRIPE', label: 'Card', note: 'Visa / Mastercard, processed by Stripe' },
+  // Hidden for now: only Safepay is offered. Uncomment a line to offer that method again (the server still supports them).
+  // { value: 'STRIPE', label: 'Card', note: 'Visa / Mastercard, processed by Stripe' },
   { value: 'SAFEPAY', label: 'Safepay', note: 'Card, bank account or wallet on Safepay’s secure page' },
-  { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
-  { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
-  { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
+  // { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
+  // { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
+  // { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
 ];
-const PREFERRED = ['STRIPE', 'SAFEPAY', 'MOCK'];
+// const PREFERRED = ['STRIPE', 'SAFEPAY', 'MOCK']; // restore together with the methods above
+const PREFERRED = ['SAFEPAY'];
 const WALLETS = new Set(['JAZZCASH', 'EASYPAISA']);
 const digits = (v) => v.replace(/\D/g, '');
 // "+92 300 1234567" and "0300-1234567" → "03001234567"

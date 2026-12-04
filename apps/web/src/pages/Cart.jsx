@@ -18,9 +18,10 @@ import { formatClock } from '../components/venue/BookingSummary';
 // Which ones can be used comes from the server (GET /api/payments/methods)
 const METHODS = [
   { value: 'SAFEPAY', label: 'Safepay', note: 'Card, bank account or wallet on Safepay’s secure page' },
-  { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
-  { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
-  { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
+  // Hidden for now: only Safepay is offered. Uncomment a line to offer that method again.
+  // { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
+  // { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
+  // { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
 ];
 const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `cart-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
