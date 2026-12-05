@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle, Calendar, CheckCircle2, Clock, Download, History, Info, Lock, MapPin, MoreHorizontal,
-  RefreshCw, Send, ShieldCheck, Tag, Code2, Sun,
+  AlertTriangle, Calendar, CheckCircle2, ChevronDown, Clock, Download, FileText, History, Info, Lock, MapPin, MoreHorizontal,
+  ReceiptText, RefreshCw, Send, ShieldCheck, Tag, Ticket, Code2, Sun,
 } from 'lucide-react';
 import { categoryName } from '../home/homeData';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
+import { getEventVisual } from '../../utils/eventMedia';
 
 /** Seat line for the pass: general admission has no row or seat number. */
 export const seatParts = (seat) => {
@@ -14,7 +15,7 @@ export const seatParts = (seat) => {
 };
 
 /** Small "More" menu (resale, history, gate check, signed data). Closes on outside click and Escape. */
-function MoreMenu({ items, className = '', compact = false }) {
+function MoreMenu({ items, className = '', compact = false, trigger = null, triggerClass = 'tl-pass-btn tl-pass-btn--ghost', disabled = false }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -32,12 +33,14 @@ function MoreMenu({ items, className = '', compact = false }) {
     <div ref={ref} className={`tl-pass-more ${className}`}>
       <button
         type="button"
-        className="tl-pass-btn tl-pass-btn--ghost"
+        className={triggerClass}
         aria-expanded={open}
+        aria-haspopup="menu"
         aria-label={compact ? 'More options' : undefined}
+        disabled={disabled}
         onClick={() => setOpen((o) => !o)}
       >
-        <MoreHorizontal className="w-5 h-5" aria-hidden="true" />{!compact && ' More'}
+        {trigger || <><MoreHorizontal className="w-5 h-5" aria-hidden="true" />{!compact && ' More'}</>}
       </button>
       {open && (
         <div className="tl-pass-menu" role="menu">
@@ -67,16 +70,24 @@ function MoreMenu({ items, className = '', compact = false }) {
  */
 export default function WalletPass({
   ticket: t, downloading, verifying, verifyResult, payloadOpen,
-  onDownload, onTransfer, onResale, onHistory, onVerify, onTogglePayload,
+  onDownload, onTransfer, onResale, onHistory, onVerify, onTogglePayload, onDetails,
 }) {
   const ev = t.event || {};
-  const isActive = t.status === 'ACTIVE';
+  // Valid for entry = unused AND the event has not ended (server: states.entry); moving it needs the event not started
+  const expired = t.states?.entry?.status === 'EXPIRED' || (t.status === 'ACTIVE' && t.states?.entry?.status === 'CANCELLED');
+  // A ticket is only a pass once its order is paid: until then no QR, no download, no transfer
+  const unpaid = Boolean(t.order) && !['SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(t.order.status);
+  const isActive = t.status === 'ACTIVE' && !expired && !unpaid;
+  const canMove = isActive && (t.states?.actions ? t.states.actions.canTransfer : true);
+  const moveBlocked = t.states?.actions?.reason;
   const isScanned = t.status === 'SCANNED';
   const isInvalid = t.status === 'RESOLD' || t.status === 'TRANSFERRED';
   const time = formatEventTime(ev.time);
   const seat = seatParts(t.seat);
+  const photo = getEventVisual(ev).imageUrl;
   const moreItems = [
-    isActive && { label: 'List for resale (≤110%)', icon: <Tag className="w-4 h-4" aria-hidden="true" />, onClick: onResale },
+    onDetails && { label: 'Ticket details', icon: <ReceiptText className="w-4 h-4" aria-hidden="true" />, onClick: onDetails },
+    canMove && { label: 'List for resale (≤110%)', icon: <Tag className="w-4 h-4" aria-hidden="true" />, onClick: onResale },
     { label: 'Ownership history', icon: <History className="w-4 h-4" aria-hidden="true" />, onClick: onHistory },
     { label: verifying ? 'Checking…' : 'Check at gate', icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, onClick: onVerify, disabled: verifying },
     { label: payloadOpen ? 'Hide signed pass' : 'Show signed pass', icon: <Code2 className="w-4 h-4" aria-hidden="true" />, onClick: onTogglePayload },
@@ -84,10 +95,12 @@ export default function WalletPass({
 
   return (
     <article className={`tl-pass${isActive ? '' : ' is-muted'}`} data-reveal aria-label={`Ticket for ${ev.name}`}>
+      {/* The event's own photo behind the pass, as on the event page and the PDF tickets */}
+      {photo && <div className="tl-pass-photo" style={{ backgroundImage: `url("${photo}")` }} aria-hidden="true" />}
       <div className="tl-pass-main">
         <div className="tl-pass-top">
           <p className="tl-pass-kicker">{[categoryName(ev.type, ev.categoryLabel), ev.city].filter(Boolean).join(' • ')}</p>
-          <span className={`tl-pass-status is-${t.status?.toLowerCase()}`}>{t.status}</span>
+          <span className={`tl-pass-status is-${unpaid ? 'pending' : expired ? 'expired' : t.status?.toLowerCase()}`}>{unpaid ? 'PAYMENT PENDING' : expired ? (t.states.entry.status === 'EXPIRED' ? 'EXPIRED' : 'CANCELLED') : t.status}</span>
         </div>
         <h3 className="tl-pass-title">{ev.name}</h3>
 
@@ -127,7 +140,14 @@ export default function WalletPass({
 
       <div className="tl-pass-stub">
         <div className="tl-pass-qr">
-          {t.qr?.qrCodeDataUrl && <img src={t.qr.qrCodeDataUrl} alt={`Entry QR code for ${ev.name}`} />}
+          {t.qr?.qrCodeDataUrl && !unpaid && <img src={t.qr.qrCodeDataUrl} alt={`Entry QR code for ${ev.name}`} />}
+          {unpaid && (
+            <div className="tl-pass-qr-cover is-locked">
+              <Lock className="w-8 h-8" aria-hidden="true" />
+              <strong>QR after payment</strong>
+              <span>Your entry QR appears here once the payment is confirmed.</span>
+            </div>
+          )}
           {(isScanned || isInvalid) && (
             <div className="tl-pass-qr-cover">
               {isScanned ? <CheckCircle2 className="w-8 h-8" aria-hidden="true" /> : <AlertTriangle className="w-8 h-8" aria-hidden="true" />}
@@ -142,10 +162,10 @@ export default function WalletPass({
             </div>
           )}
         </div>
-        {t.qr?.manualCode && (
+        {t.qr?.manualCode && !unpaid && (
           <p className="tl-pass-code" aria-label={`Manual entry code ${t.qr.manualCode}`}>{t.qr.manualCode}</p>
         )}
-        <p className="tl-pass-scan">{isActive ? 'Scan at entry' : isScanned ? 'Checked in' : 'Not valid for entry'}</p>
+        <p className="tl-pass-scan">{unpaid ? 'Not valid until paid' : isActive ? 'Scan at entry' : isScanned ? 'Checked in' : expired ? t.states.entry.label : 'Not valid for entry'}</p>
         <div className="tl-pass-badges">
           <p className="tl-pass-refresh">
             <Sun className="w-4 h-4" aria-hidden="true" /> Turn screen brightness up
@@ -156,16 +176,29 @@ export default function WalletPass({
       </div>
 
       <div className="tl-pass-actions">
-        <button type="button" className="tl-pass-btn tl-pass-btn--primary" onClick={onDownload} disabled={downloading}>
-          {downloading ? <RefreshCw className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Download className="w-5 h-5" aria-hidden="true" />}
-          {downloading ? 'Preparing…' : 'Download ticket'}
-        </button>
-        {isActive ? (
+        {/* Two PDF formats: the full A4 pass, or the standard 3.5 × 2 in ticket */}
+        <MoreMenu
+          className="tl-pass-download"
+          triggerClass="tl-pass-btn tl-pass-btn--primary"
+          disabled={downloading || unpaid}
+          trigger={(
+            <>
+              {downloading ? <RefreshCw className="w-5 h-5 animate-spin" aria-hidden="true" /> : <Download className="w-5 h-5" aria-hidden="true" />}
+              {downloading ? 'Preparing…' : unpaid ? 'After payment' : 'Download ticket'}
+              {!downloading && !unpaid && <ChevronDown className="w-4 h-4" aria-hidden="true" />}
+            </>
+          )}
+          items={[
+            { label: 'Full pass (A4 page)', icon: <FileText className="w-4 h-4" aria-hidden="true" />, onClick: () => onDownload('a4') },
+            { label: 'Standard ticket (3.5 × 2 in)', icon: <Ticket className="w-4 h-4" aria-hidden="true" />, onClick: () => onDownload('standard') },
+          ]}
+        />
+        {canMove ? (
           <button type="button" className="tl-pass-btn tl-pass-btn--outline" onClick={onTransfer}>
             <Send className="w-5 h-5" aria-hidden="true" /> Transfer<span className="tl-pass-phone-only">&nbsp;ticket</span>
           </button>
         ) : (
-          <span className="tl-pass-locked"><Lock className="w-4 h-4" aria-hidden="true" /> Can’t transfer ({t.status?.toLowerCase()})</span>
+          <span className="tl-pass-locked" title={moveBlocked || undefined}><Lock className="w-4 h-4" aria-hidden="true" /> {expired ? 'Event ended' : isActive && moveBlocked ? 'Event started' : `Can’t transfer (${t.status?.toLowerCase()})`}</span>
         )}
         <MoreMenu items={moreItems} className="tl-pass-more--bar" />
         <p className="tl-pass-note tl-pass-phone-only"><Info className="w-4 h-4" aria-hidden="true" /> Keep this screen open at the gate</p>

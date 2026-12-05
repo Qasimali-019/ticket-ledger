@@ -1,0 +1,67 @@
+{
+  "source": {
+    "title": "Hotel booking demand datasets (two Portuguese hotels, arrivals Jul 2015 - Aug 2017)",
+    "page": "https://doi.org/10.1016/j.dib.2018.11.126",
+    "license": "CC BY 4.0 (the Data in Brief article and its data; checked through Crossref 2026-12-03); copy served by TidyTuesday",
+    "citation": "Antonio, N., de Almeida, A. & Nunes, L. (2019). Hotel booking demand datasets. Data in Brief 22, 41-49. https://doi.org/10.1016/j.dib.2018.11.126",
+    "archive_sha256": "7c2ae42a7353905ea136e5c2287f17c92c5435826598bfbb8491c6f0c7b1fc06"
+  },
+  "population": "bookings still active 24 h before arrival (check-outs, no-shows, cancellations in the last day)",
+  "label": "1 = did not turn up (No-Show or cancelled in the last day)",
+  "split": {
+    "method": "chronological by arrival date: 60% train, 20% calibration, 20% test",
+    "test_arrivals": [
+      "2017-04-12",
+      "2017-08-31"
+    ],
+    "rows": {
+      "train": 46730,
+      "calibration": 15577,
+      "test": 15577
+    },
+    "no_show_rate": {
+      "train": 0.0374,
+      "test": 0.0266
+    }
+  },
+  "model": {
+    "auc": 0.6992,
+    "average_precision": 0.0823,
+    "brier": 0.02518,
+    "brier_base_rate": 0.02599,
+    "calibration_error_ece": 0.0066,
+    "top10_share": 0.0811
+  },
+  "rule": {
+    "auc": 0.5108,
+    "top10_share": 0.032
+  },
+  "per_night": {
+    "nights": 283,
+    "mae_no_shows_model": 1.153,
+    "mae_no_shows_base_rate": 1.306
+  },
+  "features": [
+    "lead_time",
+    "weekday",
+    "month",
+    "nights",
+    "party",
+    "is_repeated_guest",
+    "previous_cancellations",
+    "previous_bookings_not_canceled",
+    "booking_changes",
+    "days_in_waiting_list",
+    "adr",
+    "required_car_parking_spaces",
+    "total_of_special_requests",
+    "agent_known",
+    "hotel",
+    "meal",
+    "market_segment",
+    "distribution_channel",
+    "deposit_type",
+    "customer_type",
+    "reserved_room_type"
+  ]
+}

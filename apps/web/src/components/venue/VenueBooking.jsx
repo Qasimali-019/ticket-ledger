@@ -1,14 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
-import { ArrowLeft, List, Minus, Plus, RefreshCw, Users } from 'lucide-react';
+import { ArrowLeft, Box, List, Map as MapIcon, Menu, Minus, Plus, RefreshCw, Users, X } from 'lucide-react';
 import { tablesOf } from '@venue-core';
 import VenueMap from './VenueMap';
-import MyTicketsPanel, { MyTicketsButton } from './BookingSummary';
+import MyTicketsPanel, { MyTicketsButton, MyTicketsFab } from './BookingSummary';
+import { venue3dKind, venueWords } from './venue3dKind';
 import SeatPopover from './SeatPopover';
 import { getEventVisual } from '../../utils/eventMedia';
 import { SEAT_STATES, formatPkr, generated, geometryBox, reducedMotion, tierPalette } from './venueTheme';
 import './venue.css';
+import './venue3d.css';
+
+// The 3D stadium (Three.js) only downloads when someone opens it
+const Venue3D = lazy(() => import('./Venue3D'));
+const VIEW_KEY = 'tl-venue-view';
+// Checked once per page load, and the test context is released at once: browsers keep only a few 3D contexts
+// alive and drop the oldest, so creating one per render would cost the stadium its own context
+let webglSupport = null;
+const canWebGL = () => {
+  if (webglSupport !== null) return webglSupport;
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    webglSupport = Boolean(gl);
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch {
+    webglSupport = false;
+  }
+  return webglSupport;
+};
 import '../booking/booking.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -56,7 +78,16 @@ export function SeatLegend() {
  * Select a section by its shape → the camera zooms to that exact section → choose seats, a table or a
  * quantity. Holds are only shown as yours once the server (or preview) confirms them.
  */
-export default function VenueBooking({ adapter, isAuthenticated = true, userId = null, preview = false, eventId, onLoaded }) {
+/**
+ * `slots` (optional): { view, tickets } DOM nodes in the page hero. When given, the 2D/3D switch and the My tickets
+ * button render there instead of in the bar above the plan.
+ */
+/**
+ * `immersive`: the 3D stadium fills the whole screen (no site header, hero or footer). Only a pavilion menu
+ * (top left) and two bottom buttons, Back to 3D Plan and My Tickets, sit over it. `onImmersive` tells the page
+ * when that mode is on (choosing the 2D plan from the menu returns to the normal page).
+ */
+export default function VenueBooking({ adapter, isAuthenticated = true, userId = null, preview = false, eventId, onLoaded, slots = null, immersive: allowImmersive = false, onImmersive }) {
   const navigate = useNavigate();
   const location = useLocation();
   const mapRef = useRef(null);
@@ -70,7 +101,17 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
   const [roving, setRoving] = useState(null);
   const [listOpen, setListOpen] = useState(false);
   const [pop, setPop] = useState(null); // seat or table whose popover is open: { type, key }
-  const [ticketsOpen, setTicketsOpen] = useState(false);
+  // Opened from the site-wide My Tickets button on another page (?tickets=1)
+  const [ticketsOpen, setTicketsOpen] = useState(() => new URLSearchParams(location.search).get('tickets') === '1');
+  const stadiumRef = useRef(null); // the 3D view's camera controls (goSeat), for My Tickets
+  const [stadiumReady, setStadiumReady] = useState(0);
+  // Came from the site-wide My Tickets button: on the 3D page, open the first held seat's card once it is built
+  const wantCardRef = useRef(ticketsOpen);
+  const showHeldRef = useRef(null);
+  const heldIdx = useRef(-1);
+  const [cardKey, setCardKey] = useState(null); // the held seat whose card the 3D view shows, if any
+  const openSeatWhenHeld = useRef(null); // a seat reserved after sign-in: open its view once it shows as yours
+  const [menuOpen, setMenuOpen] = useState(false);
   const [validating, setValidating] = useState(false);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
@@ -162,7 +203,12 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     if (secondsLeft === 0) load();
   }, [secondsLeft, load]);
 
-  const layout = data?.layout?.data || null;
+  // Keep the same plan object until the published version changes: every refresh (holds, live updates) returns a
+  // fresh copy, and a new object would make the 3D stadium rebuild and the 2D map regenerate every seat
+  const layoutRef = useRef({ key: null, data: null });
+  const layoutKey = data?.layout ? `${data.layout.id}:${data.layout.version}` : null;
+  if (layoutKey !== layoutRef.current.key) layoutRef.current = { key: layoutKey, data: data?.layout?.data || null };
+  const layout = layoutRef.current.data;
   // The map area takes the drawn plan's own proportions (plus the camera's fit padding), so the whole
   // venue fills the available width instead of shrinking into a fixed, shallow box
   const planRatio = useMemo(() => {
@@ -265,9 +311,11 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       await fn();
       await load();
       if (okText) say(okText, 'ok');
+      return true;
     } catch (e) {
       say(e.message, 'error');
       await load();
+      return false;
     } finally {
       setPending((p) => {
         const n = new Set(p);
@@ -391,6 +439,8 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       ? sectionById[pending.body.sectionId]
       : sectionById[(pending.body.key || pending.body.tableKey || '').split('/')[0]];
     if (section) openSection(section);
+    if (pending.body.key) openSeatWhenHeld.current = pending.body.key; // 3D: show the seat's view and card
+    else if (pending.body.tableKey && section) openSeatWhenHeld.current = generated(section).tables.find((t) => t.key === pending.body.tableKey)?.seatKeys[0] || null;
     run(`resume:${pending.label}`, () => adapter.hold(pending.body), `${pending.label} reserved for you.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview, isAuthenticated, data, eventId]);
@@ -491,6 +541,108 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     navigate(`/events/${eventId}/checkout`, { state: { eventId, from: 'seats' } });
   };
 
+  // ---------- 3D view: cricket, football and hockey grounds (stadium), court and ring arenas (arena) and seated stage / screen venues (hall) ----------
+  const kind3d = venue3dKind(layout);
+  const has3d = Boolean(kind3d && canWebGL());
+  const words = venueWords(layout);
+  const [view3d, setView3d] = useState(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) !== '2d';
+    } catch {
+      return true;
+    }
+  });
+  const show3d = has3d && view3d;
+  const immersive = allowImmersive && !preview && show3d;
+  useEffect(() => {
+    onImmersive?.(immersive);
+  }, [immersive, onImmersive]);
+  // Full screen: the page behind must not scroll
+  useEffect(() => {
+    if (!immersive) return undefined;
+    const html = document.documentElement;
+    const prev = html.style.overflow;
+    html.style.overflow = 'hidden';
+    return () => {
+      html.style.overflow = prev;
+    };
+  }, [immersive]);
+  // Held tickets the 3D view can show as a seat card (standing places have no seat to fly to)
+  const heldSeatKeys = useMemo(() => mine.filter((m) => m.kind !== 'GA_SLOT').map((m) => m.key), [mine]);
+  useEffect(() => {
+    const k = openSeatWhenHeld.current;
+    if (!k || !immersive || !stadiumReady || !heldSeatKeys.includes(k)) return;
+    openSeatWhenHeld.current = null;
+    showHeldRef.current?.(k);
+  }, [immersive, stadiumReady, heldSeatKeys]);
+  useEffect(() => {
+    if (!immersive || !stadiumReady || !wantCardRef.current || !heldSeatKeys.length) return;
+    wantCardRef.current = false;
+    setTicketsOpen(false);
+    showHeldRef.current?.(heldSeatKeys[0]);
+  }, [immersive, stadiumReady, heldSeatKeys]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setMenuOpen(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+  // `remember`: the customer's own choice is kept for next time; a switch the page makes by itself is not
+  const chooseView = (want3d, { remember = true } = {}) => {
+    setView3d(want3d);
+    if (remember) {
+      try {
+        localStorage.setItem(VIEW_KEY, want3d ? '3d' : '2d');
+      } catch {
+        // not remembered: fine
+      }
+    }
+    setPop(null);
+    setTip(null);
+    // Back on the 2D plan: frame the section that was open in 3D
+    if (!want3d && focusId) requestAnimationFrame(() => mapRef.current?.fitSection(focusId, { duration: 0 }));
+  };
+  // State of any seat on the ground (the 2D map only needs the open section's)
+  const stateOf = useCallback(
+    (key, seat) => {
+      if (pending.has(key)) return 'pending';
+      if (mineByKey.has(key)) return 'mine';
+      const u = data?.unavailable?.[key];
+      if (u) return CODE[u];
+      return seat?.blocked ? 'blocked' : 'available';
+    },
+    [data, mineByKey, pending]
+  );
+  const open3dSection = (s) => {
+    // Standing zones keep their 2D quantity picker. Only for this visit: the next one opens in 3D again
+    if (s.booking === 'ga') {
+      chooseView(false, { remember: false });
+      requestAnimationFrame(() => openSection(s));
+      return;
+    }
+    setFocusId(s.id);
+    setTip(null);
+    setAnnounce(`${s.name} opened.`);
+  };
+  const select3dSeat = async (key, label) => {
+    if (requireLogin({ body: { key }, label })) return false;
+    if (mine.length + 1 > MAX_TICKETS) {
+      say(`You can hold at most ${MAX_TICKETS} tickets at a time.`, 'warn');
+      return false;
+    }
+    return run(key, () => adapter.hold({ key }), `${label} reserved for you for 10 minutes.`);
+  };
+  // A table sold whole: every chair at it is held together
+  const select3dTable = async (tableKey, label, seats) => {
+    if (requireLogin({ body: { tableKey }, label })) return false;
+    if (mine.length + seats > MAX_TICKETS) {
+      say(`You can hold at most ${MAX_TICKETS} tickets at a time.`, 'warn');
+      return false;
+    }
+    return run(tableKey, () => adapter.hold({ tableKey }), `${label} (${seats} seats) reserved for you for 10 minutes.`);
+  };
+  const remove3dSeat = (key) => run(key, () => adapter.release([key]), 'Seat removed from My tickets.');
+
   if (loadError && !data) {
     return (
       <div className="tl-bk-panel tl-bk-empty" role="alert">
@@ -512,33 +664,206 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
   const tierList = Object.values(tiers).filter((t) => layout.sections.some((s) => s.tierId === t.id));
   const popImage = data.event ? getEventVisual(data.event).imageUrl : null;
 
-  return (
-    <div className="tl-vb">
-      {/* Only the My tickets button sits above the plan, right-aligned in the normal page flow */}
-      <div className="tl-vb-top">
-        <div className="tl-vb-mine-wrap">
-          <MyTicketsButton count={mine.length} open={ticketsOpen} onToggle={() => setTicketsOpen((o) => !o)} secondsLeft={secondsLeft} controls="tl-vb-panel" />
-          {ticketsOpen && (
-            <MyTicketsPanel
-              id="tl-vb-panel"
-              mine={mine}
+  const tierColorOf = (id) => tiers[id]?.color || null;
+  const gatesFor = (tierId) => (data.event?.gates || []).filter((g) => !g.allowedTierIds?.length || g.allowedTierIds.includes(tierId)).map((g) => g.name);
+  // My tickets → View seat: fly to that stand, then (3D, assigned seats) to the seat itself, which opens its card
+  const viewHeld = (sectionId, line) => {
+    setTicketsOpen(false);
+    const sec = sectionById[sectionId];
+    if (!sec) return;
+    if (!show3d) {
+      openSection(sec);
+      return;
+    }
+    if (sectionId !== focusId) open3dSection(sec);
+    if (line?.type === 'seat' || line?.type === 'tableSeat') setTimeout(() => stadiumRef.current?.goSeat(line.id), sectionId !== focusId ? 80 : 0);
+  };
+  // 3D: My Tickets = the seat card of a held ticket (the button steps through them; the card has ‹ › too)
+  const showHeld = (key) => {
+    const m = mineByKey.get(key);
+    if (!m) return;
+    heldIdx.current = heldSeatKeys.indexOf(key);
+    viewHeld(m.sectionId, { type: 'seat', id: key });
+  };
+  showHeldRef.current = showHeld;
+  // My Tickets opens the card (the last one looked at, else the first) and closes it when it is open
+  const onMyTickets = () => {
+    if (!heldSeatKeys.length) return setTicketsOpen((o) => !o); // only standing places held: the list
+    if (cardKey) {
+      // Back to the seat's section (the page may have another one open after stepping through held seats)
+      const sec = mineByKey.get(cardKey)?.sectionId || focusId;
+      if (sec !== focusId && sectionById[sec]) return open3dSection(sectionById[sec]);
+      return stadiumRef.current?.goSection(sec, 'seat');
+    }
+    const last = heldSeatKeys[heldIdx.current];
+    return showHeld(last || heldSeatKeys[0]);
+  };
+
+  const viewSwitch = has3d ? (
+    <div className="tl-v3-switch" role="group" aria-label="Map view">
+      <button type="button" aria-pressed={show3d} onClick={() => chooseView(true)}><Box className="w-4 h-4" aria-hidden="true" /> {words.view}</button>
+      <button type="button" aria-pressed={!show3d} onClick={() => chooseView(false)}><MapIcon className="w-4 h-4" aria-hidden="true" /> 2D plan</button>
+    </div>
+  ) : null;
+  const ticketsControl = (
+    <div className="tl-vb-mine-wrap">
+      <MyTicketsButton count={mine.length} open={ticketsOpen} onToggle={() => setTicketsOpen((o) => !o)} secondsLeft={secondsLeft} controls="tl-vb-panel" />
+      {ticketsOpen && (
+        <MyTicketsPanel
+          id="tl-vb-panel"
+          mine={mine}
+          secondsLeft={secondsLeft}
+          busyKeys={pending}
+          preview={preview}
+          validating={validating}
+          onRemove={removeLine}
+          onGetTickets={getTickets}
+          tierColorOf={tierColorOf}
+          gatesFor={gatesFor}
+          onFocusSection={viewHeld}
+          onClose={() => setTicketsOpen(false)}
+        />
+      )}
+    </div>
+  );
+
+  if (immersive) {
+    return (
+      <div className="tl-vb tl-imm">
+        <div className="tl-v3-stage tl-imm-stage">
+          <Suspense fallback={<div className="tl-imm-loading" aria-busy="true" aria-label={words.loading} />}>
+            <Venue3D
+              layout={layout}
+              tiers={tiers}
+              event={data.event}
+              focusId={focusId}
+              stateOf={stateOf}
+              sectionInfo={sectionInfo}
+              mineCount={mine.length}
+              maxTickets={MAX_TICKETS}
               secondsLeft={secondsLeft}
-              busyKeys={pending}
-              preview={preview}
-              validating={validating}
-              onRemove={removeLine}
+              busy={pending.size > 0}
+              onOpenSection={open3dSection}
+              onBackToVenue={backToVenue}
+              onSelectSeat={select3dSeat}
+              onSelectTable={select3dTable}
+              onRemoveSeat={remove3dSeat}
               onGetTickets={getTickets}
-              onFocusSection={(id) => {
-                setTicketsOpen(false);
-                openSection(sectionById[id]);
-              }}
-              onClose={() => setTicketsOpen(false)}
+              heldKeys={heldSeatKeys}
+              onShowHeld={showHeld}
+              onSeatCard={setCardKey}
+              onReady={(c) => { stadiumRef.current = c; setStadiumReady((n) => n + 1); }}
             />
+          </Suspense>
+        </div>
+
+        {/* Top left: Back, then the pavilion menu */}
+        <div className="tl-imm-top">
+        <button type="button" className="tl-imm-back" onClick={() => (focused ? backToVenue() : navigate(`/events/${eventId}`))}>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" /> <span>{focused ? 'Back to 3D Plan' : 'Back to event'}</span>
+        </button>
+        <div className="tl-imm-menu">
+          <button type="button" className="tl-imm-menu-btn" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-controls="tl-imm-list">
+            {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+            <span>{focused ? focused.name : words.parts}</span>
+          </button>
+          {menuOpen && (
+            <>
+              <div className="tl-imm-menu-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+              <nav id="tl-imm-list" className="tl-imm-panel" aria-label={words.parts}>
+                <div className="tl-imm-panel-head">
+                  <small>{data.event?.name}</small>
+                  <b>{words.choose}</b>
+                </div>
+                <ul>
+                  {layout.sections.map((s) => {
+                    const m = sectionInfo(s);
+                    const off = m.status !== 'available';
+                    return (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          className={s.id === focusId ? 'is-active' : undefined}
+                          aria-current={s.id === focusId ? 'true' : undefined}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            open3dSection(s);
+                          }}
+                        >
+                          <i style={{ background: m.tier?.color || '#64748b' }} aria-hidden="true" />
+                          <span className="tl-imm-name">
+                            <b>{s.name}</b>
+                            <small>{off ? m.sub : `${m.available.toLocaleString('en-PK')} ${m.unit}${m.available === 1 ? '' : 's'} available`}</small>
+                          </span>
+                          <span className="tl-imm-price">{m.price}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button type="button" className="tl-imm-2d" onClick={() => { setMenuOpen(false); chooseView(false); }}>
+                  <MapIcon className="w-4 h-4" aria-hidden="true" /> Use the 2D seat plan instead
+                </button>
+              </nav>
+            </>
           )}
         </div>
-      </div>
+        </div>
 
-      {!focused && tierList.length > 0 && (
+        {notice && (notice.tone === 'warn' || notice.tone === 'error') && (
+          <p className={`tl-imm-toast is-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : undefined}>
+            {notice.text}
+            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss"><X className="w-4 h-4" aria-hidden="true" /></button>
+          </p>
+        )}
+
+        {/* The site-wide My Tickets button (same spot on every page), shown while seats are held */}
+        {(mine.length > 0 || ticketsOpen) && (
+          <div className="tl-imm-tickets">
+            <MyTicketsFab
+              count={mine.length}
+              secondsLeft={mine.length ? secondsLeft : null}
+              urgent={secondsLeft != null && secondsLeft < 60}
+              open={Boolean(cardKey) || ticketsOpen}
+              onClick={onMyTickets}
+              aria-label={`My Tickets: ${mine.length} held. ${heldSeatKeys.length > 1 ? 'Shows your seats one by one' : 'Shows your seat'}`}
+            />
+            {/* The list only for places the 3D view has no seat card for (standing areas) */}
+            {ticketsOpen && !heldSeatKeys.length && (
+              <MyTicketsPanel
+                id="tl-vb-panel"
+                className="is-floating"
+                mine={mine}
+                secondsLeft={secondsLeft}
+                busyKeys={pending}
+                validating={validating}
+                onRemove={removeLine}
+                onGetTickets={getTickets}
+                tierColorOf={tierColorOf}
+                gatesFor={gatesFor}
+                onFocusSection={viewHeld}
+                onClose={() => setTicketsOpen(false)}
+              />
+            )}
+          </div>
+        )}
+        <p className="tl-sr" role="status" aria-live="polite">{announce}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="tl-vb">
+      {slots?.view && viewSwitch && createPortal(viewSwitch, slots.view)}
+      {slots?.tickets && createPortal(ticketsControl, slots.tickets)}
+      {!slots && (
+        <div className="tl-vb-top">
+          {viewSwitch}
+          {ticketsControl}
+        </div>
+      )}
+
+      {!show3d && !focused && tierList.length > 0 && (
         <ul className="tl-vb-tiers" aria-label="Price categories">
           {tierList.map((t) => (
             <li key={t.id}>
@@ -549,6 +874,31 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       )}
       {tableStates && <p className="tl-vb-hint-line"><Users className="w-3.5 h-3.5" aria-hidden="true" /> Tables are sold whole: choose a table to see its {tablesOf(focused).seatsPerTable} seats and price.</p>}
 
+      {show3d && (
+        <div className="tl-v3-stage">
+          <Suspense fallback={<div className="tl-vb-skeleton" aria-busy="true" aria-label={words.loading} />}>
+            <Venue3D
+              layout={layout}
+              tiers={tiers}
+              event={data.event}
+              focusId={focusId}
+              stateOf={stateOf}
+              sectionInfo={sectionInfo}
+              mineCount={mine.length}
+              maxTickets={MAX_TICKETS}
+              secondsLeft={secondsLeft}
+              busy={pending.size > 0}
+              onOpenSection={open3dSection}
+              onBackToVenue={backToVenue}
+              onSelectSeat={select3dSeat}
+              onSelectTable={select3dTable}
+              onRemoveSeat={remove3dSeat}
+              onGetTickets={getTickets}
+            />
+          </Suspense>
+        </div>
+      )}
+      {!show3d && (
       <div className={`tl-vb-stage${pop ? ' has-pop' : ''}`} style={{ aspectRatio: planRatio }}>
         <VenueMap
           ref={mapRef}
@@ -624,10 +974,12 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
           />
         )}
       </div>
+      )}
 
-      {notice && <p className={`tl-bk-notice is-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : undefined}>{notice.text}</p>}
+      {/* Only problems are shown on the page; confirmations ("Row F, seat 7 reserved…") are announced to screen readers */}
+      {notice && (notice.tone === 'warn' || notice.tone === 'error') && <p className={`tl-bk-notice is-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : undefined}>{notice.text}</p>}
       <div className="tl-vb-foot">
-        <SeatLegend />
+        {!show3d && <SeatLegend />}
         <button type="button" className="tl-bk-link" onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen}>
           <List className="w-3.5 h-3.5" aria-hidden="true" /> {listOpen ? 'Hide section list' : 'Browse sections as a list'}
         </button>

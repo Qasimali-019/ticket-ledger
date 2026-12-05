@@ -1,0 +1,43 @@
+{
+  "label": "ab_item_24h (item not ordered within 24 h)",
+  "rows": {
+    "train": 215129,
+    "calibration": 210823,
+    "test": 170113
+  },
+  "abandon_rate_test": 0.7182,
+  "shared_features": [
+    "item_views",
+    "prior_purchases",
+    "first_time",
+    "hour",
+    "weekday"
+  ],
+  "full_features": [
+    "hour",
+    "weekday",
+    "prior_clicks",
+    "prior_carts",
+    "prior_orders",
+    "prior_order_batches",
+    "days_active",
+    "events_last_1h",
+    "carts_last_1h",
+    "carts_last_24h",
+    "clicks_on_item",
+    "item_carted_before",
+    "secs_since_prev",
+    "item_clicks_w1",
+    "item_carts_w1",
+    "item_order_rate_w1"
+  ],
+  "auc": {
+    "Standalone setup, all 16 features (the published standalone result)": 0.7039,
+    "Comparison setup, all 16 features": 0.7059,
+    "Standalone setup, 5 shared features": 0.6198,
+    "Comparison setup, 5 shared features (the published real-only case)": 0.6218,
+    "Standalone setup, 5 shared + item popularity (week-1 clicks, carts, order rate)": 0.6453,
+    "Standalone setup, 5 shared + recent session activity (events/carts last 1 h / 24 h, time since last event, item carted before)": 0.6467,
+    "Standalone setup, 5 shared + user history (earlier clicks, carts, orders, days active)": 0.6618
+  }
+}

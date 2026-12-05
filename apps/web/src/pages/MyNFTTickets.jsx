@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import AccountShell, { AccountSection, AccountPortal } from '../components/account/AccountShell';
 import { COLLAGE_IMAGES } from '../components/home/homeData';
 import NftTicketCard from '../components/account/NftTicketCard';
+import Pager, { pageOf } from '../components/dash/Pager';
+import AccountSearch, { haystack, matchesQuery } from '../components/account/AccountSearch';
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
 import {
@@ -36,8 +38,10 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 export default function MyNFTTickets() {
   const dialog = useDialog();
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [tickets, setTickets] = useState([]);
+  // The wallet TicketLedger manages for the customer, where the ticket NFTs are (not a linked MetaMask)
+  const [nftWallet, setNftWallet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copiedTx, setCopiedTx] = useState(null);
@@ -61,6 +65,7 @@ export default function MyNFTTickets() {
 
       if (res.data.success) {
         setTickets(res.data.data.tickets);
+        setNftWallet(res.data.data.walletAddress || null);
       }
     } catch (err) {
       console.error('Error fetching NFT tickets:', err);
@@ -161,6 +166,12 @@ export default function MyNFTTickets() {
     }
   };
 
+  const [query, setQuery] = useState('');
+  const nftText = (t) => haystack(t.event?.name, t.event?.venue, t.event?.city, t.seat?.section, t.seat?.row && `row ${t.seat.row}`, t.seat?.seatNumber && `seat ${t.seat.seatNumber}`, t.seat?.tier?.name, t.blockchain?.tokenId != null && `#${t.blockchain.tokenId} tlt ${t.blockchain.tokenId}`, t.activeResaleListing?.status === 'ACTIVE' && 'listed resale', t.status);
+  const shownNfts = query.trim() ? tickets.filter((t) => matchesQuery(nftText(t), query)) : tickets;
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [query]);
+  const paged = pageOf(shownNfts, page, 5);
   const listedCount = tickets.filter((t) => t.activeResaleListing?.status === 'ACTIVE').length;
 
   return (
@@ -178,17 +189,17 @@ export default function MyNFTTickets() {
           <div className="tl-acct-wallet">
             <Wallet className="w-4 h-4" aria-hidden="true" />
             <span>
-              <small>Connected wallet</small>
-              {user?.walletAddress ? `0x...${user.walletAddress.substring(36)}` : 'Platform Custodian'}
+              <small>NFT wallet (managed for you)</small>
+              {nftWallet ? `0x…${nftWallet.slice(-6)}` : 'Created with your first on-chain ticket'}
             </span>
-            <Link to="/profile" className="tl-acct-wallet-link">Manage</Link>
+            <Link to="/wallet" className="tl-acct-wallet-link">Details</Link>
           </div>
           <Link to="/resale" className="tl-btn tl-btn--ghost">
             Fan resale <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </>
       }
-      contentKey={`${loading}-${tickets.length}-${listedCount}-${Boolean(error)}`}
+      contentKey={`${loading}-${query}-${paged.page}-${tickets.length}-${listedCount}-${Boolean(error)}`}
     >
     <AccountSection
       id="tl-nfts"
@@ -228,8 +239,11 @@ export default function MyNFTTickets() {
           </Link>
         </div>
       ) : (
+        <>
+        <AccountSearch id="nft-search" value={query} onChange={setQuery} placeholder="Search by event, venue, seat or token #" shown={shownNfts.length} total={tickets.length} noun="NFT tickets" />
+        {shownNfts.length === 0 && <p className="tl-asearch-empty">No NFT ticket matches “{query.trim()}”.<button type="button" onClick={() => setQuery('')}>Clear search</button></p>}
         <div className="tl-nfts">
-          {tickets.map((t) => (
+          {paged.rows.map((t) => (
             <NftTicketCard
               key={t.id}
               ticket={t}
@@ -241,6 +255,8 @@ export default function MyNFTTickets() {
             />
           ))}
         </div>
+        <Pager page={paged.page} total={shownNfts.length} onPage={(p) => { setPage(p); document.getElementById('nft-search')?.scrollIntoView({ block: 'center' }); }} label="NFT tickets" size={5} />
+        </>
       )}
 
       </div>
@@ -278,9 +294,10 @@ export default function MyNFTTickets() {
             <div className="space-y-3 font-mono text-xs">
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Transaction Status</span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#16a34a] border border-emerald-200 text-[10px] font-bold">
-                    <CheckCircle2 className="w-3 h-3" /> SUCCESS (Confirmed)
+                  <span className="text-slate-500 text-[11px]">NFT status</span>
+                  {/* Shown as confirmed only when ownership was read back from the chain */}
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${selectedTicketForExplorer.blockchain?.mintStatus === 'VERIFIED' ? 'bg-emerald-100 text-[#16a34a] border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                    {selectedTicketForExplorer.blockchain?.mintStatus === 'VERIFIED' && <CheckCircle2 className="w-3 h-3" />} {selectedTicketForExplorer.blockchain?.mintLabel}
                   </span>
                 </div>
 
@@ -292,8 +309,8 @@ export default function MyNFTTickets() {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Block Number</span>
-                  <span className="text-slate-900 font-bold">#14,920,482 (Amoy Testnet)</span>
+                  <span className="text-slate-500 text-[11px]">Ticket</span>
+                  <span className="text-slate-900 font-bold">{selectedTicketForExplorer.states?.entry.label}</span>
                 </div>
 
                 <div className="flex items-center justify-between">

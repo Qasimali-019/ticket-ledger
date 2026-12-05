@@ -13,8 +13,9 @@ const revealContexts = new WeakMap();
  * Scroll scenes of the account pages (wallet, NFT tickets, orders): the same sticky-stage approach as the
  * homepage. Only the intro and section shells move; cards, forms and buttons are never pinned, and the
  * page dialogs live outside the stacked sections. Returns the gsap.matchMedia instance; .revert() on unmount.
+ * `scenes: false` turns the pinned scroll scenes off for a page that should scroll freely (the ticket wallet).
  */
-export function initAccountMotion(root) {
+export function initAccountMotion(root, { scenes = true } = {}) {
   const mm = gsap.matchMedia(root);
   const q = (sel) => root.querySelector(sel);
   const header = q('[data-home-header]');
@@ -28,7 +29,8 @@ export function initAccountMotion(root) {
   };
 
   mm.add({ motion: MOTION }, (context) => {
-    const { motion } = context.conditions;
+    // scenes false: no pinned hero track or stacked sections (the page scrolls normally); reveals stay
+    const motion = context.conditions.motion && scenes;
     root.classList.toggle('tl-acct--motion', motion);
     const cleanups = [];
 

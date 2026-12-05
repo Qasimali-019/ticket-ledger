@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 test('MODULE 13 - Behavior Tracking & User Behavioral Profile Tests', async (t) => {
   let customerToken = null;

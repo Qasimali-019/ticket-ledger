@@ -1,6 +1,19 @@
 import bcrypt from 'bcryptjs';
 import prisma from './config/prisma.js';
 import { publishAllLayouts } from '../seed_venue_layouts.js';
+import { pktInstant, toPktParts } from './services/eventScheduleService.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Seed event schedule relative to today, so a fresh seed always has upcoming events: `daysAhead` days from now at
+ * `time` (Pakistan time), lasting `hours`. `date` is that calendar day at UTC midnight, the way the app stores it.
+ */
+function upcoming(daysAhead, time, hours = 3) {
+  const day = toPktParts(new Date(Date.now() + daysAhead * DAY_MS)).date;
+  const startsAt = pktInstant(day, time);
+  return { date: new Date(`${day}T00:00:00Z`), time, startsAt, endsAt: new Date(startsAt.getTime() + hours * 60 * 60 * 1000) };
+}
 
 export async function seedUsers() {
   console.log('🌱 Seeding demo users for TicketLedger...');
@@ -182,8 +195,7 @@ export async function seedUsers() {
         description: 'The monumental final match of the Pakistan Super League 2026. High-intensity rivalry featuring world-class international and Pakistani cricketers under floodlights at Gaddafi Stadium.',
         type: 'CRICKET_MATCH',
         status: 'PUBLISHED',
-        date: new Date('2026-10-15T19:00:00Z'),
-        time: '7:00 PM PST',
+        ...upcoming(14, '7:00 PM'),
         city: 'Lahore',
         venue: 'Gaddafi Stadium, Ferozepur Road, Lahore',
         bannerUrl: '/event-banners/psl-2026-final.png',
@@ -199,8 +211,7 @@ export async function seedUsers() {
         description: 'An unforgettable musical evening with Pakistan’s biggest global music icon, Atif Aslam. Experience breathtaking acoustic arrangements, soul-stirring melodies, and legendary anthems.',
         type: 'MUSIC_CONCERT',
         status: 'PUBLISHED',
-        date: new Date('2026-10-25T20:00:00Z'),
-        time: '8:00 PM PST',
+        ...upcoming(24, '8:00 PM'),
         city: 'Lahore',
         venue: 'Alhamra Open Air Theatre, Cultural Complex, Lahore',
         bannerUrl: '/event-banners/live-in-concert.png',
@@ -215,8 +226,7 @@ export async function seedUsers() {
         description: 'A grand celebration of mystic poetry, rich Sufi heritage, and transcendental Qawwali performances featuring celebrated maestros from all four provinces of Pakistan.',
         type: 'MUSIC_FESTIVAL',
         status: 'PUBLISHED',
-        date: new Date('2026-11-05T18:30:00Z'),
-        time: '6:30 PM PST',
+        ...upcoming(35, '6:30 PM', 5),
         city: 'Karachi',
         venue: 'Arts Council of Pakistan, M.R. Kiyani Road, Karachi',
         bannerUrl: '/event-banners/qawwali-night.png',
@@ -242,6 +252,8 @@ export async function seedUsers() {
             status: ev.status,
             date: ev.date,
             time: ev.time,
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt,
             city: ev.city,
             venue: ev.venue,
             bannerUrl: ev.bannerUrl,

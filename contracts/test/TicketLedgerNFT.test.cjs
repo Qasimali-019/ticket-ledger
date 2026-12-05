@@ -1,159 +1,229 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 
-describe("TicketLedgerNFT Smart Contract Tests", function () {
-  let ticketNFT;
-  let owner;
-  let minter;
-  let buyer1;
-  let buyer2;
+/*
+ * TicketLedgerNFT v2: minting, contract-enforced transfers (owner signature + 110% cap), invalidation, used
+ * tickets, and that the standard ERC-721 transfer and approval paths cannot bypass any of it.
+ * Prices are PKR paisa: 3,000.00 PKR = 300000, cap 3,300.00 PKR = 330000.
+ */
+describe("TicketLedgerNFT v2", function () {
+  const PRICE = 300000n; // PKR 3,000.00
+  const CAP = 330000n; // PKR 3,300.00
+  let nft, owner, relayer, alice, bob, carol, stranger;
+
+  const hash = (s) => ethers.keccak256(ethers.toUtf8Bytes(s));
+  const deadline = async (secs = 3600) => BigInt((await ethers.provider.getBlock("latest")).timestamp + secs);
+
+  async function sign(signer, tokenId, to, price, dl) {
+    const { chainId } = await ethers.provider.getNetwork();
+    const domain = { name: "TicketLedgerNFT", version: "2", chainId, verifyingContract: await nft.getAddress() };
+    const types = { TicketTransfer: [
+      { name: "tokenId", type: "uint256" }, { name: "to", type: "address" }, { name: "price", type: "uint256" },
+      { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" },
+    ] };
+    const nonce = await nft.transferNonces(tokenId);
+    return signer.signTypedData(domain, types, { tokenId, to, price, nonce, deadline: dl });
+  }
+
+  async function mintTo(to, seat = "A-1", price = PRICE) {
+    await nft.connect(relayer).mintTicket(to.address, "data:application/json;base64,e30=", "evt-1", "tier-gold", seat, price, hash(`ticket-${seat}`));
+    return nft.seatToTokenId(`evt-1-${seat}`);
+  }
 
   beforeEach(async function () {
-    [owner, minter, buyer1, buyer2] = await ethers.getSigners();
-
-    const TicketLedgerNFT = await ethers.getContractFactory("TicketLedgerNFT");
-    ticketNFT = await TicketLedgerNFT.deploy(owner.address);
-    await ticketNFT.waitForDeployment();
-
-    // Authorize minter address
-    await ticketNFT.setMinterStatus(minter.address, true);
+    [owner, relayer, alice, bob, carol, stranger] = await ethers.getSigners();
+    nft = await (await ethers.getContractFactory("TicketLedgerNFT")).deploy(owner.address);
+    await nft.waitForDeployment();
+    await nft.setMinterStatus(relayer.address, true);
   });
 
-  it("1. Should deploy with correct initial state and name/symbol", async function () {
-    expect(await ticketNFT.name()).to.equal("TicketLedger NFT Ticket");
-    expect(await ticketNFT.symbol()).to.equal("TLT");
-    expect(await ticketNFT.owner()).to.equal(owner.address);
-    expect(await ticketNFT.authorizedMinters(minter.address)).to.equal(true);
+  describe("minting", function () {
+    it("mints one token to the customer's wallet with the 110% cap stored", async function () {
+      const tokenId = await mintTo(alice);
+      expect(tokenId).to.equal(1n);
+      expect(await nft.ownerOf(tokenId)).to.equal(alice.address);
+      const t = await nft.tickets(tokenId);
+      expect(t.originalPrice).to.equal(PRICE);
+      expect(t.resalePriceCap).to.equal(CAP);
+      expect(await nft.PRICE_CURRENCY()).to.equal("PKR");
+    });
+
+    it("emits TicketMinted", async function () {
+      await expect(nft.connect(relayer).mintTicket(alice.address, "u", "evt-1", "t", "A-2", PRICE, hash("x")))
+        .to.emit(nft, "TicketMinted").withArgs(1n, alice.address, "evt-1", "A-2", PRICE, CAP);
+    });
+
+    it("rejects an unauthorized minter", async function () {
+      await expect(nft.connect(stranger).mintTicket(alice.address, "u", "evt-1", "t", "A-1", PRICE, hash("x")))
+        .to.be.revertedWithCustomError(nft, "NotAuthorizedOperator");
+    });
+
+    it("rejects a second token for the same event seat", async function () {
+      await mintTo(alice, "A-1");
+      await expect(mintTo(bob, "A-1")).to.be.revertedWithCustomError(nft, "SeatAlreadyMinted");
+    });
+
+    it("only the owner can authorize operators", async function () {
+      await expect(nft.connect(relayer).setMinterStatus(stranger.address, true)).to.be.revertedWithCustomError(nft, "OwnableUnauthorizedAccount");
+    });
   });
 
-  it("2. Should allow authorized minter to mint a single ticket with anti-scalping ceiling", async function () {
-    const eventId = "psl-2026-final";
-    const tierId = "vip-gallery";
-    const seatId = "A-12";
-    const originalPrice = 10000; // Rs. 10,000
-    const ticketHash = ethers.keccak256(ethers.toUtf8Bytes("ticket-psl-A12"));
-    const tokenURI = "https://ticketledger.pk/metadata/psl-A12.json";
+  describe("controlled transfer", function () {
+    it("moves a ticket with the owner's signature (peer-to-peer, price 0)", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.emit(nft, "TicketTransferred").withArgs(tokenId, alice.address, bob.address, 0n, false);
+      expect(await nft.ownerOf(tokenId)).to.equal(bob.address);
+      expect(await nft.transferNonces(tokenId)).to.equal(1n);
+    });
 
-    const tx = await ticketNFT.connect(minter).mintTicket(
-      buyer1.address,
-      tokenURI,
-      eventId,
-      tierId,
-      seatId,
-      originalPrice,
-      ticketHash
-    );
-    await tx.wait();
+    it("rejects a transfer signed by someone other than the owner (including the relayer)", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      for (const signer of [bob, relayer, owner]) {
+        const sig = await sign(signer, tokenId, bob.address, 0n, dl);
+        await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+          .to.be.revertedWithCustomError(nft, "InvalidOwnerSignature");
+      }
+    });
 
-    // Verify token ownership
-    expect(await ticketNFT.ownerOf(1)).to.equal(buyer1.address);
-    expect(await ticketNFT.tokenURI(1)).to.equal(tokenURI);
+    it("rejects a non-operator submitting even a valid owner signature", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await expect(nft.connect(stranger).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "NotAuthorizedOperator");
+    });
 
-    // Verify details
-    const details = await ticketNFT.getTicketDetails(1);
-    expect(details.eventId).to.equal(eventId);
-    expect(details.seatId).to.equal(seatId);
-    expect(details.originalPrice).to.equal(originalPrice);
-    // Anti-scalping 110% cap: 10000 * 110 / 100 = 11000
-    expect(details.resalePriceCap).to.equal(11000);
-    expect(details.isInvalidated).to.equal(false);
+    it("rejects replaying a used authorization", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "InvalidRecipient"); // bob already owns it
+      // Even back to alice, the old signature (nonce 0) no longer matches
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, carol.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "InvalidOwnerSignature");
+    });
+
+    it("rejects an expired authorization", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = BigInt((await ethers.provider.getBlock("latest")).timestamp - 1);
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "AuthorizationExpired");
+    });
   });
 
-  it("3. Anti-Scalping: validateResalePrice should enforce maximum 110% ceiling", async function () {
-    const originalPrice = 5000;
-    const ticketHash = ethers.keccak256(ethers.toUtf8Bytes("ticket-test"));
+  describe("110% resale cap, enforced in the transfer itself", function () {
+    it("allows a resale at exactly 110% (PKR 3,300.00 for a PKR 3,000.00 ticket)", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, CAP, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, CAP, dl, sig))
+        .to.emit(nft, "TicketTransferred").withArgs(tokenId, alice.address, bob.address, CAP, true);
+      expect(await nft.ownerOf(tokenId)).to.equal(bob.address);
+    });
 
-    await ticketNFT.connect(minter).mintTicket(
-      buyer1.address,
-      "uri",
-      "evt1",
-      "tier1",
-      "B-5",
-      originalPrice,
-      ticketHash
-    );
+    it("allows a resale below the cap", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 250000n, dl);
+      await nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 250000n, dl, sig);
+      expect(await nft.ownerOf(tokenId)).to.equal(bob.address);
+    });
 
-    // 110% of 5000 is 5500
-    expect(await ticketNFT.validateResalePrice(1, 5000)).to.equal(true);  // at original price
-    expect(await ticketNFT.validateResalePrice(1, 5500)).to.equal(true);  // at max cap
-    expect(await ticketNFT.validateResalePrice(1, 5501)).to.equal(false); // exceeds 110% scalping cap
-    expect(await ticketNFT.validateResalePrice(1, 12000)).to.equal(false); // predatory scalping rejected
+    it("rejects one paisa over the cap, even with a valid owner signature for that price", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, CAP + 1n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, CAP + 1n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "ResalePriceAboveCap").withArgs(CAP + 1n, CAP);
+      expect(await nft.ownerOf(tokenId)).to.equal(alice.address);
+    });
+
+    it("rejects a signature for one price used with another", async function () {
+      const tokenId = await mintTo(alice);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 100000n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 300000n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "InvalidOwnerSignature");
+    });
+
+    it("validateResalePrice agrees with the transfer path", async function () {
+      const tokenId = await mintTo(alice);
+      expect(await nft.validateResalePrice(tokenId, CAP)).to.equal(true);
+      expect(await nft.validateResalePrice(tokenId, CAP + 1n)).to.equal(false);
+    });
   });
 
-  it("4. Anti-Duplicate: Should strictly reject double minting the same physical seat for an event", async function () {
-    const ticketHash = ethers.keccak256(ethers.toUtf8Bytes("ticket-dup"));
+  describe("standard ERC-721 paths cannot bypass the rules", function () {
+    it("transferFrom by the owner is rejected", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(alice).transferFrom(alice.address, bob.address, tokenId)).to.be.revertedWithCustomError(nft, "TransfersRestricted");
+    });
 
-    // First mint succeeds
-    await ticketNFT.connect(minter).mintTicket(
-      buyer1.address,
-      "uri1",
-      "psl-event",
-      "general",
-      "G-1",
-      1500,
-      ticketHash
-    );
+    it("safeTransferFrom (both overloads) is rejected", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, bob.address, tokenId))
+        .to.be.revertedWithCustomError(nft, "TransfersRestricted");
+      await expect(nft.connect(alice)["safeTransferFrom(address,address,uint256,bytes)"](alice.address, bob.address, tokenId, "0x"))
+        .to.be.revertedWithCustomError(nft, "TransfersRestricted");
+    });
 
-    // Second mint of the SAME seat on the same event must fail
-    await expect(
-      ticketNFT.connect(minter).mintTicket(
-        buyer2.address,
-        "uri2",
-        "psl-event",
-        "general",
-        "G-1",
-        1500,
-        ticketHash
-      )
-    ).to.be.revertedWith("TicketLedger: Seat already minted for this event");
+    it("approve and setApprovalForAll are disabled", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(alice).approve(bob.address, tokenId)).to.be.revertedWithCustomError(nft, "ApprovalsDisabled");
+      await expect(nft.connect(alice).setApprovalForAll(bob.address, true)).to.be.revertedWithCustomError(nft, "ApprovalsDisabled");
+    });
+
+    it("the contract owner cannot move a customer's token with transferFrom either", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(owner).transferFrom(alice.address, bob.address, tokenId)).to.be.reverted;
+      expect(await nft.ownerOf(tokenId)).to.equal(alice.address);
+    });
   });
 
-  it("5. Should support batch minting multiple tickets efficiently", async function () {
-    const recipients = [buyer1.address, buyer2.address];
-    const uris = ["uri1", "uri2"];
-    const tierIds = ["tier1", "tier2"];
-    const seatIds = ["RowA-1", "RowA-2"];
-    const prices = [2500, 3000];
-    const hashes = [
-      ethers.keccak256(ethers.toUtf8Bytes("t1")),
-      ethers.keccak256(ethers.toUtf8Bytes("t2")),
-    ];
+  describe("invalidated and used tickets", function () {
+    it("an invalidated (refunded / cancelled) ticket cannot be transferred or resold", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(relayer).invalidateTicket(tokenId, "refund")).to.emit(nft, "TicketInvalidated").withArgs(tokenId, "refund");
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "TicketIsInvalidated");
+      expect(await nft.validateResalePrice(tokenId, PRICE)).to.equal(false);
+      const state = await nft.ticketState(tokenId);
+      expect(state.isInvalidated).to.equal(true);
+      expect(state.currentOwner).to.equal(alice.address);
+    });
 
-    const tx = await ticketNFT.connect(minter).batchMintTickets(
-      recipients,
-      uris,
-      "concert-atif-aslam",
-      tierIds,
-      seatIds,
-      prices,
-      hashes
-    );
-    await tx.wait();
+    it("a used (admitted) ticket cannot be transferred", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(relayer).markUsed(tokenId)).to.emit(nft, "TicketUsed").withArgs(tokenId);
+      const dl = await deadline();
+      const sig = await sign(alice, tokenId, bob.address, 0n, dl);
+      await expect(nft.connect(relayer).transferWithAuthorization(tokenId, bob.address, 0n, dl, sig))
+        .to.be.revertedWithCustomError(nft, "TicketIsUsed");
+    });
 
-    expect(await ticketNFT.ownerOf(1)).to.equal(buyer1.address);
-    expect(await ticketNFT.ownerOf(2)).to.equal(buyer2.address);
+    it("only operators can invalidate or mark used", async function () {
+      const tokenId = await mintTo(alice);
+      await expect(nft.connect(alice).invalidateTicket(tokenId, "x")).to.be.revertedWithCustomError(nft, "NotAuthorizedOperator");
+      await expect(nft.connect(alice).markUsed(tokenId)).to.be.revertedWithCustomError(nft, "NotAuthorizedOperator");
+    });
+
+    it("a nonexistent token is reported as such", async function () {
+      await expect(nft.ticketState(99n)).to.be.revertedWithCustomError(nft, "ERC721NonexistentToken");
+    });
   });
 
-  it("6. Should allow owner/minter to invalidate a ticket upon refund or cancellation", async function () {
-    const ticketHash = ethers.keccak256(ethers.toUtf8Bytes("ticket-inv"));
-
-    await ticketNFT.connect(minter).mintTicket(
-      buyer1.address,
-      "uri",
-      "evt2",
-      "vip",
-      "C-10",
-      8000,
-      ticketHash
-    );
-
-    await ticketNFT.connect(owner).invalidateTicket(1, "Customer requested refund");
-    const details = await ticketNFT.getTicketDetails(1);
-    expect(details.isInvalidated).to.equal(true);
-
-    // Resale on invalidated ticket should revert
-    await expect(ticketNFT.validateResalePrice(1, 5000)).to.be.revertedWith(
-      "TicketLedger: Ticket has been invalidated"
-    );
+  it("batch mint creates one token per seat", async function () {
+    await nft.connect(relayer).batchMintTickets([alice.address, bob.address], ["u1", "u2"], "evt-9", ["t", "t"], ["B-1", "B-2"], [PRICE, PRICE], [hash("1"), hash("2")]);
+    expect(await nft.ownerOf(1n)).to.equal(alice.address);
+    expect(await nft.ownerOf(2n)).to.equal(bob.address);
   });
 });

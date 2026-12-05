@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { activeOrg, can, ORG_PAGE_PERMISSIONS } from '../lib/permissions';
 import { useAuth } from '../context/AuthContext';
 import BasicShell from '../components/basic/BasicShell';
 import { useDialog } from '../components/ui/DialogProvider';
 import ChangePasswordCard from '../components/account/ChangePasswordCard';
+import PaymentsRefunds from '../components/account/PaymentsRefunds';
 import '../components/account/overview.css';
 import {
   User,
@@ -50,6 +52,7 @@ import {
   Boxes,
   Zap,
   CalendarDays,
+  ReceiptText,
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -77,7 +80,22 @@ export default function Profile() {
   const { token, user: authUser } = useAuth();
 
   // Navigation tabs matching Eventfrog structure
-  const [activeTab, setActiveTab] = useState('overview');
+  const location = useLocation();
+  const navigate = useNavigate();
+  // ?returnTo=/organizer/events/…/submit: where a refused approval request was made (set by ProfileGate).
+  // Only paths inside the app are followed.
+  const returnTo = (() => {
+    const r = new URLSearchParams(location.search).get('returnTo') || '';
+    return r.startsWith('/') && !r.startsWith('//') ? r : '';
+  })();
+  // Members of an organization: the organization on their profile is the one they belong to
+  const memberOrg = activeOrg(authUser);
+  // ?tab=my-data opens a tab directly (the "Complete profile" prompts link here)
+  const [activeTab, setActiveTab] = useState(() => new URLSearchParams(location.search).get('tab') || 'overview');
+  useEffect(() => {
+    const t = new URLSearchParams(location.search).get('tab');
+    if (t) setActiveTab(t);
+  }, [location.search]);
   // 'my-data' | 'security' | 'notifications' | 'intent' | 'preferred-website' | 'api-keys' | 'privacy' | 'overview'
 
   // Phones start with the navigation groups collapsed, so the overview is visible first
@@ -203,13 +221,18 @@ export default function Profile() {
     }
   }, []);
 
+  // The activity summary describes the signed-in person's own browsing, so only customers have it
+  const isCustomer = authUser?.role === 'CUSTOMER';
   useEffect(() => {
     if (token) {
       loadProfile();
       loadHistory();
-      loadBehaviorProfile();
+      if (isCustomer) loadBehaviorProfile();
     }
-  }, [token]);
+  }, [token, isCustomer]);
+  useEffect(() => {
+    if (!isCustomer && activeTab === 'intent') setActiveTab('overview');
+  }, [isCustomer, activeTab]);
 
   // Handle Avatar selection
   const handleAvatarFile = async (file) => {
@@ -230,6 +253,8 @@ export default function Profile() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Upload failed');
       setAvatarUrl(mediaUrl(data.data.avatarUrl));
+      // Counts towards completeness straight away (the picture may be the last missing item)
+      setProfile((p) => (p ? { ...p, avatarUrl: data.data.avatarUrl } : p));
       setMessage({ text: 'Profile picture updated.', type: 'success' });
     } catch (err) {
       setMessage({ text: err.message, type: 'error' });
@@ -261,14 +286,16 @@ export default function Profile() {
           phone,
           city,
           salutation,
-          organisation: organisation.trim(),
+          // Organization members don't edit this here: it shows the organization they belong to
+          ...(memberOrg ? {} : { organisation: organisation.trim() }),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Update failed');
 
       setMessage({ text: 'Profile details saved successfully!', type: 'success' });
-      dialog.alert({ tone: 'success', title: 'Details saved', message: 'Your profile details were updated. We’ve sent a confirmation to your email.' });
+      // Sent here by a refused request: the "go back" prompt follows instead, once the profile is complete
+      if (!returnTo) dialog.alert({ tone: 'success', title: 'Details saved', message: 'Your profile details were updated. We’ve sent a confirmation to your email.' });
       await loadProfile();
       await loadHistory();
     } catch (err) {
@@ -407,27 +434,54 @@ export default function Profile() {
     setActiveTab(tab);
     setMessage({ text: '', type: '' });
   };
+  // Same rule as the server (services/profileCompleteness.js), from what is saved
+  const strictProfile = ['ORGANIZER', 'GATE_STAFF'].includes(profile?.role);
+  const profileChecks = profile ? [
+    ['Profile picture', Boolean(profile.avatarUrl)],
+    ['Salutation', Boolean(profile.salutation)],
+    ['First and last name', (profile.name || '').trim().split(/\s+/).filter(Boolean).length >= 2],
+    ['Phone number', (profile.phone || '').replace(/\D/g, '').length >= 10],
+    ['City', Boolean(profile.city)],
+  ] : [];
+  const profileDone = profileChecks.filter(([, ok]) => ok).length;
+  const profileComplete = Boolean(profile) && profileDone === profileChecks.length;
+  // Sent here from an approval request: once the profile turns complete, offer to go straight back
+  const wasIncomplete = useRef(false);
+  useEffect(() => {
+    if (!profile) return;
+    if (!profileComplete) { wasIncomplete.current = true; return; }
+    if (!returnTo || !wasIncomplete.current) return;
+    wasIncomplete.current = false;
+    dialog.confirm({
+      tone: 'success',
+      title: 'Your profile is complete',
+      message: 'You can now send your request for approval. Go back to where you left off?',
+      confirmLabel: 'Go back',
+      cancelLabel: 'Stay here',
+    }).then((go) => { if (go) navigate(returnTo); });
+  }, [profile, profileComplete, returnTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const roleLabel = { CUSTOMER: 'Customer', ORGANIZER: 'Organizer', SUPER_ADMIN: 'Admin', GATE_STAFF: 'Gate staff' }[profile?.role] || 'Member';
   const initials = (profile?.name || profile?.email || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const SETTINGS_TABS = [
     ['my-data', 'My data', UserRound],
     ['security', 'Security', ShieldCheck],
     ['notifications', 'Notifications', Bell],
-    ['intent', 'AI Intent & Telemetry', BarChart3],
+    isCustomer && ['intent', 'Activity & interests', BarChart3],
     ['preferred-website', 'Preferred Website', Globe],
     ['api-keys', 'API keys', KeyRound],
     ['privacy', 'Privacy', FileText],
-  ];
+  ].filter(Boolean);
 
   const getBreadcrumbLabel = () => {
     switch (activeTab) {
       case 'my-data': return 'My data';
       case 'security': return 'Security';
       case 'notifications': return 'Notifications';
-      case 'intent': return 'AI Intent & Telemetry';
+      case 'intent': return 'Activity & interests';
       case 'preferred-website': return 'Preferred Website';
       case 'api-keys': return 'API keys';
       case 'privacy': return 'Privacy';
+      case 'payments': return 'Payments & refunds';
       case 'overview': return 'Overview';
       default: return 'Settings';
     }
@@ -435,6 +489,7 @@ export default function Profile() {
 
   return (
     <BasicShell
+      theme="dark"
       eyebrow={<span className="tl-ov-crumbs">Account <span aria-hidden="true">/</span> <b>{getBreadcrumbLabel()}</b></span>}
       title={loading ? 'Account' : activeTab === 'overview' ? 'Account overview' : getBreadcrumbLabel()}
       intro={loading ? 'Loading your account…' : activeTab === 'overview' ? 'Manage your profile, tickets and connected wallet.' : `Signed in as ${profile?.name || profile?.email || 'you'}.`}
@@ -473,6 +528,9 @@ export default function Profile() {
               <div className="tl-ov-nav-list">
                 <Link to="/wallet"><Ticket className="w-4 h-4" aria-hidden="true" /> My tickets</Link>
                 <Link to="/my-bookings"><Clock className="w-4 h-4" aria-hidden="true" /> Order history</Link>
+                <button type="button" className={activeTab === 'payments' ? 'is-active' : ''} aria-current={activeTab === 'payments' ? 'page' : undefined} onClick={() => goTab('payments')}>
+                  <ReceiptText className="w-4 h-4" aria-hidden="true" /> Payments &amp; refunds
+                </button>
               </div>
             )}
           </div>
@@ -530,13 +588,51 @@ export default function Profile() {
                 </p>
               </div>
 
+              {/* Sent here by a refused approval request: the way back */}
+              {returnTo && (
+                <div className="rounded-3xl border border-slate-200/90 bg-white p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-xs text-slate-700">
+                    {profileComplete ? 'Your profile is complete. Go back and send your request.' : 'Finish your profile, then go back and send your request.'}
+                  </p>
+                  <button type="button" onClick={() => navigate(returnTo)} className="text-xs font-bold text-white bg-[#008459] hover:bg-[#006e4a] rounded-xl px-3.5 py-2 transition">
+                    Back to where you left off
+                  </button>
+                </div>
+              )}
+
+              {/* Completeness: required for organizers and gate staff before any approval request */}
+              {profile && (
+                <div className={`rounded-3xl border p-5 sm:p-6 ${profileDone === profileChecks.length ? 'bg-emerald-50 border-emerald-200' : strictProfile ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200/90'}`}>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <p className="text-sm font-extrabold text-[#212b36]">
+                      {profileDone === profileChecks.length ? 'Your profile is complete' : strictProfile ? 'Complete your profile to request approvals' : 'Complete your profile (optional)'}
+                    </p>
+                    <span className="text-xs font-bold text-slate-600">{profileDone} of {profileChecks.length}</span>
+                  </div>
+                  <div className="mt-3 h-2 rounded-full bg-slate-200 overflow-hidden" aria-hidden="true">
+                    <div className="h-full rounded-full bg-[#008459] transition-all" style={{ width: `${(profileDone / Math.max(1, profileChecks.length)) * 100}%` }} />
+                  </div>
+                  {strictProfile && profileDone < profileChecks.length && (
+                    <p className="text-xs text-amber-900 mt-3">Organizers and gate staff need every field below, including a profile picture, before requesting event or organization approval.</p>
+                  )}
+                  <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+                    {profileChecks.map(([label, ok]) => (
+                      <li key={label} className={`flex items-center gap-2 ${ok ? 'text-emerald-800' : 'text-slate-700 font-semibold'}`}>
+                        <span className={`w-4 h-4 rounded-full grid place-items-center shrink-0 ${ok ? 'bg-[#008459] text-white' : 'border-2 border-slate-300'}`}>{ok && <Check className="w-3 h-3" />}</span>
+                        {label}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {/* Form Container */}
               <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-sm space-y-6">
 
                 {/* Profile picture dropzone */}
                 <div className="space-y-3">
                   <label className="block text-xs font-bold text-slate-800">
-                    Profile picture
+                    Profile picture{strictProfile ? '*' : ''}
                   </label>
 
                   <div
@@ -647,13 +743,32 @@ export default function Profile() {
                     <label className="block font-bold text-slate-800">
                       Organisation
                     </label>
-                    <input
-                      type="text"
-                      value={organisation}
-                      onChange={(e) => setOrganisation(e.target.value)}
-                      placeholder="Company / Organization / Freelance"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
-                    />
+                    {memberOrg ? (
+                      <>
+                        {/* The organization this account belongs to: what admins and attendees see on events */}
+                        <input
+                          type="text"
+                          value={memberOrg.name || ''}
+                          readOnly
+                          aria-describedby="tl-profile-org-note"
+                          className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-700 cursor-not-allowed"
+                        />
+                        <p id="tl-profile-org-note" className="text-[11px] text-slate-500">
+                          Your organization’s details are shown on your events.{' '}
+                          {can(authUser, ORG_PAGE_PERMISSIONS)
+                            ? <Link to="/organizer/organization" className="font-bold text-[#008459] hover:underline">Edit them on the Organization page</Link>
+                            : 'Your organization’s owner or admin can change them.'}
+                        </p>
+                      </>
+                    ) : (
+                      <input
+                        type="text"
+                        value={organisation}
+                        onChange={(e) => setOrganisation(e.target.value)}
+                        placeholder="Company / Organization / Freelance"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
+                      />
+                    )}
                   </div>
 
                   {/* First name* */}
@@ -774,16 +889,21 @@ export default function Profile() {
                     <Wallet className="w-4 h-4" />
                   </span>
                   <div>
-                    <h3 className="font-extrabold text-[#212b36] text-base">MetaMask Web3 Wallet Integration</h3>
+                    <h3 className="font-extrabold text-[#212b36] text-base">Personal wallet (optional)</h3>
                     <p className="text-xs text-slate-500">Polygon Amoy Testnet (Chain ID 80002)</p>
                   </div>
                 </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  You don’t need MetaMask or any cryptocurrency. Your ticket NFTs are held in a wallet TicketLedger creates and
+                  manages for you (its address is shown in your ticket wallet), and TicketLedger pays the test-network fees.
+                  A personal address linked here is kept on your profile only: tickets are not sent to it.
+                </p>
 
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                        Active Wallet in Database
+                        Personal wallet (not used for tickets)
                       </div>
                       {profile?.walletAddress ? (
                         <div className="flex items-center gap-2">
@@ -801,8 +921,8 @@ export default function Profile() {
                           </a>
                         </div>
                       ) : (
-                        <div className="text-xs text-amber-700 flex items-center gap-1.5 font-medium">
-                          <AlertCircle className="w-4 h-4 text-amber-500" /> No wallet currently linked.
+                        <div className="text-xs text-slate-500 flex items-center gap-1.5 font-medium">
+                          <AlertCircle className="w-4 h-4 text-slate-400" /> No personal wallet linked (not needed).
                         </div>
                       )}
                     </div>
@@ -1010,12 +1130,12 @@ export default function Profile() {
           {/* ========================================================================= */}
           {/* TAB: AI INTENT & TELEMETRY                                                */}
           {/* ========================================================================= */}
-          {activeTab === 'intent' && (
+          {activeTab === 'intent' && isCustomer && (
             <div className="space-y-6 max-w-3xl">
               <div>
-                <h1 className="text-2xl font-extrabold text-[#212b36] tracking-tight">AI Intent & Telemetry</h1>
+                <h1 className="text-2xl font-extrabold text-[#212b36] tracking-tight">Activity & interests</h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Machine learning telemetry continuously computes your purchase readiness, preferred event genres, and session engagement.
+                  A summary of your own activity on TicketLedger: the event types you interact with and how far you got towards booking. Worked out by simple fixed rules, not by an AI model, and never used to make decisions about you.
                 </p>
               </div>
 
@@ -1026,8 +1146,8 @@ export default function Profile() {
                       <Activity className="w-4 h-4" />
                     </span>
                     <div>
-                      <h3 className="font-extrabold text-[#212b36] text-base">Client Telemetry & Affinity Metrics</h3>
-                      <span className="text-[10px] font-bold text-[#008459]">Module 13 ML Inference</span>
+                      <h3 className="font-extrabold text-[#212b36] text-base">Your activity summary</h3>
+                      <span className="text-[10px] font-bold text-[#008459]">Rule-based summary</span>
                     </div>
                   </div>
 
@@ -1037,7 +1157,7 @@ export default function Profile() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingBehavior ? 'animate-spin text-[#008459]' : ''}`} />
-                    <span>Refresh Telemetry</span>
+                    <span>Refresh</span>
                   </button>
                 </div>
 
@@ -1054,7 +1174,8 @@ export default function Profile() {
                     : scores.purchaseIntent?.description || 'Across all events you interacted with';
                   const totalActions = picked ? picked.actions : behaviorProfile?.totalEventsTracked ?? summary.totalActions ?? (behaviorProfile?.timeline?.length || 0);
                   const topCategory = summary.categoryAffinity?.[0]?.category || summary.topCategory || '';
-                  const riskLevel = scores.fraudRisk?.level || summary.riskLevel || 'LOW_RISK';
+                  const riskLevel = scores.fraudRisk?.level || summary.riskLevel || 'UNAVAILABLE';
+                  const riskScored = riskLevel !== 'UNAVAILABLE' && scores.fraudRisk?.available !== false;
 
                   return (
                     <>
@@ -1119,9 +1240,9 @@ export default function Profile() {
                         <span className="text-[10px] uppercase font-bold text-slate-400 block">Security Verification</span>
                         <div className="text-sm font-bold text-[#008459] flex items-center gap-1.5">
                           <ShieldCheck className="w-4 h-4 text-[#008459]" />
-                          <span>{riskLevel === 'LOW_RISK' ? 'Human Verified' : riskLevel}</span>
+                          <span>{!riskScored ? 'Checked at checkout' : riskLevel === 'LOW_RISK' ? 'Human Verified' : riskLevel}</span>
                         </div>
-                        <p className="text-[10px] text-slate-500">Anti-scalping score normal</p>
+                        <p className="text-[10px] text-slate-500">{!riskScored ? 'No profile score: anti-scalping checks run on each checkout' : 'Anti-scalping score normal'}</p>
                       </div>
                     </div>
 
@@ -1342,7 +1463,7 @@ export default function Profile() {
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
                   <div className="font-bold text-slate-900">Telemetry Ingestion & Anti-Bot Screening</div>
                   <p className="text-slate-500 text-[11px]">
-                    Clickstream frequency and checkout speed are evaluated by our local scikit-learn ML engine to protect Pakistani sporting fans against bulk bot scalping.
+                    Checkout speed and click patterns are checked by automated security rules to protect fans against bulk bot scalping. No AI model makes this decision.
                   </p>
                 </div>
               </div>
@@ -1352,6 +1473,8 @@ export default function Profile() {
           {/* ========================================================================= */}
           {/* TAB: OVERVIEW (ACCOUNT SUMMARY)                                           */}
           {/* ========================================================================= */}
+          {activeTab === 'payments' && <PaymentsRefunds />}
+
           {activeTab === 'overview' && (
             <div className="tl-ov">
               <section className="tl-ov-hero">
@@ -1385,12 +1508,12 @@ export default function Profile() {
                   <Ticket className="tl-ov-art" aria-hidden="true" />
                 </section>
                 <section className="tl-ov-stat">
-                  <h3>Connected wallet</h3>
+                  <h3>Ticket NFT wallet</h3>
                   <div className="tl-ov-stat-row">
                     <span className="tl-ov-stat-icon"><Wallet className="w-5 h-5" aria-hidden="true" /></span>
-                    <strong>{profile?.walletAddress ? 'Polygon linked' : 'Custodial vault'}</strong>
+                    <strong>Managed for you</strong>
                   </div>
-                  <button type="button" className="tl-ov-outline" onClick={() => goTab('security')}>Manage wallet <ArrowRight className="w-4 h-4" aria-hidden="true" /></button>
+                  <button type="button" className="tl-ov-outline" onClick={() => goTab('security')}>Wallet details <ArrowRight className="w-4 h-4" aria-hidden="true" /></button>
                   <Boxes className="tl-ov-art" aria-hidden="true" />
                 </section>
               </div>

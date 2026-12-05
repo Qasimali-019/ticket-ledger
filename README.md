@@ -5,6 +5,8 @@
 
 TicketLedger eliminates ticket scalping, counterfeit QR validation, and lack of audience insights using Polygon ERC721 NFTs, Redis atomic seat reservation, and AI behavioral analytics.
 
+> PostgreSQL handles transactional ticketing operations, while blockchain provides independently verifiable NFT ownership and Solidity-enforced transfer restrictions. Ed25519 signatures protect QR authenticity and support offline ticket validation. The architecture uses each technology for the problem it is best suited to solve. Details, status and limitations: [docs/blockchain-architecture.md](docs/blockchain-architecture.md). The contract targets the Polygon Amoy **testnet** only; until it is deployed there, development NFT records are labelled SIMULATED.
+
 ---
 
 ## 🏗️ Monorepo Structure

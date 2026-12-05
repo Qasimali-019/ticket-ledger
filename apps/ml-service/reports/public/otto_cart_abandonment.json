@@ -1,0 +1,100 @@
+{
+  "source": {
+    "title": "OTTO session dataset, train split (4 weeks of complete user activity: clicks, carts, orders)",
+    "page": "https://github.com/otto-de/recsys-dataset",
+    "license": "CC BY 4.0 (dataset README, checked 2026-12-03); code MIT",
+    "citation": "Philipp Normann, Sophie Baumeister & Timo Wilm (2023). OTTO Recommender Systems Dataset. https://github.com/otto-de/recsys-dataset",
+    "archive_sha256": "06716132f1ab1d500f1515ba2c16187d7b0e98066ca66d33b95f022f8c3a340d"
+  },
+  "sample": {
+    "users_every": 20,
+    "users": 644989,
+    "events": 10828497,
+    "cart_rows": 844997,
+    "period_days": 28.0
+  },
+  "split": "week 1: item statistics only; week 2: train; week 3: calibration; week 4: test (carts whose outcome window runs past the end of the data are dropped)",
+  "labels": {
+    "ab_item_24h": {
+      "rows": {
+        "train": 215129,
+        "calibration": 210823,
+        "test": 170113
+      },
+      "test_days": [
+        21,
+        26
+      ],
+      "abandon_rate": {
+        "train": 0.6987,
+        "test": 0.7182
+      },
+      "model": {
+        "auc": 0.7039,
+        "average_precision": 0.847,
+        "brier": 0.18098,
+        "brier_base_rate": 0.20279,
+        "calibration_error_ece": 0.0073,
+        "top10_share": 0.9167
+      },
+      "rule": {
+        "auc": 0.5915,
+        "top10_share": 0.7604
+      }
+    },
+    "ab_any_24h": {
+      "rows": {
+        "train": 215129,
+        "calibration": 210823,
+        "test": 170113
+      },
+      "test_days": [
+        21,
+        26
+      ],
+      "abandon_rate": {
+        "train": 0.5746,
+        "test": 0.6053
+      },
+      "model": {
+        "auc": 0.6938,
+        "average_precision": 0.7562,
+        "brier": 0.21295,
+        "brier_base_rate": 0.23985,
+        "calibration_error_ece": 0.0113,
+        "top10_share": 0.8353
+      },
+      "rule": {
+        "auc": 0.6069,
+        "top10_share": 0.6602
+      }
+    },
+    "ab_item_7d": {
+      "rows": {
+        "train": 118271,
+        "calibration": 96858,
+        "test": 210823
+      },
+      "test_days": [
+        14,
+        20
+      ],
+      "abandon_rate": {
+        "train": 0.6667,
+        "test": 0.6865
+      },
+      "model": {
+        "auc": 0.687,
+        "average_precision": 0.8138,
+        "brier": 0.19484,
+        "brier_base_rate": 0.21561,
+        "calibration_error_ece": 0.0097,
+        "top10_share": 0.8917
+      },
+      "rule": {
+        "auc": 0.5817,
+        "top10_share": 0.7192
+      }
+    }
+  }
+}

@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Calendar, Clock, Lock, MapPin, RefreshCw, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Calendar, Check, ChevronRight, Clock, Lock, MapPin, RefreshCw, ShieldCheck, Tag, Trash2, X } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { useDialog } from '../components/ui/DialogProvider';
 import api from '../utils/api';
+import usePaymentMethods, { firstAvailable } from '../hooks/usePaymentMethods';
 import { useAuth } from '../context/AuthContext';
 import BookingShell, { BookingSteps } from '../components/booking/BookingShell';
 import OrderConfirmedModal from '../components/booking/OrderConfirmedModal';
-import { formatClock, groupByTier, lineTitle, summaryLines } from '../components/venue/BookingSummary';
+import PaymentProcessing from '../components/booking/PaymentProcessing';
+import { formatClock, lineTitle, summaryLines } from '../components/venue/BookingSummary';
 import { formatPkr } from '../components/venue/venueTheme';
 import { getEventVisual } from '../utils/eventMedia';
+import { useEventExtras } from '../components/event-detail/EventExtras';
 import { formatEventDate, formatEventTime } from '../utils/eventTime';
 
 const stripePromise = loadStripe(
@@ -18,13 +21,17 @@ const stripePromise = loadStripe(
   'pk_test_51UNHhM4Ve73zHzr5tqCqRRooaoF8dNMnKcv6aQyRV2d8tbZhf4QvO2q6w65A1YCr1lhVkcd1OOY0wZRwfDedBiUy00w2gURSW4'
 );
 
-// The payment options the API already supports (bookingController / paymentService)
+// Payment options; which ones can be used comes from the server (GET /api/payments/methods)
 const METHODS = [
-  { value: 'MOCK', label: 'Instant test payment', note: 'Sandbox · confirms immediately' },
-  { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet · MPIN / OTP' },
-  { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet · OTP' },
-  { value: 'STRIPE', label: 'Card (Stripe Sandbox)', note: 'Visa / Mastercard test payment' },
+  // Hidden for now: only Safepay is offered. Uncomment a line to offer that method again (the server still supports them).
+  // { value: 'STRIPE', label: 'Card', note: 'Visa / Mastercard, processed by Stripe' },
+  { value: 'SAFEPAY', label: 'Safepay', note: 'Card, bank account or wallet on Safepay’s secure page' },
+  // { value: 'MOCK', label: 'Test payment', note: 'Development only · no money is charged' },
+  // { value: 'JAZZCASH', label: 'JazzCash', note: 'Mobile wallet' },
+  // { value: 'EASYPAISA', label: 'EasyPaisa', note: 'Mobile wallet' },
 ];
+// const PREFERRED = ['STRIPE', 'SAFEPAY', 'MOCK']; // restore together with the methods above
+const PREFERRED = ['SAFEPAY'];
 const WALLETS = new Set(['JAZZCASH', 'EASYPAISA']);
 const digits = (v) => v.replace(/\D/g, '');
 // "+92 300 1234567" and "0300-1234567" → "03001234567"
@@ -50,10 +57,33 @@ async function loadReservation(eventId) {
   };
 }
 
+// A discount code from a recovery reminder link (/events/:id?code=…) waits here until checkout
+const codeKey = (eventId) => `tl_discount_${eventId}`;
+const savedCode = (eventId) => {
+  try {
+    return sessionStorage.getItem(codeKey(eventId)) || '';
+  } catch {
+    return '';
+  }
+};
+const saveCode = (eventId, code) => {
+  try {
+    if (code) sessionStorage.setItem(codeKey(eventId), code);
+    else sessionStorage.removeItem(codeKey(eventId));
+  } catch {
+    /* storage unavailable */
+  }
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Payment processing stages, coloured in one by one as each is confirmed
+
+const newAttemptKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `co-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
 function paymentDetailsFor(method, params, form) {
   if (method === 'JAZZCASH') return { otpCode: form.otp, ppTxnRefNo: params.ppTxnRefNo };
   if (method === 'EASYPAISA') return { otpCode: form.otp, epOrderId: params.epOrderId };
-  if (method === 'STRIPE') return { clientSecret: params.clientSecret, paymentIntentId: params.paymentIntentId, paymentTxId: params.paymentIntentId || `ch_${Date.now()}` };
+  // The server checks the order's own PaymentIntent with Stripe; nothing from here is taken as proof of payment
+  if (method === 'STRIPE') return { paymentIntentId: params.paymentIntentId };
   return { paymentTxId: params.mockTxId };
 }
 
@@ -69,6 +99,10 @@ function validate(method, form) {
   }
   return errors;
 }
+
+// Row and seat columns of the review table, and the short seat list on the payment step
+const seatPos = (l) => (l.type === 'ga' ? { row: '—', seat: 'General admission' } : l.type === 'table' ? { row: l.table, seat: 'Whole table' } : { row: l.row, seat: l.seat });
+const seatShort = (l) => (l.type === 'ga' ? `${l.section} × ${l.qty}` : l.type === 'table' ? `${l.table} (whole table)` : l.type === 'tableSeat' ? `${l.row} · ${l.seat}` : `${l.row}${l.seat}`);
 
 function Field({ id, label, error, hint, wide, ...input }) {
   return (
@@ -118,7 +152,12 @@ function CheckoutContent() {
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
 
-  const [method, setMethod] = useState('MOCK');
+  const available = usePaymentMethods();
+  const [method, setMethod] = useState(null);
+  // The first method the server can take a payment with (card first); never one it refuses
+  useEffect(() => {
+    if (available && !available[method]?.available) setMethod(firstAvailable(available, PREFERRED));
+  }, [available, method]);
   const [form, setForm] = useState({
     phone: user?.phone || '',
     otp: '',
@@ -129,11 +168,39 @@ function CheckoutContent() {
   });
   const [fieldErrors, setFieldErrors] = useState({});
   const [phase, setPhase] = useState('idle'); // idle | reserving | paying
+  const [step, setStep] = useState('review');
+  const [procStage, setProcStage] = useState(0); // 0 paying · 1 verifying · 2 issuing · 3 all confirmed // review (seats, prices, total) → payment (method, pay)
   const [problem, setProblem] = useState(null); // { tone, kind, text }
   const [serverTotal, setServerTotal] = useState(null);
   const [confirmed, setConfirmed] = useState(null); // { order, receipt } once the payment is confirmed
   const inFlight = useRef(false);
-  const orderRef = useRef(null); // { id, method, keys, total, params }
+  const orderRef = useRef(null); // { id, method, keys, code, total, params }
+  const leavingRef = useRef(false); // on the way to Safepay: keep the processing overlay up
+  // Back from Safepay with the browser's back button (page restored from cache): clear the overlay
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted && leavingRef.current) {
+        leavingRef.current = false;
+        inFlight.current = false;
+        setPhase('idle');
+      }
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+  // One Idempotency-Key per checkout attempt (same seats and code): a retry after a timeout or a double click
+  // reaches the same order on the server instead of creating another
+  const attemptRef = useRef(null); // { sig, key }
+  // Discount code: what is typed, and what the server accepted for these seats
+  const [codeInput, setCodeInput] = useState(() => new URLSearchParams(location.search).get('code') || savedCode(eventId));
+  const [discount, setDiscount] = useState(null); // { code, discount, total, label }
+  const [codeError, setCodeError] = useState('');
+  const [applying, setApplying] = useState(false);
+  const autoApplied = useRef(false);
+  // The event's terms: accepted with a checkbox when the organizer set some
+  const extras = useEventExtras(eventId);
+  const terms = extras?.policies?.terms || null;
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const formRef = useRef(null);
   const problemRef = useRef(null);
 
@@ -162,10 +229,63 @@ function CheckoutContent() {
 
   const mine = useMemo(() => snap?.mine || [], [snap]);
   const lines = useMemo(() => summaryLines(mine), [mine]);
-  const groups = useMemo(() => groupByTier(lines), [lines]);
   const subtotal = lines.reduce((n, l) => n + l.total, 0);
-  const total = serverTotal ?? subtotal;
+  // The server's price for these seats: discount (code or group), service fee, tax, total
+  const [pricing, setPricing] = useState(null);
+  const expectedTotal = pricing?.total ?? (discount ? discount.total : subtotal);
+  const total = serverTotal ?? expectedTotal;
   const keys = useMemo(() => mine.map((m) => m.id).sort().join(','), [mine]);
+
+  // Check a code with the server for the seats held now
+  const applyCode = useCallback(async (raw, { quiet = false } = {}) => {
+    const code = String(raw || '').trim().toUpperCase();
+    if (!code || !mine.length) return;
+    setApplying(true);
+    setCodeError('');
+    try {
+      const { data } = await api.post('/bookings/quote', { eventId, seatIds: mine.map((m) => m.id), code });
+      const d = data.data;
+      setPricing(d);
+      setDiscount({ code: d.code, discount: d.discount, total: d.total, applied: d.codeApplied !== false, label: d.type === 'PERCENT' ? `${d.value}% off` : `${formatPkr(d.value)} off` });
+      setCodeInput(d.code);
+      saveCode(eventId, d.code);
+    } catch (err) {
+      setDiscount(null);
+      if (!quiet || err.response?.status === 400) setCodeError(err.response?.data?.message || 'We couldn’t check this code. Try again.');
+    } finally {
+      setApplying(false);
+    }
+  }, [eventId, mine]);
+  // Price without a code (group discount, fees and tax still apply)
+  const quote = useCallback(async () => {
+    if (!mine.length) return;
+    try {
+      const { data } = await api.post('/bookings/quote', { eventId, seatIds: mine.map((m) => m.id) });
+      setPricing(data.data);
+    } catch {
+      setPricing(null);
+    }
+  }, [eventId, mine]);
+  const removeCode = () => {
+    quote();
+    setDiscount(null);
+    setCodeInput('');
+    setCodeError('');
+    saveCode(eventId, '');
+  };
+  // A code from the reminder link is applied once the seats are known; a change of seats re-prices it
+  useEffect(() => {
+    if (!mine.length) return;
+    if (!autoApplied.current) {
+      autoApplied.current = true;
+      if (codeInput) applyCode(codeInput, { quiet: true });
+      else quote();
+      return;
+    }
+    if (discount) applyCode(discount.code, { quiet: true });
+    else quote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys]);
 
   // Reservation countdown from the server's own expiry times
   const earliest = useMemo(() => {
@@ -180,8 +300,8 @@ function CheckoutContent() {
   const secondsLeft = earliest ? Math.max(0, Math.round((earliest - (now + offset.current)) / 1000)) : null;
   const expired = secondsLeft === 0;
 
-  // A new selection or method invalidates the server's quote
-  useEffect(() => setServerTotal(null), [keys, method]);
+  // A new selection, method or code invalidates the server's quote
+  useEffect(() => setServerTotal(null), [keys, method, discount?.code]);
 
   useEffect(() => {
     if (problem) problemRef.current?.focus();
@@ -259,12 +379,17 @@ function CheckoutContent() {
       return;
     }
 
+    if (terms && !acceptTerms) {
+      setProblem({ tone: 'error', kind: 'validation', text: 'Please accept the event terms to continue.' });
+      return;
+    }
     inFlight.current = true;
     setProblem(null);
     let stage = 'initiate';
     try {
       let order = orderRef.current;
-      if (!order || order.method !== method || order.keys !== keys) {
+      const code = discount?.code || '';
+      if (!order || order.method !== method || order.keys !== keys || order.code !== code) {
         setPhase('reserving');
         const durationSec = Math.max(0.1, (Date.now() - mountTime.current) / 1000);
         const clicksPerMin = Math.round((clickCount.current / Math.max(1, durationSec)) * 60) || 28;
@@ -284,32 +409,56 @@ function CheckoutContent() {
             deviceSwitches: 0,
           };
 
+        const sig = `${keys}|${code}`;
+        if (attemptRef.current?.sig !== sig) attemptRef.current = { sig, key: newAttemptKey() };
         const { data } = await api.post('/bookings/initiate', {
           eventId,
           seatIds: mine.map((m) => m.id),
           paymentMethod: method,
           customerPhone: normalizePhone(form.phone) || undefined,
+          discountCode: code || undefined,
+          acceptTerms: terms ? acceptTerms : undefined,
           telemetry,
-        });
+        }, { headers: { 'Idempotency-Key': attemptRef.current.key } });
         const d = data.data;
-        order = { id: d.orderId, method, keys, total: Number(d.totalAmount), params: d.paymentParams };
+        if (d.alreadyPaid && !d.paymentParams) {
+          // This exact checkout was already paid: show its confirmation
+          navigate(`/bookings/${d.orderId}/confirmation`, { replace: true, state: { eventId } });
+          return;
+        }
+        order = { id: d.orderId, method, keys, code, total: Number(d.totalAmount), params: d.paymentParams };
         orderRef.current = order;
         // The server prices the order; if that differs from what was shown, stop and let the customer review
-        if (Math.abs(order.total - subtotal) > 0.009) {
+        if (Math.abs(order.total - expectedTotal) > 0.009) {
           setServerTotal(order.total);
-          setProblem({ tone: 'warn', kind: 'price', text: `The total was recalculated by the server: ${formatPkr(order.total)} (shown before: ${formatPkr(subtotal)}). Review the order and press Confirm order again to pay.` });
+          setProblem({ tone: 'warn', kind: 'price', text: `The total was recalculated by the server: ${formatPkr(order.total)} (shown before: ${formatPkr(expectedTotal)}). Review the order and press Confirm order again to pay.` });
           return;
         }
       }
 
       stage = 'confirm';
+      setProcStage(0);
       setPhase('paying');
 
-      let paymentDetails = paymentDetailsFor(method, order.params, form);
+      // Safepay: pay on Safepay's hosted page; it sends the customer back to /payment/safepay/return, where the
+      // server checks the order's own tracker with Safepay. Nothing here counts as proof of payment.
+      if (method === 'SAFEPAY' && !order.params?.alreadyPaid) {
+        if (!order.params?.checkoutUrl) throw new Error('Safepay did not return a checkout page.');
+        setPhase('redirecting');
+        leavingRef.current = true;
+        await wait(600);
+        window.location.assign(order.params.checkoutUrl);
+        return;
+      }
+
+      let paymentDetails = method === 'SAFEPAY' ? {} : paymentDetailsFor(method, order.params, form);
 
       // Handle real Stripe Sandbox checkout only when the API created a real PaymentIntent
       // (only that path returns paymentIntentId; the simulated fallback's clientSecret is unknown to Stripe)
-      if (method === 'STRIPE' && stripe && elements) {
+      // Already paid at Stripe (a retry after the card went through): only the confirmation is left
+      if (method === 'STRIPE' && order.params?.alreadyPaid) {
+        paymentDetails = { paymentIntentId: order.params.paymentIntentId };
+      } else if (method === 'STRIPE' && stripe && elements) {
         const cardElement = elements.getElement(CardElement);
         if (cardElement && order.params?.paymentIntentId && order.params?.clientSecret) {
           const stripeRes = await stripe.confirmCardPayment(order.params.clientSecret, {
@@ -334,14 +483,14 @@ function CheckoutContent() {
             return;
           }
 
-          paymentDetails = {
-            paymentIntentId: stripeRes.paymentIntent.id,
-            paymentTxId: stripeRes.paymentIntent.id,
-            cardLast4: stripeRes.paymentIntent.payment_method?.card?.last4 || '4242',
-          };
+          // The server confirms the order only after checking this PaymentIntent with Stripe itself
+          paymentDetails = { paymentIntentId: stripeRes.paymentIntent.id };
         }
       }
 
+      // Paid at the gateway: the server now verifies it
+      await wait(450);
+      setProcStage(1);
       let res;
       try {
         res = await api.post('/bookings/confirm', { orderId: order.id, paymentDetails }, { timeout: 45000 });
@@ -355,7 +504,11 @@ function CheckoutContent() {
       }
       const d = res.data.data;
       if (d.order?.status === 'SUCCESSFUL') {
-        // Confirmed: show the "You're going" pop-up over this page; the held seats are now sold
+        // Verified: tickets and QR codes issued; each stage shows Confirmed, then the "You're going" pop-up
+        setProcStage(2);
+        await wait(650);
+        setProcStage(3);
+        await wait(750);
         setConfirmed({ order: d.order, receipt: d.paymentReceipt });
         window.dispatchEvent(new Event('tl:holds-changed'));
       } else {
@@ -366,8 +519,22 @@ function CheckoutContent() {
       const msg = err.response?.data?.message || 'Something went wrong. Please try again.';
       if (!err.response) {
         setProblem({ tone: 'error', kind: 'network', text: 'We couldn’t reach TicketLedger. Check your connection and try again — nothing has been charged.' });
+      } else if (stage === 'initiate' && err.response?.data?.code === 'PAYMENT_ALREADY_RECEIVED' && err.response.data.orderId) {
+        // An earlier checkout of these seats was paid: confirm that one instead of charging again
+        orderRef.current = null;
+        try {
+          const done = await api.post('/bookings/confirm', { orderId: err.response.data.orderId, paymentDetails: {} }, { timeout: 45000 });
+          setConfirmed({ order: done.data.data.order, receipt: done.data.data.paymentReceipt });
+          window.dispatchEvent(new Event('tl:holds-changed'));
+        } catch {
+          navigate(`/bookings/${err.response.data.orderId}/confirmation`, { replace: true, state: { eventId, pending: true } });
+        }
+      } else if (stage === 'initiate' && err.response?.data?.field === 'discountCode') {
+        setDiscount(null);
+        setCodeError(msg);
+        setProblem({ tone: 'error', kind: 'validation', text: `${msg} Remove the code or try another to continue.` });
       } else if (stage === 'initiate') {
-        if (err.response?.data?.blockedByAI) {
+        if (err.response?.data?.blockedByRules || err.response?.data?.blockedByAI) {
           const anomalies = err.response?.data?.data?.anomalyFactors?.join(' • ') || '';
           setProblem({ tone: 'error', kind: 'blocked', text: `🚨 ${msg} ${anomalies ? `(Signals: ${anomalies})` : ''}` });
         }
@@ -384,8 +551,11 @@ function CheckoutContent() {
         setProblem({ tone: 'error', kind: 'payment', text: `Payment wasn’t completed: ${msg} Your seats are still reserved — check the details and try again, or choose another payment method.` });
       }
     } finally {
-      inFlight.current = false;
-      setPhase('idle');
+      // Leaving for Safepay: the overlay stays until the browser has navigated away
+      if (!leavingRef.current) {
+        inFlight.current = false;
+        setPhase('idle');
+      }
     }
   };
 
@@ -403,20 +573,19 @@ function CheckoutContent() {
       </Link>
       <header className="tl-bk-head tl-bk-rise">
         <div>
-          <p className="tl-bk-kicker">Review &amp; pay</p>
-          <h1 className="tl-bk-title">Checkout</h1>
+          <p className="tl-bk-kicker">{step === 'review' ? 'Step 1 · Review booking' : 'Step 2 · Payment'}</p>
+          <h1 className="tl-bk-title">{step === 'review' ? 'Review' : 'Payment'}</h1>
         </div>
-        <BookingSteps current="checkout" />
+        <BookingSteps current={step} />
       </header>
     </>
   );
 
   if (!eventId || status === 'error' || (status === 'ready' && mine.length === 0)) {
     return (
-      <BookingShell>
+      <BookingShell dark>
         {header}
         <section className="tl-bk-panel tl-co-status" aria-labelledby="co-empty">
-          <span className="tl-co-status-icon" aria-hidden="true"><AlertTriangle className="w-6 h-6" /></span>
           <h2 id="co-empty" className="tl-co-status-title">{status === 'error' ? 'Checkout unavailable' : 'No reserved tickets'}</h2>
           <p>{status === 'error' ? loadError : 'Your reservation may have expired, or no seats have been selected yet. Choose seats to start a new order.'}</p>
           <div className="tl-co-actions">
@@ -431,7 +600,7 @@ function CheckoutContent() {
 
   if (status === 'loading' || authLoading) {
     return (
-      <BookingShell>
+      <BookingShell dark>
         {header}
         <div className="tl-co-grid" aria-busy="true">
           <div className="tl-vb-skeleton" style={{ height: 520 }} />
@@ -442,40 +611,153 @@ function CheckoutContent() {
     );
   }
 
-  return (
-    <BookingShell>
-      {header}
-      <form ref={formRef} onSubmit={submit} noValidate className="tl-co-grid">
-        <div className="tl-bk-rise">
-          {/* Event */}
-          <section className="tl-bk-panel" aria-labelledby="co-event">
-            <h2 id="co-event" className="tl-bk-h2">Event</h2>
-            <div className="tl-co-event">
-              <img src={getEventVisual(event).imageUrl} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
-              <div>
-                <p className="tl-co-event-name">{event?.name}</p>
-                <div className="tl-co-event-meta">
-                  <span><MapPin className="w-3.5 h-3.5 inline -mt-0.5" aria-hidden="true" /> {event?.venue}, {event?.city}</span>
-                  {event?.date && <span><Calendar className="w-3.5 h-3.5 inline -mt-0.5" aria-hidden="true" /> {formatEventDate(event.date)}{time && ` · ${time}`}</span>}
-                </div>
-              </div>
-            </div>
-          </section>
+  const reviewing = step === 'review';
+  const methodLabel = METHODS.find((m) => m.value === method)?.label;
+  const goToPayment = (e) => {
+    e?.preventDefault();
+    if (expired) return setProblem({ tone: 'error', kind: 'expired', text: 'Your reservation has expired, so these seats were released.' });
+    setProblem(null);
+    setStep('payment');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const backToReview = () => {
+    if (busy) return;
+    setProblem(null);
+    setStep('review');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-          {/* Tickets */}
-          <section className="tl-bk-panel" aria-labelledby="co-tickets">
-            <h2 id="co-tickets" className="tl-bk-h2">
-              Your tickets <small>{mine.length} ticket{mine.length === 1 ? '' : 's'}</small>
-            </h2>
-            <div className="tl-co-lines">
-              {groups.map((g) => (
-                <div key={g.key} className="tl-co-group">
-                  <p className="tl-vb-group-name">{g.name} <span>{g.qty} × {formatPkr(g.unit)}</span></p>
-                  {g.lines.map((l) => (
-                    <p key={l.id} className={`tl-co-line${removing === l.id || removing === 'all' ? ' is-removing' : ''}`}>
-                      <span><b>{lineTitle(l)}</b>{l.qty > 1 && <span className="tl-co-qty"> · {l.qty} × {formatPkr(l.unit)}</span>}</span>
-                      <span className="tl-co-line-end">
-                        {formatPkr(l.total)}
+  const eventPanel = (
+    <section className="tl-bk-panel" aria-labelledby="co-event">
+      <h2 id="co-event" className="tl-bk-h2">Event</h2>
+      <div className="tl-co-event">
+        <img src={getEventVisual(event).imageUrl} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+        <div>
+          <p className="tl-co-event-name">{event?.name}</p>
+          <div className="tl-co-event-meta">
+            {event?.date && <span><Calendar className="w-3.5 h-3.5 inline -mt-0.5" aria-hidden="true" /> {formatEventDate(event.date)}{time && ` · ${time}`}</span>}
+            <span><MapPin className="w-3.5 h-3.5 inline -mt-0.5" aria-hidden="true" /> {event?.venue}{event?.city ? `, ${event.city}` : ''}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  const timer = (
+    <div className={`tl-co-reserve${expired ? ' is-expired' : urgent ? ' is-urgent' : ''}`} role="timer" aria-live={urgent || expired ? 'polite' : 'off'}>
+      <span><Clock className="w-4 h-4 inline -mt-0.5" aria-hidden="true" /> {expired ? 'Reservation expired' : 'Seats reserved for'}</span>
+      {!expired && <strong className="tl-co-mono">{formatClock(secondsLeft)}</strong>}
+    </div>
+  );
+
+  // Price breakdown, discount code and total payable: the same on both steps
+  const priceBlock = (
+    <>
+      <dl className="tl-co-sum">
+        <div><dt>Tickets ({mine.length})</dt><dd>{formatPkr(subtotal)}</dd></div>
+        {discount && discount.applied && <div><dt>Discount ({discount.code} · {discount.label})</dt><dd>−{formatPkr(discount.discount)}</dd></div>}
+        {pricing?.groupDiscount > 0 && <div><dt>Group discount ({pricing.group?.percent}% for {pricing.group?.minTickets}+ tickets)</dt><dd>−{formatPkr(pricing.groupDiscount)}</dd></div>}
+        <div><dt>Service fee</dt><dd>{formatPkr(pricing?.serviceFee || 0)}</dd></div>
+        {pricing?.tax > 0 && <div><dt>{pricing.taxLabel} ({pricing.taxPercent}%)</dt><dd>{formatPkr(pricing.tax)}</dd></div>}
+        <div><dt>NFT minting &amp; network gas</dt><dd>Included</dd></div>
+        {serverTotal != null && serverTotal !== expectedTotal && <div><dt>Price adjustment (server)</dt><dd>{formatPkr(serverTotal - expectedTotal)}</dd></div>}
+      </dl>
+      <div className="tl-co-code">
+        {discount ? (
+          <p className="tl-co-code-applied">
+            <span><Tag className="w-4 h-4 inline -mt-0.5" aria-hidden="true" /> <b>{discount.code}</b> {discount.applied ? <>applied · you save {formatPkr(discount.discount)}</> : <>not used: your group discount saves more</>}</span>
+            <button type="button" className="tl-bk-link" onClick={removeCode} disabled={busy}>Remove</button>
+          </p>
+        ) : (
+          <div className="tl-co-code-row">
+            <label className="tl-sr" htmlFor="co-code">Discount code</label>
+            <input
+              id="co-code"
+              placeholder="Discount code"
+              autoComplete="off"
+              value={codeInput}
+              onChange={(e) => { setCodeInput(e.target.value.toUpperCase()); setCodeError(''); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyCode(codeInput); } }}
+              aria-invalid={codeError ? 'true' : undefined}
+              aria-describedby={codeError ? 'co-code-err' : undefined}
+              disabled={busy}
+            />
+            <button type="button" className="tl-bk-btn tl-bk-btn--ghost" onClick={() => applyCode(codeInput)} disabled={busy || applying || !codeInput.trim()}>
+              {applying ? 'Checking…' : 'Apply'}
+            </button>
+          </div>
+        )}
+        {codeError && <p id="co-code-err" className="tl-co-field-error">{codeError}</p>}
+      </div>
+      <p className="tl-co-total"><span>Total payable</span><strong>{formatPkr(total)}</strong></p>
+    </>
+  );
+
+  const notices = (
+    <>
+      {problem && (
+        <div
+          ref={problemRef}
+          tabIndex={-1}
+          className={`tl-bk-notice is-${problem.tone}`}
+          role="alert"
+          style={problem.kind === 'blocked' ? {
+            background: '#fef2f2',
+            border: '1.5px solid #ef4444',
+            color: '#991b1b',
+            padding: '14px',
+            borderRadius: '8px',
+            fontWeight: 500,
+            fontSize: '13px',
+            lineHeight: '1.5',
+          } : {}}
+        >
+          {problem.text}
+          {(problem.kind === 'expired' || problem.kind === 'reservation') && (
+            <div><Link to={seatsHref} className="tl-bk-link">Choose seats again</Link></div>
+          )}
+        </div>
+      )}
+      {expired && !problem && (
+        <div className="tl-bk-notice is-error" role="alert">
+          Your reservation ended and the seats were released. <div><Link to={seatsHref} className="tl-bk-link">Choose seats again</Link></div>
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <BookingShell dark>
+      {header}
+      <form ref={formRef} onSubmit={reviewing ? goToPayment : submit} noValidate className="tl-co-grid">
+        {reviewing ? (
+          <div className="tl-bk-rise" key="review">
+            {eventPanel}
+
+            {/* Seats: section, row, seat number, quantity and price per line */}
+            <section className="tl-bk-panel" aria-labelledby="co-tickets">
+              <h2 id="co-tickets" className="tl-bk-h2">
+                Your seats <small>{mine.length} ticket{mine.length === 1 ? '' : 's'}</small>
+              </h2>
+              <div className="tl-co-seats" role="table" aria-label="Your seats">
+                <div className="tl-co-seats-row is-head" role="row">
+                  <span role="columnheader">Section</span>
+                  <span role="columnheader">Row</span>
+                  <span role="columnheader">Seat</span>
+                  <span role="columnheader">Qty</span>
+                  <span role="columnheader" className="is-end">Price</span>
+                  <span aria-hidden="true" />
+                </div>
+                {lines.map((l) => {
+                  const pos = seatPos(l);
+                  return (
+                    <div key={l.id} role="row" className={`tl-co-seats-row${removing === l.id || removing === 'all' ? ' is-removing' : ''}`}>
+                      <span role="cell" data-label="Section"><i style={{ background: l.tier.color || '#22e06b' }} aria-hidden="true" /><b>{l.section}</b><small>{l.tier.name}</small></span>
+                      <span role="cell" data-label="Row">{pos.row}</span>
+                      <span role="cell" data-label="Seat">{pos.seat}</span>
+                      <span role="cell" data-label="Qty">{l.qty}{l.qty > 1 && <small> × {formatPkr(l.unit)}</small>}</span>
+                      <span role="cell" data-label="Price" className="is-end"><b>{formatPkr(l.total)}</b></span>
+                      <span role="cell" className="is-end">
                         <button
                           type="button"
                           className="tl-co-remove"
@@ -487,169 +769,185 @@ function CheckoutContent() {
                           <X className="w-4 h-4" aria-hidden="true" />
                         </button>
                       </span>
-                    </p>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <div className="tl-co-ticket-actions">
-              <Link to={seatsHref} className="tl-bk-link">Change seats</Link>
-              <button type="button" className="tl-co-discard" onClick={discardAll} disabled={Boolean(removing) || busy}>
-                <Trash2 className="w-4 h-4" aria-hidden="true" /> {removing === 'all' ? 'Discarding…' : 'Discard all'}
-              </button>
-            </div>
-          </section>
-
-          {/* Attendee */}
-          <fieldset className="tl-bk-panel" disabled={busy} aria-labelledby="co-attendee">
-            <h2 id="co-attendee" className="tl-bk-h2">Attendee details</h2>
-            <div className="tl-co-fields">
-              <Field id="co-name" label="Name" value={user?.name || ''} readOnly />
-              <Field id="co-email" label="Email" value={user?.email || ''} readOnly hint="Tickets and the receipt are sent here." />
-              <Field
-                id="co-phone"
-                label={WALLETS.has(method) ? 'Mobile wallet number' : 'Mobile number (optional)'}
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="03001234567"
-                value={form.phone}
-                onChange={setField('phone')}
-                error={fieldErrors.phone}
-                wide
-              />
-            </div>
-            <p className="tl-bk-muted" style={{ marginTop: 12 }}>All tickets in this order are issued to your TicketLedger account{user?.name ? ` (${user.name})` : ''}.</p>
-          </fieldset>
-
-          {/* Payment */}
-          <fieldset className="tl-bk-panel" disabled={busy}>
-            <legend className="tl-sr">Payment method</legend>
-            <h2 className="tl-bk-h2" aria-hidden="true">Payment</h2>
-            <div className="tl-co-methods" role="radiogroup" aria-label="Payment method">
-              {METHODS.map((m) => (
-                <label key={m.value} className="tl-co-method">
-                  <input type="radio" name="method" value={m.value} checked={method === m.value} onChange={() => { setMethod(m.value); setFieldErrors({}); setProblem(null); }} />
-                  <span className="tl-co-radio" aria-hidden="true" />
-                  <span><strong>{m.label}</strong><small>{m.note}</small></span>
-                </label>
-              ))}
-            </div>
-            {WALLETS.has(method) && (
-              <div className="tl-co-gateway">
-                <p className="tl-bk-muted">{method === 'JAZZCASH' ? 'JazzCash' : 'EasyPaisa'} sends an authorisation request to the number above. Sandbox code: 123456.</p>
-                <Field id="co-otp" label={method === 'JAZZCASH' ? 'MPIN / SMS code' : 'Authorisation code'} type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="tl-co-mono" value={form.otp} onChange={setField('otp')} error={fieldErrors.otp} />
+                    </div>
+                  );
+                })}
               </div>
-            )}
-            {method === 'STRIPE' && (
-              <div className="tl-co-gateway">
+              <div className="tl-co-ticket-actions">
+                <Link to={seatsHref} className="tl-bk-link">Change seats</Link>
+                <button type="button" className="tl-co-discard" onClick={discardAll} disabled={Boolean(removing) || busy}>
+                  <Trash2 className="w-4 h-4" aria-hidden="true" /> {removing === 'all' ? 'Discarding…' : 'Discard all'}
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : (
+          <div className="tl-bk-rise" key="payment">
+            {/* What is being paid for, with a way back to the review */}
+            <section className="tl-bk-panel tl-co-recap" aria-label="Your booking">
+              <div>
+                <p className="tl-co-event-name">{event?.name}</p>
+                <p className="tl-bk-muted">
+                  {event?.date ? `${formatEventDate(event.date)}${time ? ` · ${time}` : ''} · ` : ''}
+                  {mine.length} ticket{mine.length === 1 ? '' : 's'} · {lines.map(seatShort).join(', ')}
+                </p>
+              </div>
+              <button type="button" className="tl-bk-btn tl-bk-btn--ghost" onClick={backToReview} disabled={busy}>
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Edit booking
+              </button>
+            </section>
+
+            {/* Attendee */}
+            <fieldset className="tl-bk-panel" disabled={busy} aria-labelledby="co-attendee">
+              <h2 id="co-attendee" className="tl-bk-h2">Attendee details</h2>
+              <div className="tl-co-fields">
+                <Field id="co-name" label="Name" value={user?.name || ''} readOnly />
+                <Field id="co-email" label="Email" value={user?.email || ''} readOnly hint="Tickets and the receipt are sent here." />
                 <Field
-                  id="co-cardName"
-                  label="Name on card"
-                  autoComplete="cc-name"
-                  value={form.cardName}
-                  onChange={setField('cardName')}
-                  error={fieldErrors.cardName}
+                  id="co-phone"
+                  label={WALLETS.has(method) ? 'Mobile wallet number' : 'Mobile number (optional)'}
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="03001234567"
+                  value={form.phone}
+                  onChange={setField('phone')}
+                  error={fieldErrors.phone}
                   wide
                 />
-                <label className="tl-co-field tl-co-field--wide" htmlFor="co-stripe-card">
-                  <span className="tl-bk-label">Card details (Stripe Sandbox)</span>
-                  <div className={`tl-stripe-element-wrapper${stripeFocused ? ' is-focused' : ''}`}>
-                    <CardElement
-                      id="co-stripe-card"
-                      onFocus={() => setStripeFocused(true)}
-                      onBlur={() => setStripeFocused(false)}
-                      options={{
-                        hidePostalCode: true,
-                        style: {
-                          base: {
-                            fontSize: '15px',
-                            color: '#0f172a',
-                            fontFamily: 'Inter, system-ui, sans-serif',
-                            '::placeholder': { color: '#94a3b8' },
-                          },
-                          invalid: { color: '#ef4444' },
-                        },
-                      }}
-                    />
-                  </div>
-                  <span className="tl-stripe-badge">
-                    ⚡ Sandbox Card: <strong>4242 4242 4242 4242</strong> · Any future MM/YY · CVC 123
-                  </span>
-                </label>
               </div>
-            )}
-            {method === 'MOCK' && <p className="tl-co-gateway tl-bk-muted">Sandbox payment for testing: the order is confirmed immediately without charging anything.</p>}
-          </fieldset>
-        </div>
+              <p className="tl-bk-muted" style={{ marginTop: 12 }}>All tickets in this order are issued to your TicketLedger account{user?.name ? ` (${user.name})` : ''}.</p>
+            </fieldset>
 
-        {/* Order summary */}
+            {/* Payment */}
+            <fieldset className="tl-bk-panel" disabled={busy}>
+              <legend className="tl-sr">Payment method</legend>
+              <h2 className="tl-bk-h2" aria-hidden="true">Payment method</h2>
+              <div className="tl-co-methods" role="radiogroup" aria-label="Payment method">
+                {METHODS.filter((m) => m.value !== 'MOCK' || available?.MOCK?.available).map((m) => {
+                  const off = !available?.[m.value]?.available;
+                  return (
+                    <label key={m.value} className="tl-co-method" aria-disabled={off || undefined} style={off ? { opacity: 0.55 } : undefined}>
+                      <input type="radio" name="method" value={m.value} disabled={off} checked={method === m.value} onChange={() => { setMethod(m.value); setFieldErrors({}); setProblem(null); }} />
+                      <span className="tl-co-radio" aria-hidden="true" />
+                      <span><strong>{m.label}</strong><small>{off ? (available ? (m.value === 'JAZZCASH' || m.value === 'EASYPAISA' ? 'Coming soon' : available[m.value]?.reason || 'Not available') : 'Checking…') : m.note}</small></span>
+                    </label>
+                  );
+                })}
+              </div>
+              {available && !method && <p className="tl-co-gateway" role="alert">No payment method is available right now. Please try again later.</p>}
+              {WALLETS.has(method) && (
+                <div className="tl-co-gateway">
+                  <p className="tl-bk-muted">{method === 'JAZZCASH' ? 'JazzCash' : 'EasyPaisa'} sends an authorisation request to the number above. Sandbox code: 123456.</p>
+                  <Field id="co-otp" label={method === 'JAZZCASH' ? 'MPIN / SMS code' : 'Authorisation code'} type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="tl-co-mono" value={form.otp} onChange={setField('otp')} error={fieldErrors.otp} />
+                </div>
+              )}
+              {method === 'STRIPE' && (
+                <div className="tl-co-gateway">
+                  <Field
+                    id="co-cardName"
+                    label="Name on card"
+                    autoComplete="cc-name"
+                    value={form.cardName}
+                    onChange={setField('cardName')}
+                    error={fieldErrors.cardName}
+                    wide
+                  />
+                  <label className="tl-co-field tl-co-field--wide" htmlFor="co-stripe-card">
+                    <span className="tl-bk-label">Card details (Stripe Sandbox)</span>
+                    <div className={`tl-stripe-element-wrapper${stripeFocused ? ' is-focused' : ''}`}>
+                      <CardElement
+                        id="co-stripe-card"
+                        onFocus={() => setStripeFocused(true)}
+                        onBlur={() => setStripeFocused(false)}
+                        options={{
+                          hidePostalCode: true,
+                          style: {
+                            base: {
+                              fontSize: '15px',
+                              color: '#f2f6f4',
+                              iconColor: '#22e06b',
+                              fontFamily: 'Plus Jakarta Sans, Inter, system-ui, sans-serif',
+                              '::placeholder': { color: 'rgba(226, 236, 232, 0.45)' },
+                            },
+                            invalid: { color: '#fb7185', iconColor: '#fb7185' },
+                          },
+                        }}
+                      />
+                    </div>
+                    <span className="tl-stripe-badge">
+                      ⚡ Sandbox Card: <strong>4242 4242 4242 4242</strong> · Any future MM/YY · CVC 123
+                    </span>
+                  </label>
+                </div>
+              )}
+              {method === 'SAFEPAY' && <p className="tl-co-gateway tl-bk-muted">You’ll be taken to Safepay’s secure page to pay{available?.SAFEPAY?.test ? ' (sandbox: no real money moves)' : ''}. Your tickets are issued after TicketLedger confirms the payment with Safepay.</p>}
+              {method === 'MOCK' && <p className="tl-co-gateway tl-bk-muted">Sandbox payment for testing: the order is confirmed immediately without charging anything.</p>}
+            </fieldset>
+          </div>
+        )}
+
+        {/* Booking summary: price breakdown and total payable, then the step's action */}
         <aside className="tl-co-aside tl-bk-rise" aria-labelledby="co-summary">
           <section className="tl-bk-panel">
-            <h2 id="co-summary" className="tl-bk-h2">Order summary</h2>
-            <div className={`tl-co-reserve${expired ? ' is-expired' : urgent ? ' is-urgent' : ''}`} role="timer" aria-live={urgent || expired ? 'polite' : 'off'}>
-              <span><Clock className="w-4 h-4 inline -mt-0.5" aria-hidden="true" /> {expired ? 'Reservation expired' : 'Seats reserved for'}</span>
-              {!expired && <strong className="tl-co-mono">{formatClock(secondsLeft)}</strong>}
-            </div>
-            <dl className="tl-co-sum">
-              <div><dt>Tickets ({mine.length})</dt><dd>{formatPkr(subtotal)}</dd></div>
-              <div><dt>Service fee</dt><dd>{formatPkr(0)}</dd></div>
-              <div><dt>NFT minting &amp; network gas</dt><dd>Included</dd></div>
-              {serverTotal != null && serverTotal !== subtotal && <div><dt>Price adjustment (server)</dt><dd>{formatPkr(serverTotal - subtotal)}</dd></div>}
-            </dl>
-            <p className="tl-co-total"><span>Total</span><strong>{formatPkr(total)}</strong></p>
+            <h2 id="co-summary" className="tl-bk-h2">{reviewing ? 'Price breakdown' : 'Order summary'}</h2>
+            {timer}
+            {priceBlock}
+            {notices}
 
-            {problem && (
-              <div
-                ref={problemRef}
-                tabIndex={-1}
-                className={`tl-bk-notice is-${problem.tone}`}
-                role="alert"
-                style={problem.kind === 'blocked' ? {
-                  background: '#fef2f2',
-                  border: '1.5px solid #ef4444',
-                  color: '#991b1b',
-                  padding: '14px',
-                  borderRadius: '8px',
-                  fontWeight: 500,
-                  fontSize: '13px',
-                  lineHeight: '1.5',
-                } : {}}
-              >
-                {problem.text}
-                {(problem.kind === 'expired' || problem.kind === 'reservation') && (
-                  <div><Link to={seatsHref} className="tl-bk-link">Choose seats again</Link></div>
-                )}
+            {reviewing ? (
+              <div className="tl-co-confirm">
+                <button type="submit" className="tl-bk-btn tl-bk-btn--block tl-bk-btn--lg" disabled={expired || Boolean(removing)}>
+                  <span>Proceed to payment</span>
+                  <ChevronRight className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <p className="tl-co-fine">Nothing is charged yet. You choose how to pay on the next step.</p>
               </div>
-            )}
-            {expired && !problem && (
-              <div className="tl-bk-notice is-error" role="alert">
-                Your reservation ended and the seats were released. <div><Link to={seatsHref} className="tl-bk-link">Choose seats again</Link></div>
-              </div>
-            )}
-
-            <div className="tl-co-confirm">
-              <button type="submit" className="tl-bk-btn tl-bk-btn--block tl-bk-btn--lg" disabled={busy || expired} aria-busy={busy}>
-                {busy ? (
-                  <>
-                    <span>{phase === 'reserving' ? 'Creating your order…' : 'Confirming payment…'}</span>
-                    <span className="tl-bk-spin" aria-hidden="true" />
-                  </>
-                ) : (
-                  <>
-                    <span>Confirm order</span>
-                    <span><Lock className="w-4 h-4 inline -mt-0.5" aria-hidden="true" /> {formatPkr(total)}</span>
-                  </>
+            ) : (
+              <>
+                {terms && (
+                  <label className="tl-co-terms">
+                    <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} disabled={busy} />
+                    <span>I accept the <details><summary>event terms</summary><span style={{ whiteSpace: 'pre-wrap', display: 'block', marginTop: 6 }}>{terms}</span></details>{extras?.policies?.ageRestriction ? ` (${extras.policies.ageRestriction}+ only)` : ''}</span>
+                  </label>
                 )}
-              </button>
-              <p className="tl-sr" role="status" aria-live="polite">{busy ? (phase === 'reserving' ? 'Creating your order' : 'Confirming payment. Please keep this page open.') : ''}</p>
-              <p className="tl-co-fine">
-                Pressing Confirm order pays {formatPkr(total)} with {METHODS.find((m) => m.value === method)?.label}. Tickets are issued only after the payment is confirmed. Resale is capped at 110% of face value.
-              </p>
-            </div>
+                <div className="tl-co-confirm">
+                  <button type="submit" className="tl-bk-btn tl-bk-btn--block tl-bk-btn--lg" disabled={busy || expired || !method} aria-busy={busy}>
+                    {busy ? (
+                      <>
+                        <span>{phase === 'reserving' ? 'Creating your order…' : 'Processing payment…'}</span>
+                        <span className="tl-bk-spin" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        <span>Pay now</span>
+                        <span><Lock className="w-4 h-4 inline -mt-0.5" aria-hidden="true" /> {formatPkr(total)}</span>
+                      </>
+                    )}
+                  </button>
+                  <button type="button" className="tl-co-back" onClick={backToReview} disabled={busy}>
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to review
+                  </button>
+                  <p className="tl-sr" role="status" aria-live="polite">{busy ? (phase === 'reserving' ? 'Creating your order' : 'Processing payment. Please keep this page open.') : ''}</p>
+                  <p className="tl-co-fine">
+                    Pressing Pay now pays {formatPkr(total)}{methodLabel ? ` with ${methodLabel}` : ''}. Tickets with unique QR codes are issued only after the payment gateway confirms the payment. Resale is capped at 110% of face value.
+                  </p>
+                </div>
+              </>
+            )}
           </section>
         </aside>
       </form>
+
+      {/* Payment processing: each stage turns green and shows Confirmed as it completes */}
+      {phase === 'paying' && !confirmed && (
+        <PaymentProcessing stage={procStage} text={procStage >= 3 ? 'Your tickets are ready.' : `Paying ${formatPkr(total)} through the payment gateway. Please keep this page open.`} />
+      )}
+      {/* Safepay: the same stages while the customer is taken to Safepay's secure page */}
+      {phase === 'redirecting' && (
+        <PaymentProcessing stage={0} steps={['Payment on Safepay', 'Verify with Safepay', 'Issue tickets & QR codes']} title="Taking you to Safepay" text={`Opening Safepay's secure page to pay ${formatPkr(total)}. You'll come back here once you've paid.`} />
+      )}
+
       {confirmed && (
         <OrderConfirmedModal order={confirmed.order} receipt={confirmed.receipt} onClose={() => navigate(`/events/${eventId}`, { replace: true })} />
       )}

@@ -111,7 +111,7 @@ flowchart LR
      - System mathematically rejects any listing exceeding `1.10 * face_value` (PKR 5,500).
      - Prevents black-market ticket scalping for sold-out cricket matches.
 3. Switch to Customer 5 (`customer5@ticketledger.pk`), buy the resale ticket:
-   - Ownership transfers on-chain, previous QR code is revoked, and new dynamic QR is generated for the buyer.
+   - After Safepay confirms the payment, the NFT moves on-chain (owner-signed, at the paid price; the contract rejects more than 110%), then the database; the previous QR stops working and the buyer gets a new signed QR. The public page `/verify-ticket/<tokenId>` shows the transfer in the contract's event log.
 
 ---
 
@@ -130,7 +130,7 @@ flowchart LR
 
 ## 🏆 Key Architectural Defenses (Summary for Viva Panel)
 
-1. **Why Blockchain?** Eliminates counterfeit PDFs and duplicate entries; guarantees immutable provenance and enforces the 110% resale cap on-chain via Polygon Amoy smart contracts.
+1. **Why Blockchain?** PostgreSQL runs the ticketing transactions; the blockchain gives ownership anyone can verify without trusting TicketLedger, and Solidity enforces the transfer rules (no free transfers, 110% resale cap). Ed25519-signed QRs stop counterfeits and work offline. See `docs/blockchain-architecture.md`.
 2. **Why Redis for Seats?** Relational databases bottleneck under high concurrency (e.g. 50,000 PSL fans hitting the seat map simultaneously). Redis atomic `SETNX` with key TTL guarantees zero double-bookings without database deadlocks.
 3. **Why Dynamic QR Nonces?** Static QR codes can be screenshotted and shared across multiple attendees. TicketLedger dynamic QRs rotate nonces every 30 seconds, authenticated via HMAC-SHA256.
 4. **Why Machine Learning?** Identifies scalper bot clusters through clickstream telemetry before they drain inventory, forecasts 48h launch demand, and recovers lost ticket revenues from abandoned checkouts.

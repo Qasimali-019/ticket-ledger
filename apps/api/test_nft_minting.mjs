@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
-test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests', async (t) => {
+test('MODULE 8 - NFT Issuance & Anti-Scalping Cap Tests (simulated or on-chain, labelled honestly)', async (t) => {
   let customerToken = null;
   let eventId = null;
   let selectedSeat = null;
   let orderId = null;
   let mintedTicketId = null;
+  let simulated = null; // set from the mint result: the sandbox server runs in simulation mode
 
   // 1. Authenticate Customer
-  await t.test('1. Authenticate Customer with connected Web3 wallet', async () => {
+  await t.test('1. Authenticate Customer', async () => {
     const res = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -73,8 +74,10 @@ test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests'
     assert.ok(orderId);
   });
 
-  // 4. Confirm booking and verify automatic Polygon Amoy NFT minting
-  await t.test('4. Confirm booking and verify automatic Polygon Amoy ERC721 NFT minting', async () => {
+  // 4. Confirm booking: the NFT is issued at once. The sandbox server mints in simulation mode (no relayer key), so
+  // the record must say so and never show a contract, chain or explorer link; a live server must show all three.
+  // The real on-chain path (mint, read-back, transfer, cap, invalidation) is covered by test_nft_chain_e2e.mjs.
+  await t.test('4. Confirm booking and verify the NFT is issued, labelled honestly (simulated or on-chain)', async () => {
     const confirmRes = await fetch(`${BASE_URL}/bookings/confirm`, {
       method: 'POST',
       headers: {
@@ -90,19 +93,24 @@ test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests'
     const confirmData = await confirmRes.json();
     assert.equal(confirmRes.status, 200);
     assert.equal(confirmData.success, true);
-    assert.match(confirmData.message, /ERC721 NFT tickets minted/i);
+    assert.equal(confirmData.data.issuance.status, 'MINTED');
+    assert.match(confirmData.message, /NFT tickets minted/i);
 
     const nfts = confirmData.data.nftTickets;
     assert.ok(Array.isArray(nfts));
-    assert.ok(nfts.length > 0);
+    assert.equal(nfts.length, 1);
 
     const firstNFT = nfts[0];
+    assert.equal(firstNFT.outcome, 'MINTED');
     assert.ok(firstNFT.tokenId > 0);
     assert.match(firstNFT.txHash, /^0x[a-fA-F0-9]{64}$/);
-    assert.match(firstNFT.contractAddress, /^0x[a-fA-F0-9]{40}$/);
-    assert.match(firstNFT.polygonscanUrl, /amoy\.polygonscan\.com/);
+    simulated = firstNFT.simulated;
+    assert.equal(typeof simulated, 'boolean');
+    // Only a chain read-back earns "verified"; a simulated record never does
+    assert.equal(firstNFT.verified, !simulated);
 
     mintedTicketId = confirmData.data.order.tickets[0].id;
+    assert.equal(firstNFT.ticketId, mintedTicketId);
   });
 
   // 5. Explicit Batch Mint endpoint is idempotent
@@ -116,11 +124,12 @@ test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests'
     assert.equal(mintRes.status, 200);
     assert.equal(mintData.success, true);
     assert.equal(mintData.data.totalMinted, 1);
-    assert.equal(mintData.data.nfts[0].alreadyMinted, true);
+    assert.equal(mintData.data.nfts[0].outcome, 'ALREADY_MINTED');
+    assert.equal(mintData.data.nfts[0].ticketId, mintedTicketId);
   });
 
-  // 6. Retrieve customer's Web3 NFT collection
-  await t.test('6. Customer retrieves Web3 NFT tickets gallery with on-chain metadata', async () => {
+  // 6. Retrieve customer's NFT collection
+  await t.test('6. Customer retrieves NFT tickets gallery; chain fields only for a real on-chain token', async () => {
     const nftsRes = await fetch(`${BASE_URL}/tickets/my-nfts`, {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
@@ -131,18 +140,31 @@ test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests'
 
     const targetTicket = nftsData.data.tickets.find((t) => t.id === mintedTicketId);
     assert.ok(targetTicket);
-    assert.equal(targetTicket.blockchain.isMinted, true);
-    assert.equal(targetTicket.blockchain.network, 'Polygon Amoy Testnet');
-    assert.equal(targetTicket.blockchain.chainId, 80002);
-    assert.ok(targetTicket.blockchain.polygonscanTxUrl);
+    const chain = targetTicket.blockchain;
+    assert.equal(chain.isMinted, true);
+    assert.equal(chain.simulated, simulated);
+    if (simulated) {
+      assert.equal(chain.mintStatus, 'SIMULATED');
+      assert.equal(chain.mintLabel, 'NFT simulated (not on-chain)');
+      assert.equal(chain.network, 'Simulated record (not on a blockchain)');
+      assert.equal(chain.chainId, null);
+      assert.equal(chain.contractAddress, null);
+      assert.equal(chain.onChain, null);
+      assert.equal(chain.polygonscanTxUrl, null, 'a simulated record never links to an explorer');
+    } else {
+      assert.equal(chain.network, 'Polygon Amoy testnet');
+      assert.equal(chain.chainId, 80002);
+      assert.match(chain.contractAddress, /^0x[a-fA-F0-9]{40}$/);
+      assert.match(chain.polygonscanTxUrl, /amoy\.polygonscan\.com\/tx\/0x/);
+    }
 
     // Anti-Scalping resale cap check: price * 1.10
     const expectedCap = Math.floor(targetTicket.price * 1.1);
     assert.equal(targetTicket.resalePriceCap, expectedCap);
   });
 
-  // 7. Retrieve single NFT verification
-  await t.test('7. Single NFT ticket verification returns tamper-proof credentials', async () => {
+  // 7. Retrieve single NFT record
+  await t.test('7. Single NFT ticket record matches the gallery and is labelled the same way', async () => {
     const singleRes = await fetch(`${BASE_URL}/tickets/nft/${mintedTicketId}`, {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
@@ -154,6 +176,12 @@ test('MODULE 8 - Smart Contract, Polygon Amoy NFT Minting & Anti-Scalping Tests'
     assert.equal(ticket.id, mintedTicketId);
     assert.ok(ticket.blockchain.tokenId);
     assert.ok(ticket.blockchain.txHash);
-    assert.match(ticket.blockchain.polygonscanUrl, /amoy\.polygonscan\.com\/tx\/0x/);
+    assert.equal(ticket.blockchain.simulated, simulated);
+    if (simulated) {
+      assert.equal(ticket.blockchain.mintStatus, 'SIMULATED');
+      assert.equal(ticket.blockchain.polygonscanUrl, null);
+    } else {
+      assert.match(ticket.blockchain.polygonscanUrl, /amoy\.polygonscan\.com\/tx\/0x/);
+    }
   });
 });

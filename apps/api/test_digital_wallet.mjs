@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
 
 test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
   let customerToken = null;
@@ -38,7 +38,8 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
     assert.ok(data.data.tickets.length > 0, 'Customer must have at least 1 ticket');
 
     walletTickets = data.data.tickets;
-    testTicket = walletTickets.find((t) => t.status === 'ACTIVE') || walletTickets[0];
+    // An active ticket whose NFT was issued (on-chain or, on the sandbox server, a simulated record)
+    testTicket = walletTickets.find((t) => t.status === 'ACTIVE' && t.nft?.isMinted) || walletTickets.find((t) => t.status === 'ACTIVE') || walletTickets[0];
   });
 
   // 3. Verify Ticket Card Metadata (event, date, seat, tier, price, status, NFT tokenId, txHash)
@@ -53,22 +54,43 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
     assert.ok(testTicket.price > 0, 'Must have price');
     assert.ok(testTicket.status, 'Must have ticket status');
 
-    // NFT details
-    assert.ok(testTicket.nft, 'Must have NFT object');
-    assert.ok(testTicket.nft.tokenId !== undefined, 'Must have NFT tokenId');
-    assert.ok(testTicket.nft.txHash, 'Must have txHash');
-    assert.ok(testTicket.nft.contractAddress, 'Must have contractAddress');
-    assert.ok(testTicket.nft.network.includes('Polygon Amoy'), 'Network must be Polygon Amoy');
+    // NFT details: a token id and transaction for an issued NFT; contract and network only for a real on-chain
+    // token. A simulated record (sandbox server, no relayer key) must say so and claim no chain.
+    const nft = testTicket.nft;
+    assert.ok(nft, 'Must have NFT object');
+    assert.equal(nft.isMinted, true, 'the chosen ticket has an issued NFT');
+    assert.ok(nft.tokenId !== undefined && nft.tokenId !== null, 'Must have NFT tokenId');
+    assert.ok(nft.txHash, 'Must have txHash');
+    if (nft.simulated) {
+      assert.equal(nft.mintStatus, 'SIMULATED');
+      assert.equal(nft.contractAddress, null, 'a simulated record names no contract');
+      assert.equal(nft.network, 'Simulated record (not on a blockchain)');
+      assert.equal(nft.onChain, null);
+      assert.equal(nft.polygonscanUrl, null);
+    } else {
+      assert.match(nft.contractAddress, /^0x[a-fA-F0-9]{40}$/);
+      assert.ok(nft.network.includes('Polygon Amoy'), 'Network must be Polygon Amoy');
+      assert.match(nft.polygonscanUrl, /amoy\.polygonscan\.com/);
+    }
   });
 
-  // 4. Verify NFT Ownership Badge
-  await t.test('4. Ticket displays verified NFT ownership badge', async () => {
-    const badge = testTicket.nft.ownershipBadge;
+  // 4. NFT ownership badge: "verified" only when ownership was read back from the chain
+  await t.test('4. Ownership badge claims verified ownership only after an on-chain read-back', async () => {
+    const nft = testTicket.nft;
+    const badge = nft.ownershipBadge;
     assert.ok(badge, 'Must have ownershipBadge');
-    assert.equal(badge.isOwner, true);
-    assert.equal(badge.network, 'Polygon Amoy');
-    assert.equal(badge.label, 'Verified ERC721 NFT Pass');
-    assert.ok(badge.wallet, 'Must show owner wallet address');
+    assert.equal(badge.label, nft.mintLabel);
+    assert.equal(badge.isOwner, nft.mintStatus === 'VERIFIED');
+    assert.equal(nft.verified, nft.mintStatus === 'VERIFIED');
+    if (nft.simulated) {
+      assert.equal(badge.label, 'NFT simulated (not on-chain)');
+      assert.equal(badge.isOwner, false);
+      assert.equal(badge.network, null);
+    } else if (nft.mintStatus === 'VERIFIED') {
+      assert.equal(badge.label, 'NFT verified');
+      assert.equal(badge.network, 'Polygon Amoy testnet');
+      assert.match(badge.wallet, /^0x[a-fA-F0-9]{40}$/, 'shows the verified owner wallet');
+    }
   });
 
   // 5. Verify Cryptographic QR Payload structure & Base64 QR generation

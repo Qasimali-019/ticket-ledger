@@ -52,7 +52,7 @@ This script outlines the complete end-to-end evaluation flow for FYP defense and
    - Customer downloads verifiable PDF ticket.
 10. **Dual Validation at Gate**:
     - Gate staff scans QR ticket.
-    - **First Scan**: Dual DB + Blockchain check passes -> **GREEN** screen + entry counter increments in real time via Socket.io.
+    - **First Scan**: database + signature checks pass and the NFT is read from the chain (owner, not invalidated) -> **GREEN** "ownership verified on-chain" + entry counter increments via Socket.io. If the chain cannot be reached, the scan is decided on the database and shown as "not verified"; offline scans say "blockchain NOT checked".
     - **Second Scan**: Duplicate entry attempt detected -> **YELLOW** screen ("Already Scanned").
     - **Tampered QR / Resold Ticket**: -> **RED** screen ("Invalid / Transferred").
 
@@ -63,7 +63,7 @@ This script outlines the complete end-to-end evaluation flow for FYP defense and
     - Customer lists ticket on secondary marketplace.
     - Attempting to list at 150% fails on both backend validation and Solidity contract check (`<= 110%`).
     - Listing at 108% succeeds.
-    - Upon resale, original ticket QR is immediately invalidated and new NFT ownership is reassigned.
+    - Upon resale (paid through Safepay), the NFT moves on-chain first, then the database; the original QR stops working.
 
 ---
 

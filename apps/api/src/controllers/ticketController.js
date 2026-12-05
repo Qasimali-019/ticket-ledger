@@ -1,5 +1,8 @@
 import prisma from '../config/prisma.js';
-import nftService from '../services/nftService.js';
+import nftService, { mintView } from '../services/nftService.js';
+import { ticketStates } from '../services/ticketStatus.js';
+
+// Explorer links only for tokens on Amoy itself (never for simulated tokens or other chains)
 import {
   createSignedQRPayload,
   generateQRDataUrl,
@@ -39,11 +42,18 @@ export const mintOrderNFTs = async (req, res) => {
       });
     }
 
-    const mintResult = await nftService.batchMintOrderTickets(orderId);
+    // Customers retry only tickets whose backoff has passed; an admin may also retry ones given up on
+    const isAdmin = req.user.role === 'SUPER_ADMIN';
+    const mintResult = await nftService.batchMintOrderTickets(orderId, isAdmin ? { force: true } : { dueOnly: true });
+    const waiting = order.tickets.length - mintResult.totalMinted;
 
     return res.status(200).json({
       success: true,
-      message: `Successfully minted ${mintResult.totalMinted} ERC721 NFT tickets on Polygon Amoy!`,
+      message: waiting
+        ? `${mintResult.totalMinted} of ${order.tickets.length} NFT tickets minted; the rest will be retried automatically.`
+        : nftService.isLive
+          ? `${mintResult.totalMinted} NFT ticket(s) minted on-chain.`
+          : `${mintResult.totalMinted} NFT record(s) created in ${nftService.mode} mode (not on a blockchain).`,
       data: mintResult,
     });
   } catch (error) {
@@ -63,6 +73,8 @@ export const getMyNFTTickets = async (req, res) => {
       where: {
         userId,
         status: { not: 'CANCELLED' },
+        // Paid tickets only: an unfinished checkout's placeholder tickets are never minted
+        order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED'] } },
       },
       include: {
         event: {
@@ -96,25 +108,16 @@ export const getMyNFTTickets = async (req, res) => {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Auto-mint any confirmed tickets that don't have on-chain metadata yet
+    // Tickets still waiting for their NFT are minted by the background job; nudge it for this customer
+    if (tickets.some((t) => mintView(t).status === 'PENDING')) nftService.retryDueMintsLater({ userId });
+
     const formattedNFTs = await Promise.all(
       tickets.map(async (t) => {
-        let tokenId = t.tokenId;
-        let txHash = t.txHash;
-        let contractAddress = t.contractAddress;
-        let ownerWallet = t.ownerWallet || req.user.walletAddress;
-
-        if (!tokenId || !txHash) {
-          try {
-            const minted = await nftService.mintTicketNFT(t.id);
-            tokenId = minted.tokenId;
-            txHash = minted.txHash;
-            contractAddress = minted.contractAddress;
-            ownerWallet = minted.ownerWallet;
-          } catch (e) {
-            console.warn(`Background auto-mint skipped for ticket ${t.id}:`, e.message);
-          }
-        }
+        const { tokenId, txHash, contractAddress } = t;
+        // The managed (custodial) wallet the NFT was minted or moved to; never the personal wallet on the profile,
+        // which tickets are not sent to
+        const ownerWallet = t.ownerWallet || null;
+        const mint = mintView(t);
 
         const originalPrice = Number(t.price);
         const resalePriceCap = Math.floor((originalPrice * 110) / 100);
@@ -135,20 +138,23 @@ export const getMyNFTTickets = async (req, res) => {
             tierName: t.seat.tier.name,
           },
           blockchain: {
-            network: 'Polygon Amoy Testnet',
-            chainId: 80002,
+            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            chainId: mint.onChain?.chainId || null,
+            simulated: mint.simulated,
+            onChain: mint.onChain,
             tokenId,
             contractAddress,
             ownerWallet,
             txHash,
-            polygonscanTxUrl: txHash ? `https://amoy.polygonscan.com/tx/${txHash}` : null,
-            polygonscanTokenUrl:
-              contractAddress && tokenId
-                ? `https://amoy.polygonscan.com/token/${contractAddress}?a=${tokenId}`
-                : null,
-            isMinted: Boolean(tokenId && txHash),
-            isLiveOnChain: Boolean(process.env.POLYGON_PRIVATE_KEY && process.env.TICKET_NFT_CONTRACT_ADDRESS),
+            polygonscanTxUrl: mint.onChain?.explorerUrl || null,
+            polygonscanTokenUrl: mint.onChain?.tokenUrl || null,
+            isMinted: mint.isMinted,
+            mintStatus: mint.status,
+            mintLabel: mint.label,
+            isLiveOnChain: nftService.isLive,
           },
+          // Payment, entry and NFT are separate facts (services/ticketStatus.js)
+          states: ticketStates(t),
           qrNonce: t.qrNonce,
           activeResaleListing: t.resaleListings?.[0] || null,
           createdAt: t.createdAt,
@@ -160,7 +166,10 @@ export const getMyNFTTickets = async (req, res) => {
       success: true,
       data: {
         totalTickets: formattedNFTs.length,
-        walletAddress: req.user.walletAddress || null,
+        // Where the ticket NFTs are held: the wallet TicketLedger manages for this customer (null until the first
+        // on-chain ticket). The personal wallet linked on the profile is reported separately and holds no tickets.
+        walletAddress: (await prisma.custodialWallet.findUnique({ where: { userId }, select: { address: true } }))?.address || null,
+        personalWalletAddress: req.user.walletAddress || null,
         tickets: formattedNFTs,
       },
     });
@@ -203,14 +212,22 @@ export const getNFTTicketById = async (req, res) => {
           resalePriceCap,
           event: ticket.event,
           seat: ticket.seat,
-          blockchain: {
-            network: 'Polygon Amoy Testnet (ChainId 80002)',
-            tokenId: ticket.tokenId,
-            contractAddress: ticket.contractAddress,
-            txHash: ticket.txHash,
-            ownerWallet: ticket.ownerWallet,
-            polygonscanUrl: ticket.txHash ? `https://amoy.polygonscan.com/tx/${ticket.txHash}` : null,
-          },
+          blockchain: (() => {
+            const mint = mintView(ticket);
+            return {
+              network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+              chainId: mint.onChain?.chainId || null,
+              simulated: mint.simulated,
+              onChain: mint.onChain,
+              tokenId: ticket.tokenId,
+              contractAddress: ticket.contractAddress,
+              txHash: ticket.txHash,
+              ownerWallet: ticket.ownerWallet,
+              polygonscanUrl: mint.onChain?.explorerUrl || null,
+              mintStatus: mint.status,
+              mintLabel: mint.label,
+            };
+          })(),
         },
       },
     });
@@ -254,7 +271,7 @@ export const getCustomerWallet = async (req, res) => {
           },
         },
         order: {
-          select: { id: true, paymentMethod: true, status: true, createdAt: true },
+          select: { id: true, paymentMethod: true, status: true, createdAt: true, updatedAt: true, totalAmount: true, paymentTxId: true, invoiceNumber: true },
         },
         resaleListings: {
           // Paused: the event moved, the seller relists or cancels it
@@ -264,25 +281,14 @@ export const getCustomerWallet = async (req, res) => {
       orderBy: { createdAt: 'desc' },
     });
 
+    // Tickets still waiting for their NFT are minted by the background job; nudge it for this customer
+    if (tickets.some((t) => t.status !== 'CANCELLED' && mintView(t).status === 'PENDING')) nftService.retryDueMintsLater({ userId });
+
     const walletTickets = await Promise.all(
       tickets.map(async (t) => {
-        let tokenId = t.tokenId;
-        let txHash = t.txHash;
-        let contractAddress = t.contractAddress;
-        let ownerWallet = t.ownerWallet || req.user.walletAddress;
-
-        // Auto-mint on Polygon Amoy if not yet minted
-        if (!tokenId || !txHash) {
-          try {
-            const minted = await nftService.mintTicketNFT(t.id);
-            tokenId = minted.tokenId;
-            txHash = minted.txHash;
-            contractAddress = minted.contractAddress;
-            ownerWallet = minted.ownerWallet;
-          } catch (e) {
-            console.warn(`Background minting note for ticket ${t.id}:`, e.message);
-          }
-        }
+        const { tokenId, txHash, contractAddress } = t;
+        const ownerWallet = t.ownerWallet || null;
+        const mint = mintView(t);
 
         // Signed gate pass (TL1…) and its manual code; generated on demand, never stored
         const pass = await passFor(t);
@@ -308,18 +314,28 @@ export const getCustomerWallet = async (req, res) => {
             tokenId: tokenId || null,
             txHash: txHash || null,
             contractAddress: contractAddress || null,
-            ownerWallet: ownerWallet || req.user.walletAddress || 'Platform Custodian',
-            network: 'Polygon Amoy Testnet (ChainId 80002)',
-            isMinted: Boolean(tokenId && txHash),
+            // The holder's custodial wallet as recorded at the last on-chain move (null until minted)
+            ownerWallet: ownerWallet || null,
+            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            chainId: mint.onChain?.chainId || null,
+            simulated: mint.simulated,
+            onChain: mint.onChain,
+            isMinted: mint.isMinted,
+            mintStatus: mint.status,
+            mintLabel: mint.label,
+            verified: mint.status === 'VERIFIED',
+            // Says "verified" only when ownership was read back from the chain
             ownershipBadge: {
-              label: 'Verified ERC721 NFT Pass',
-              network: 'Polygon Amoy',
-              isOwner: true,
-              wallet: ownerWallet || req.user.walletAddress || 'Platform Custodian',
+              label: mint.label,
+              network: mint.onChain?.network || null,
+              isOwner: mint.status === 'VERIFIED',
+              wallet: mint.status === 'VERIFIED' ? t.nftVerifiedOwner : ownerWallet || null,
             },
-            polygonscanUrl: txHash ? `https://amoy.polygonscan.com/tx/${txHash}` : null,
+            polygonscanUrl: mint.onChain?.explorerUrl || null,
           },
+          states: ticketStates(t),
           qr: {
+            tokenRef: pass.tokenRef,
             code: pass.code,
             manualCode: pass.manualCode,
             qrVersion: pass.qrVersion,
@@ -337,6 +353,11 @@ export const getCustomerWallet = async (req, res) => {
           gate: t.gate,
           activeResaleListing: t.resaleListings?.[0] || null,
           createdAt: t.createdAt,
+          // For the ticket details view: what was paid, when, how and the references to quote
+          order: t.order ? {
+            id: t.order.id, status: t.order.status, paymentMethod: t.order.paymentMethod, totalAmount: Number(t.order.totalAmount),
+            orderedAt: t.order.createdAt, paidAt: t.order.updatedAt, transactionId: t.order.paymentTxId, invoiceNumber: t.order.invoiceNumber,
+          } : null,
         };
       })
     );
@@ -345,7 +366,8 @@ export const getCustomerWallet = async (req, res) => {
       success: true,
       data: {
         totalTickets: walletTickets.length,
-        walletAddress: req.user.walletAddress || null,
+        // The customer's custodial wallet (created with their first on-chain ticket; the key never leaves the server)
+        walletAddress: (await prisma.custodialWallet.findUnique({ where: { userId: req.user.id }, select: { address: true } }))?.address || null,
         tickets: walletTickets,
       },
     });
@@ -363,12 +385,14 @@ export const downloadTicketPDF = async (req, res) => {
     const { id } = req.params;
     const userId = req.user.id;
 
+    const format = req.query.format === 'standard' ? 'standard' : 'a4';
     const ticket = await prisma.ticket.findUnique({
       where: { id },
       include: {
         event: true,
         seat: { include: { tier: true } },
         user: { select: { id: true, name: true, email: true, walletAddress: true } },
+        order: { select: { status: true } },
       },
     });
 
@@ -379,11 +403,15 @@ export const downloadTicketPDF = async (req, res) => {
     if (ticket.userId !== userId && req.user.role !== 'SUPER_ADMIN') {
       return res.status(403).json({ success: false, message: 'Access denied. You do not own this ticket.' });
     }
+    // The PDF carries the gate QR: never for a ticket whose order was not paid (same rule as GET /:id/qr)
+    if (!['SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(ticket.order?.status)) {
+      return res.status(409).json({ success: false, code: 'TICKET_NOT_PAID', message: 'This ticket has not been paid for yet. It can be downloaded once the payment is confirmed.' });
+    }
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="TicketLedger-Pass-${ticket.id.slice(0, 8)}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="TicketLedger-${format === 'standard' ? 'Ticket' : 'Pass'}-${ticket.id.slice(0, 8)}.pdf"`);
 
-    await buildTicketPDF(ticket, res);
+    await buildTicketPDF(ticket, res, { format });
   } catch (error) {
     console.error('Error generating PDF ticket:', error);
     if (!res.headersSent) {

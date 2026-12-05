@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import paymentService from './paymentService.js';
 import { notifyAdmins } from './notificationService.js';
+import { queueNftSync } from './nftSyncService.js';
 
 /*
  * Refunds, one per ticket. The money goes back to whoever paid for the ticket last: the fan who bought it
@@ -16,6 +17,7 @@ export const pkr = (n) => `PKR ${Number(n || 0).toLocaleString('en-PK')}`;
 
 const METHOD_TEXT = {
   STRIPE: 'the card you paid with (card refunds take 5–10 working days to appear)',
+  SAFEPAY: 'the account or card you paid with through Safepay',
   JAZZCASH: 'your JazzCash account',
   EASYPAISA: 'your Easypaisa account',
   MOCK: 'your original payment method',
@@ -68,6 +70,8 @@ export async function createRefunds(tx, tickets, reason) {
     if (await tx.refund.findUnique({ where: { ticketId: ticket.id }, select: { id: true } })) continue;
     const payer = await payerFor(ticket, tx);
     await tx.ticket.update({ where: { id: ticket.id }, data: { status: 'CANCELLED' } });
+    // The NFT is invalidated on-chain too (queued in this transaction, sent by the relayer: nftSyncService.js)
+    await queueNftSync(tx, ticket, 'INVALIDATE', `refund: ${reason}`);
     await tx.resaleListing.updateMany({ where: { ticketId: ticket.id, status: { in: ['ACTIVE', 'PAUSED'] } }, data: { status: 'CANCELLED' } });
     created.push(
       await tx.refund.create({

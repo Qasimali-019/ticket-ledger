@@ -2,17 +2,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, AlertTriangle, ArrowLeft, Ban, CheckCircle2, ChevronRight, Circle, Eye, FolderOpen, Hexagon, ImagePlus, LayoutGrid,
-  LayoutTemplate, Minus, MousePointer2, PenTool, Plus, Redo2, RefreshCw, Save, Send, Square, Table2, Ticket, Trash2, Undo2, Users, X,
+  LayoutTemplate, Lightbulb, ListChecks, Minus, MousePointer2, PenTool, Plus, Redo2, RefreshCw, Save, Send, Square, Table2, Ticket, Trash2, Undo2, Users, X,
 } from 'lucide-react';
 import api from '../utils/api';
-import { TEMPLATES, assignTiers, buildTemplate, layoutInventory, newSectionId, round, validateLayout } from '@venue-core';
+import { TEMPLATES, TEAM_NAME_MAX, applySightScreens, assignTiers, buildTemplate, layoutInventory, newSectionId, round, sightScreenCount, sightScreenSeats, validateLayout, view3dOf } from '@venue-core';
 import VenueMap from '../components/venue/VenueMap';
 import VenueBooking from '../components/venue/VenueBooking';
 import { previewAdapter } from '../components/venue/adapters';
 import EditorOverlay from '../components/venue/editor/EditorOverlay';
 import SectionInspector from '../components/venue/editor/SectionInspector';
 import MiniPlan from '../components/venue/editor/MiniPlan';
-import { ConfirmDialog, NumberField, SelectField, TextField } from '../components/venue/editor/fields';
+import SimpleSeating from '../components/venue/editor/SimpleSeating';
+import { STADIUM_FEATURES } from '../components/venue/venue3dKind';
+import { ColorField, ConfirmDialog, NumberField, Segmented, SelectField, TextField } from '../components/venue/editor/fields';
 import { formatPkr, generated, tierPalette } from '../components/venue/venueTheme';
 import { ACCEPT_ATTR, readImageSize } from '../utils/eventImageSpecs';
 import '../components/venue/venue.css';
@@ -42,7 +44,7 @@ function Banner({ tone = 'info', icon: Icon = AlertCircle, children, onClose }) 
     error: 'bg-rose-50 border-rose-200 text-rose-800',
   };
   return (
-    <div className={`p-3.5 rounded-2xl border text-xs flex gap-2.5 ${tones[tone]}`} role={tone === 'error' ? 'alert' : 'status'}>
+    <div className={`tl-ve-banner tl-ve-banner--${tone} p-3.5 rounded-2xl border text-xs flex gap-2.5 ${tones[tone]}`} role={tone === 'error' ? 'alert' : 'status'}>
       <Icon className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" />
       <div className="flex-1 space-y-1">{children}</div>
       {onClose && (
@@ -136,6 +138,15 @@ export default function VenueEditor() {
   const [showSources, setShowSources] = useState(false);
   const [check, setCheck] = useState(null);
   const [levelFilter, setLevelFilter] = useState('all'); // sections list: all levels or one level
+  // Simple (seats and prices per section) or Advanced (draw, move, block seats); remembered per browser
+  const [mode, setModeState] = useState(() => {
+    try { return localStorage.getItem('tl-ve-mode') || 'simple'; } catch { return 'simple'; }
+  });
+  const setMode = (m) => {
+    setModeState(m);
+    setTool('select');
+    try { localStorage.setItem('tl-ve-mode', m); } catch { /* fine */ }
+  };
   const history = useRef({ past: [], future: [] });
   const coalesce = useRef({ key: null, t: 0 });
   const dragBase = useRef(null);
@@ -414,11 +425,64 @@ export default function VenueEditor() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // Editing shortcuts (outside text fields): Delete removes the selected section, Ctrl+Z / Ctrl+Y undo and redo,
+  // Ctrl+D duplicates, Ctrl+S saves, Esc closes the section settings
+  useEffect(() => {
+    if (!layout || tool === 'draw') return undefined;
+    const onKey = (e) => {
+      if (confirm || previewKey) return;
+      const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 's') {
+        e.preventDefault();
+        if (busy || payload.event.underReview) return;
+        if (published) saveDraft();
+        else if (layout.sections.length) publish();
+        return;
+      }
+      if (typing) return;
+      if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+      else if (mod && k === 'd' && selected) { e.preventDefault(); duplicateSection(selected); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { e.preventDefault(); removeSection(selected); }
+      else if (e.key === 'Escape' && (selected || featureSelected)) { setSelectedId(null); setFeatureSelected(false); if (tool === 'block') setTool('select'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const handleUnits = 7 / (zoomPx || 1);
   const mapClickPoint = (e) => {
     const p = mapRef.current.toSvg(e.clientX, e.clientY);
     if (drawPoints.length >= 3 && Math.hypot(p.x - drawPoints[0][0], p.y - drawPoints[0][1]) < handleUnits * 2) return finishDrawing();
     setDrawPoints((pts) => [...pts, [p.x, p.y]]);
+  };
+
+  // ---------- Removing and duplicating ----------
+  // Removing is one undo step, so it happens straight away; only a section with held or booked seats asks first
+  const removeSection = (sec) => {
+    const apply = () => {
+      update((cur) => ({ ...cur, sections: cur.sections.filter((s) => s.id !== sec.id) }));
+      if (selectedId === sec.id) setSelectedId(null);
+      setConfirm(null);
+      setStatus({ tone: 'info', text: `Removed “${sec.name}”. Save to keep this change.`, undo: true });
+    };
+    if (!protectedBySection[sec.id]) return apply();
+    setConfirm({
+      title: `Remove “${sec.name}”?`,
+      body: <p>This section has held or booked seats, so publishing will be refused while it is missing. You can undo this until you publish.</p>,
+      confirmLabel: 'Remove section',
+      tone: 'danger',
+      onConfirm: apply,
+    });
+  };
+  const duplicateSection = (sec) => {
+    const id = newSectionId();
+    const copy = JSON.parse(JSON.stringify(sec));
+    const shift = (sh) => (sh.type === 'arc' ? { ...sh, a0: sh.a0 + (sh.a1 - sh.a0) + 2, a1: sh.a1 + (sh.a1 - sh.a0) + 2 } : sh.type === 'rect' ? { ...sh, x: sh.x + 30, y: sh.y + 30 } : { ...sh, points: sh.points.map(([x, y]) => [x + 30, y + 30]) });
+    update((cur) => ({ ...cur, sections: [...cur.sections, { ...copy, id, name: uniqueName(sec.name.replace(/\s+\d+$/, '')), shape: shift(copy.shape) }] }));
+    setSelectedId(id);
   };
 
   const toggleBlocked = (key, section) => {
@@ -581,9 +645,17 @@ export default function VenueEditor() {
   const gaCapacity = layout ? layout.sections.filter((s) => s.booking === 'ga').reduce((n, s) => n + (check?.generated.get(s.id)?.stats.positions || 0), 0) : 0;
 
   const tools = [
-    { key: 'select', label: 'Select & move', icon: MousePointer2 },
-    { key: 'draw', label: 'Draw shape', icon: PenTool },
+    { key: 'select', label: 'Select & move', icon: MousePointer2, tip: 'Click a section to edit it; drag to move it' },
+    { key: 'draw', label: 'Draw shape', icon: PenTool, tip: 'Click points around an outline to draw your own section' },
   ];
+  // One line under the toolbar that says what to do next
+  const editorHint = tool === 'draw'
+    ? (drawPoints.length >= 3 ? `${drawPoints.length} points: click the first point or press Enter to finish.` : 'Click on the plan to place the corners of your section.')
+    : tool === 'block'
+      ? 'Click seats to block or unblock them. Esc to stop.'
+      : selected
+        ? `${selected.name}: drag to move, drag the white corners to resize, the green dot to rotate. Settings are on the right.`
+        : 'Click any section on the plan (or in the list) to edit it, or add a new one with the buttons above.';
 
   return (
     <div className="max-w-7xl mx-auto space-y-5 pb-16 text-slate-800">
@@ -623,20 +695,20 @@ export default function VenueEditor() {
             </button>
             {published ? (
               <>
-                <button type="button" onClick={() => saveDraft()} disabled={!dirty || busy} className="tl-dash-btn" title="Saves your work without changing the seats attendees see">
+                <button type="button" onClick={() => saveDraft()} disabled={!dirty || busy || payload.event.underReview} className="tl-dash-btn" title="Saves your work without changing the seats attendees see">
                   <Save className="w-4 h-4" /> {busy === 'save' ? 'Saving…' : 'Save draft'}
                 </button>
-                <button type="button" onClick={publish} disabled={busy || (!dirty && !draftPending)} className="tl-dash-btn tl-dash-btn--green">
+                <button type="button" onClick={publish} disabled={busy || payload.event.underReview || (!dirty && !draftPending)} className="tl-dash-btn tl-dash-btn--green">
                   <Send className="w-4 h-4" /> {busy === 'publish' ? 'Publishing…' : 'Publish changes'}
                 </button>
               </>
             ) : (
               // No plan yet: saving creates the seats, so attendees can see them (a draft alone shows nothing)
-              <button type="button" onClick={publish} disabled={busy || !layout.sections.length} className="tl-dash-btn tl-dash-btn--green">
+              <button type="button" onClick={publish} disabled={busy || payload.event.underReview || !layout.sections.length} className="tl-dash-btn tl-dash-btn--green">
                 <Save className="w-4 h-4" /> {busy === 'publish' ? 'Saving…' : setup ? 'Save & continue' : 'Save seating plan'}
               </button>
             )}
-            {published && !dirty && (setup || ['DRAFT', 'PRELAUNCH_ANALYSIS', 'REJECTED'].includes(ev.status)) && (
+            {published && !dirty && (setup || ['DRAFT', 'PRELAUNCH_ANALYSIS', 'REJECTED'].includes(ev.status) || (ev.prebookDraftId && ev.isHidden)) && (
               <Link to={`/organizer/events/${eventId}/submit${setup ? '?setup=1' : ''}`} className="tl-dash-btn tl-dash-btn--green">
                 Next: Review &amp; submit
               </Link>
@@ -649,9 +721,14 @@ export default function VenueEditor() {
         <>
           <SetupStepper current={3} />
           <Banner tone="info" icon={LayoutTemplate}>
-            <p><strong>Step 4 of 5: Seating plan.</strong> Your event is saved privately. Choose a plan, set each section’s seats and price tier, then press <strong>Save &amp; continue</strong> to review your event and send it for approval.</p>
+            <p><strong>Step 4 of 5: Seating plan.</strong> Your event is saved privately. Pick a layout, set how many seats each section has and its price tier, then press <strong>Save &amp; continue</strong> to review your event and send it for approval.</p>
           </Banner>
         </>
+      )}
+      {ev.underReview && (
+        <Banner tone="warn" icon={AlertTriangle}>
+          <p><strong>Waiting for a TicketLedger admin.</strong> The seating plan and ticket tiers are locked while they review them, so nothing you change here can be saved. <Link className="underline font-semibold" to={`/organizer/events/${eventId}/submit`}>Withdraw it from review</Link> to make changes.</p>
+        </Banner>
       )}
       {payload.legacy?.seats > 0 && (
         <Banner tone={payload.legacy.booked ? 'warn' : 'info'}>
@@ -671,7 +748,12 @@ export default function VenueEditor() {
       ) : null}
       {status && (
         <Banner tone={status.tone} icon={status.tone === 'ok' ? CheckCircle2 : AlertCircle} onClose={() => setStatus(null)}>
-          <p>{status.text}</p>
+          <p>
+            {status.text}
+            {status.undo && history.current.past.length > 0 && (
+              <button type="button" className="ml-2 font-bold underline" onClick={() => { undo(); setStatus(null); }}>Undo</button>
+            )}
+          </p>
           {status.list?.length > 0 && (
             <ul className="list-disc pl-4 space-y-0.5">
               {status.list.map((m, i) => <li key={i}>{m}</li>)}
@@ -694,6 +776,25 @@ export default function VenueEditor() {
         </div>
       ) : (
         <>
+        {mode === 'simple' ? (
+          <SimpleSeating
+            layout={layout}
+            palette={palette}
+            tierList={tierList}
+            tierTotals={tierTotals}
+            issuesBySection={issuesBySection}
+            errorCount={errorCount}
+            saved={Boolean(published) && !dirty}
+            selectedId={selectedId}
+            onSelect={(id) => { setSelectedId(id); setFeatureSelected(false); }}
+            onSectionChange={updateSection}
+            onAllTier={(tierId) => update((cur) => ({ ...cur, sections: cur.sections.map((x) => ({ ...x, tierId })) }))}
+            onAddTier={addTier}
+            onChangePlan={() => setShowSources(true)}
+            onAdvanced={() => setMode('advanced')}
+            mapRef={mapRef}
+          />
+        ) : (
         <div className="tl-ve-shell">
           {/* ---------- Left: sections ---------- */}
           <aside className="tl-ve-panel tl-ve-sections" aria-label="Sections">
@@ -738,6 +839,9 @@ export default function VenueEditor() {
                         {hasError && <AlertTriangle className="w-4 h-4 text-rose-500" aria-label="Has problems" />}
                         <ChevronRight className="w-4 h-4" aria-hidden="true" />
                       </button>
+                      <button type="button" className="tl-ve-sec-del" onClick={() => removeSection(sec)} aria-label={`Remove ${sec.name}`} title="Remove section">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </li>
                   );
                 })}
@@ -748,34 +852,42 @@ export default function VenueEditor() {
           {/* ---------- Centre: toolbar and plan ---------- */}
           <section className="tl-ve-panel tl-ve-canvas" aria-label="Plan">
             <div className="tl-ve-toolbar">
-                <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Editing tools">
-                  {tools.map((t) => (
-                    <button
-                      key={t.key}
-                      type="button"
-                      aria-pressed={tool === t.key}
-                      onClick={() => {
-                        setTool(t.key);
-                        setDrawPoints([]);
-                        if (t.key === 'draw') setStatus({ tone: 'info', text: 'Click around the section’s outline on the plan. Click the first point (or press Enter) to finish, Backspace to undo a point, Esc to cancel.' });
-                      }}
-                      className={`tl-vm-btn ${tool === t.key ? '!bg-[#16a34a] !text-white !border-[#16a34a]' : ''}`}
-                    >
-                      <t.icon className="w-4 h-4" aria-hidden="true" /> {t.label}
-                    </button>
-                  ))}
-                  <span className="w-px h-6 bg-slate-200 mx-1" aria-hidden="true" />
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('rect')}><Square className="w-4 h-4" aria-hidden="true" /> Block</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('arc')}><Circle className="w-4 h-4" aria-hidden="true" /> Curved</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('ga')}><Users className="w-4 h-4" aria-hidden="true" /> Standing</button>
-                  <button type="button" className="tl-vm-btn" onClick={() => addSection('tables')}><Table2 className="w-4 h-4" aria-hidden="true" /> Tables</button>
+                <div className="tl-ve-tools" role="toolbar" aria-label="Editing tools">
+                  <span className="tl-ve-group">
+                    <small>Tool</small>
+                    {tools.map((t) => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        title={t.tip}
+                        aria-pressed={tool === t.key}
+                        onClick={() => {
+                          setTool(t.key);
+                          setDrawPoints([]);
+                          if (t.key === 'draw') setStatus({ tone: 'info', text: 'Click around the section’s outline on the plan. Click the first point (or press Enter) to finish, Backspace to undo a point, Esc to cancel.' });
+                        }}
+                        className={`tl-vm-btn${tool === t.key ? ' is-on' : ''}`}
+                      >
+                        <t.icon className="w-4 h-4" aria-hidden="true" /> {t.label}
+                      </button>
+                    ))}
+                  </span>
+                  <span className="tl-ve-group">
+                    <small>Add</small>
+                    <button type="button" className="tl-vm-btn" title="A straight block of rows" onClick={() => addSection('rect')}><Square className="w-4 h-4" aria-hidden="true" /> Block</button>
+                    <button type="button" className="tl-vm-btn" title="Rows curved around the stage" onClick={() => addSection('arc')}><Circle className="w-4 h-4" aria-hidden="true" /> Curved</button>
+                    <button type="button" className="tl-vm-btn" title="A standing area with a capacity, no seats" onClick={() => addSection('ga')}><Users className="w-4 h-4" aria-hidden="true" /> Standing</button>
+                    <button type="button" className="tl-vm-btn" title="Round tables with chairs" onClick={() => addSection('tables')}><Table2 className="w-4 h-4" aria-hidden="true" /> Tables</button>
+                  </span>
                 </div>
               <div className="tl-ve-toolbar-end">
                 <button type="button" className="tl-vm-btn" onClick={undo} disabled={!history.current.past.length} aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={redo} disabled={!history.current.future.length} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
                 <button type="button" className="tl-vm-btn" onClick={() => setShowSources(true)}><LayoutTemplate className="w-4 h-4" aria-hidden="true" /> Change plan</button>
+                <button type="button" className="tl-vm-btn tl-ve-simplebtn" onClick={() => setMode('simple')} title="Just seats and price tiers per section"><ListChecks className="w-4 h-4" aria-hidden="true" /> Simple view</button>
               </div>
             </div>
+            <p className="tl-ve-hintline" aria-live="polite"><Lightbulb className="w-4 h-4" aria-hidden="true" /> {editorHint}</p>
               {tool === 'draw' && drawPoints.length >= 3 && (
                 <div className="flex gap-2 text-xs">
                   <button type="button" className="px-3 py-1.5 btn-eventfrog text-xs" onClick={() => finishDrawing()}>Finish shape ({drawPoints.length} points)</button>
@@ -838,7 +950,7 @@ export default function VenueEditor() {
                   <button type="button" className="tl-vm-btn" onClick={() => mapRef.current?.zoomOut()} aria-label="Zoom out"><Minus className="w-4 h-4" /></button>
                 </div>
                 <span className="tl-vm-hint hidden md:inline">
-                  {tool === 'block' ? 'Click seats to block or unblock them' : tool === 'draw' ? `Drawing: ${drawPoints.length} point${drawPoints.length === 1 ? '' : 's'}` : 'Click a section to configure it · drag to move · Ctrl + scroll to zoom'}
+                  {tool === 'block' ? 'Click seats to block or unblock them' : tool === 'draw' ? `Drawing: ${drawPoints.length} point${drawPoints.length === 1 ? '' : 's'}` : 'Click a section to configure it · drag to move · Delete removes it · Ctrl + Z undo · Ctrl + scroll to zoom'}
                 </span>
               </div>
           </section>
@@ -852,7 +964,10 @@ export default function VenueEditor() {
                     <h2>{selected.name}</h2>
                     <p>Section settings</p>
                   </div>
-                  <button type="button" className="tl-vm-btn" onClick={() => setSelectedId(null)} aria-label="Close section settings"><X className="w-4 h-4" /></button>
+                  <div className="flex gap-1.5">
+                    <button type="button" className="tl-vm-btn tl-ve-delbtn" onClick={() => removeSection(selected)} aria-label={`Remove ${selected.name}`} title="Remove section (Delete)"><Trash2 className="w-4 h-4" /></button>
+                    <button type="button" className="tl-vm-btn" onClick={() => setSelectedId(null)} aria-label="Close section settings" title="Close (Esc)"><X className="w-4 h-4" /></button>
+                  </div>
                 </div>
                 <SectionInspector
                   key={selected.id}
@@ -867,26 +982,8 @@ export default function VenueEditor() {
                     setTool((t) => (t === 'block' ? 'select' : 'block'));
                     mapRef.current?.fitSection(selected.id);
                   }}
-                  onDuplicate={() => {
-                    const id = newSectionId();
-                    const copy = JSON.parse(JSON.stringify(selected));
-                    const shift = (sh) => (sh.type === 'arc' ? { ...sh, a0: sh.a0 + (sh.a1 - sh.a0) + 2, a1: sh.a1 + (sh.a1 - sh.a0) + 2 } : sh.type === 'rect' ? { ...sh, x: sh.x + 30, y: sh.y + 30 } : { ...sh, points: sh.points.map(([x, y]) => [x + 30, y + 30]) });
-                    update((cur) => ({ ...cur, sections: [...cur.sections, { ...copy, id, name: uniqueName(selected.name.replace(/\s+\d+$/, '')), shape: shift(copy.shape) }] }));
-                    setSelectedId(id);
-                  }}
-                  onDelete={() =>
-                    setConfirm({
-                      title: `Remove “${selected.name}”?`,
-                      body: <p>{protectedBySection[selected.id] ? 'This section has held or booked seats, so publishing will be refused while it is missing.' : 'You can undo this until you publish.'}</p>,
-                      confirmLabel: 'Remove section',
-                      tone: 'danger',
-                      onConfirm: () => {
-                        update((cur) => ({ ...cur, sections: cur.sections.filter((s) => s.id !== selected.id) }));
-                        setSelectedId(null);
-                        setConfirm(null);
-                      },
-                    })
-                  }
+                  onDuplicate={() => duplicateSection(selected)}
+                  onDelete={() => removeSection(selected)}
                 />
               </>
             ) : (
@@ -915,6 +1012,39 @@ export default function VenueEditor() {
                     </>
                   )}
                 </section>
+                {STADIUM_FEATURES.includes(layout.feature?.kind) && (() => {
+                  const v3 = view3dOf(layout);
+                  // Typed text is kept as typed (spaces included); the 3D view trims it when drawing
+                  const setV3 = (patch, key) => update({ ...layout, view3d: { ...v3, teamName: layout.view3d?.teamName ?? '', ...patch } }, key);
+                  const screened = sightScreenCount(layout);
+                  const possible = Object.values(sightScreenSeats(layout)).reduce((n, l) => n + l.length, 0);
+                  const roofs = layout.sections.filter((s) => s.view3d?.roof).length;
+                  return (
+                    <section className="space-y-2.5 pt-3 border-t border-slate-100">
+                      <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-wide">3D stadium</h3>
+                      <p className="text-[11px] text-slate-500">How the ground looks in the customers’ 3D view. Roofs are set per stand: select a stand and turn on “Roof over this stand”{roofs ? ` (${roofs} now)` : ''}.</p>
+                      <TextField label="Team name on the roof" value={layout.view3d?.teamName ?? ''} maxLength={TEAM_NAME_MAX} placeholder="e.g. Lahore Qalandars" onChange={(teamName) => setV3({ teamName }, 'v3-team')} hint={!roofs && v3.teamName ? 'Add a roof to a stand to show it.' : undefined} />
+                      <div className="grid grid-cols-2 gap-2">
+                        <ColorField label="Team colour" value={v3.teamColors[0]} onChange={(c) => setV3({ teamColors: [c, v3.teamColors[1]] }, 'v3-c1')} />
+                        <ColorField label="Second colour" value={v3.teamColors[1]} onChange={(c) => setV3({ teamColors: [v3.teamColors[0], c] }, 'v3-c2')} />
+                      </div>
+                      <Segmented label="Seat colours" value={v3.seatColors} onChange={(seatColors) => setV3({ seatColors })} options={[{ value: 'tiers', label: 'By ticket type' }, { value: 'team', label: 'Team colours' }]} />
+                      {layout.feature?.kind === 'cricket' && (
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <p className="text-[11px] text-slate-600">
+                          <strong className="text-slate-800">Sight screens.</strong>{' '}
+                          {screened ? `${screened} seats behind the sight screens are blocked (not sold), so batters can see the ball.` : `${possible} seats in the front rows behind the sight screens can be blocked so they are not sold.`}
+                        </p>
+                        {screened ? (
+                          <button type="button" className="tl-vm-btn" onClick={() => update(applySightScreens(layout, false))}>Unblock sight-screen seats</button>
+                        ) : (
+                          <button type="button" className="tl-vm-btn" disabled={!possible} onClick={() => update(applySightScreens(layout, true))}>Block seats behind the sight screens</button>
+                        )}
+                      </div>
+                      )}
+                    </section>
+                  );
+                })()}
                 <section className="space-y-2.5 pt-3 border-t border-slate-100">
                   <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-wide">Uploaded plan</h3>
                   {layout.background ? (
@@ -936,6 +1066,7 @@ export default function VenueEditor() {
             )}
           </aside>
         </div>
+        )}
 
         {/* ---------- Totals bar ---------- */}
         {totals && (
@@ -958,7 +1089,24 @@ export default function VenueEditor() {
               {errorCount ? <AlertTriangle className="w-5 h-5" aria-hidden="true" /> : <CheckCircle2 className="w-5 h-5" aria-hidden="true" />}
               <div>
                 <strong>{errorCount ? `${errorCount} problem${errorCount === 1 ? '' : 's'} to fix` : dirty ? 'Unsaved changes' : published ? 'Seating saved' : 'Ready to save'}</strong>
-                <small>{errorCount ? 'See the list below.' : dirty ? 'Save to keep your changes.' : 'All changes saved.'}</small>
+                <small>{errorCount ? 'See the list below.' : dirty ? 'Save to keep your changes (Ctrl+S).' : 'All changes saved.'}</small>
+              </div>
+              {/* The same save as the page header, always in reach at the bottom of the screen */}
+              <div className="tl-ve-ready-actions">
+                {published ? (
+                  <button type="button" onClick={publish} disabled={busy || payload.event.underReview || (!dirty && !draftPending)} className="tl-dash-btn tl-dash-btn--green">
+                    <Send className="w-4 h-4" /> {busy === 'publish' ? 'Publishing…' : 'Publish changes'}
+                  </button>
+                ) : (
+                  <button type="button" onClick={publish} disabled={busy || payload.event.underReview || !layout.sections.length} className="tl-dash-btn tl-dash-btn--green">
+                    <Save className="w-4 h-4" /> {busy === 'publish' ? 'Saving…' : setup ? 'Save & continue' : 'Save seating plan'}
+                  </button>
+                )}
+                {published && !dirty && (setup || ['DRAFT', 'PRELAUNCH_ANALYSIS', 'REJECTED'].includes(ev.status) || (ev.prebookDraftId && ev.isHidden)) && (
+                  <Link to={`/organizer/events/${eventId}/submit${setup ? '?setup=1' : ''}`} className="tl-dash-btn tl-dash-btn--green">
+                    Next: Review <ChevronRight className="w-4 h-4" />
+                  </Link>
+                )}
               </div>
             </div>
           </div>

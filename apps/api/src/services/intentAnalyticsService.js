@@ -1,6 +1,78 @@
+import { canAccessEvent, eventWhereFor, memberContext } from './orgAccess.js';
+import { LEFT_CHECKOUT_ACTIONS } from './checkoutOutcome.js';
+import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
-import mlService from './mlService.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from './notificationService.js';
+import { createRecoveryCode, normalizeCode, MAX_PERCENT } from './discountService.js';
+import { assertOnSale } from './eventToolsService.js';
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+/**
+ * Reminders ask people to buy, so they go out only while the event is on sale: published, not hidden, inside its
+ * sales window and not started or ended (assertOnSale). Null when allowed, else the reason.
+ */
+export function reminderRefusal(event, now = new Date()) {
+  if (event.status !== 'PUBLISHED' || event.isHidden) {
+    return `${event.name} is not on sale (${event.isHidden ? 'hidden' : event.status.toLowerCase()}), so no reminders can be sent.`;
+  }
+  try {
+    assertOnSale(event, now);
+    return null;
+  } catch (err) {
+    return `${err.message} No reminders can be sent.`;
+  }
+}
+const assertCanRemind = (event) => {
+  const reason = reminderRefusal(event);
+  if (reason) throw Object.assign(httpError(409, reason), { code: 'EVENT_NOT_ON_SALE' });
+};
+
+/**
+ * The discount a recovery reminder carries:
+ *   - discountCode: an existing code of the organization that works on this event (shared by everyone reminded)
+ *   - discountPercent: a new personal, single-use code for this customer (valid `validHours`, default 48)
+ *   - neither: no discount, just the reminder
+ */
+async function recoveryDiscount({ event, targetUserId, discountCode, discountPercent, validHours, requesterUser }) {
+  const code = normalizeCode(discountCode);
+  if (code) {
+    const dc = await prisma.discountCode.findUnique({ where: { companyId_code: { companyId: event.companyId, code } } });
+    if (!dc || !dc.active || (dc.eventId && dc.eventId !== event.id)) throw httpError(400, `"${code}" is not an active discount code for this event. Create it under Discount codes first, or send a personal code instead.`);
+    if (dc.endsAt && dc.endsAt <= new Date()) throw httpError(400, `"${code}" has expired.`);
+    if (dc.restrictedToUserId && dc.restrictedToUserId !== targetUserId) throw httpError(400, `"${code}" is a personal code for another customer.`);
+    return dc;
+  }
+  if (discountPercent) {
+    const pct = Number(discountPercent);
+    if (!(pct >= 1 && pct <= MAX_PERCENT)) throw httpError(400, `The discount must be between 1 and ${MAX_PERCENT}%.`);
+    return createRecoveryCode({ companyId: event.companyId, eventId: event.id, userId: targetUserId, percent: pct, validHours: validHours || 48, createdById: requesterUser.id });
+  }
+  return null;
+}
+
+export const offerText = (dc) => {
+  if (!dc) return '';
+  const amount = dc.type === 'PERCENT' ? `${Number(dc.value)}% off` : `PKR ${Number(dc.value).toLocaleString()} off`;
+  const until = dc.endsAt ? ` before ${dc.endsAt.toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Karachi' })}` : '';
+  return ` Use code ${dc.code} at checkout for ${amount}${until}.`;
+};
+
+/**
+ * The one intent rule both pages use (Purchase intent and Abandoned checkouts): 40 base, +15 for 3+ views,
+ * +20 seat chosen, +25 checkout started, −10 left a checkout, 95 once bought; kept within 10..99.
+ * HIGH = 75+, MODERATE = 55+, else LOW.
+ */
+export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted = false, leftCheckout = false, bought = false }) {
+  let score = 40;
+  if (views >= 3) score += 15;
+  if (seatChosen) score += 20;
+  if (checkoutStarted) score += 25;
+  if (leftCheckout) score -= 10;
+  if (bought) score = 95;
+  score = Math.min(99, Math.max(10, score));
+  return { score, level: score >= 75 ? 'HIGH' : score >= 55 ? 'MODERATE' : 'LOW' };
+}
 
 /**
  * Service to aggregate purchase intent analytics, conversion funnels, and attendee engagement for an event
@@ -24,33 +96,34 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   }
 
   // 2. Validate organizer access
-  if (requesterUser.role !== 'SUPER_ADMIN' && event.company.userId !== requesterUser.id) {
+  if (!(await canAccessEvent(requesterUser, event, { permission: 'attendee.view' }))) {
     const error = new Error('Access denied: You can only view analytics for your own events');
     error.status = 403;
     throw error;
   }
 
-  // 3. Fetch all behavior events recorded for this event
-  const rawBehaviorEvents = await prisma.behaviorEvent.findMany({
-    where: { eventId },
-    include: {
-      user: {
-        select: { id: true, name: true, email: true, phone: true, city: true },
-      },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  // Also fetch orders for this event to verify completed payments and tickets
-  const orders = await prisma.order.findMany({
-    where: { eventId },
-    include: {
-      tickets: true,
-      user: {
-        select: { id: true, name: true, email: true },
-      },
-    },
-  });
+  // 3. Per person (account, else browser session) on this event: counted in the database, never by loading
+  //    the behaviour log (test_intent_analytics_sql.mjs checks the numbers equal the earlier in-memory version)
+  const people = await prisma.$queryRaw`
+    SELECT b."userId", CASE WHEN b."userId" IS NULL THEN b."sessionId" END AS "sessionId",
+      COUNT(*) FILTER (WHERE b."action" = 'event_view')::int AS views,
+      COUNT(*) FILTER (WHERE b."action" IN ('seat_selected', 'seat_locked'))::int AS "seatSelections",
+      COUNT(*) FILTER (WHERE b."action" = 'checkout_started')::int AS "checkoutStarts",
+      COUNT(*) FILTER (WHERE b."action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)}))::int AS "checkoutAbandons",
+      COUNT(*) FILTER (WHERE b."action" = 'payment_completed')::int AS payments,
+      COUNT(*) FILTER (WHERE b."action" = 'ticket_purchased')::int AS tickets,
+      MAX(b."createdAt") AS "lastActive",
+      MAX(u."name") AS name, MAX(u."email") AS email, MAX(u."phone") AS phone, MAX(u."city") AS city
+    FROM "BehaviorEvent" b LEFT JOIN "User" u ON u."id" = b."userId"
+    WHERE b."eventId" = ${eventId} AND COALESCE(b."userId", NULLIF(b."sessionId", '')) IS NOT NULL
+    GROUP BY b."userId", CASE WHEN b."userId" IS NULL THEN b."sessionId" END
+    ORDER BY "lastActive" DESC`;
+  // Paid orders per customer (orders and their tickets)
+  const paidRows = await prisma.$queryRaw`
+    SELECT o."userId", COUNT(*)::int AS orders, COALESCE(SUM(t.n), 0)::int AS tickets
+    FROM "Order" o LEFT JOIN (SELECT "orderId", COUNT(*)::int AS n FROM "Ticket" GROUP BY "orderId") t ON t."orderId" = o."id"
+    WHERE o."eventId" = ${eventId} AND o."status"::text IN ('SUCCESSFUL', 'PARTIALLY_REFUNDED')
+    GROUP BY o."userId"`;
 
   // 4. Calculate Conversion Funnel Stages
   // Stages: Viewed -> Seat Selected -> Checkout Started -> Payment Completed -> Ticket Issued
@@ -59,81 +132,35 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   const checkoutStarters = new Set();
   const paymentCompleters = new Set();
   const ticketHolders = new Set();
-
-  // Track session/user behavior maps
   const userSessionMap = new Map();
-
-  for (const b of rawBehaviorEvents) {
-    const identifier = b.userId || b.sessionId;
-    if (!identifier) continue;
-
-    if (!userSessionMap.has(identifier)) {
-      userSessionMap.set(identifier, {
-        userId: b.userId,
-        sessionId: b.sessionId,
-        user: b.user,
-        views: 0,
-        seatSelections: 0,
-        checkoutStarts: 0,
-        checkoutAbandons: 0,
-        payments: 0,
-        tickets: 0,
-        lastActive: b.createdAt,
-        latestMetadata: b.metadata || {},
-      });
-    }
-
-    const entry = userSessionMap.get(identifier);
-    if (b.createdAt > entry.lastActive) {
-      entry.lastActive = b.createdAt;
-    }
-
-    switch (b.action) {
-      case 'event_view':
-        viewers.add(identifier);
-        entry.views += 1;
-        break;
-      case 'seat_selected':
-      case 'seat_locked':
-        viewers.add(identifier);
-        seatSelectors.add(identifier);
-        entry.seatSelections += 1;
-        break;
-      case 'checkout_started':
-        viewers.add(identifier);
-        seatSelectors.add(identifier);
-        checkoutStarters.add(identifier);
-        entry.checkoutStarts += 1;
-        break;
-      case 'checkout_abandoned':
-        entry.checkoutAbandons += 1;
-        break;
-      case 'payment_completed':
-        paymentCompleters.add(identifier);
-        entry.payments += 1;
-        break;
-      case 'ticket_purchased':
-        ticketHolders.add(identifier);
-        entry.tickets += 1;
-        break;
-      default:
-        break;
-    }
+  for (const r of people) {
+    const identifier = r.userId || r.sessionId;
+    if (r.views || r.seatSelections || r.checkoutStarts) viewers.add(identifier);
+    if (r.seatSelections || r.checkoutStarts) seatSelectors.add(identifier);
+    if (r.checkoutStarts) checkoutStarters.add(identifier);
+    if (r.payments) paymentCompleters.add(identifier);
+    if (r.tickets) ticketHolders.add(identifier);
+    userSessionMap.set(identifier, {
+      userId: r.userId, sessionId: r.sessionId,
+      user: r.userId ? { id: r.userId, name: r.name, email: r.email, phone: r.phone, city: r.city } : null,
+      views: r.views, seatSelections: r.seatSelections, checkoutStarts: r.checkoutStarts, checkoutAbandons: r.checkoutAbandons,
+      payments: r.payments, tickets: r.tickets, lastActive: r.lastActive,
+    });
   }
 
-  // Cross-reference completed orders for this event
-  for (const ord of orders) {
-    if (ord.status === 'SUCCESSFUL') {
-      paymentCompleters.add(ord.userId);
-      if (ord.tickets && ord.tickets.length > 0) {
-        ticketHolders.add(ord.userId);
-      }
-      if (userSessionMap.has(ord.userId)) {
-        const u = userSessionMap.get(ord.userId);
-        u.payments += 1;
-        u.tickets += (ord.tickets?.length || 1);
-      }
-    }
+  // Completed orders are the truth for who paid: a signed-in person's payments and tickets come from their
+  // orders (the payment_completed / ticket_purchased events are the same purchases, so they are not added again)
+  const paidByUser = new Map();
+  for (const p of paidRows) {
+    paymentCompleters.add(p.userId);
+    if (p.tickets > 0) ticketHolders.add(p.userId);
+    paidByUser.set(p.userId, p);
+  }
+  for (const u of userSessionMap.values()) {
+    if (!u.userId) continue;
+    const p = paidByUser.get(u.userId);
+    u.payments = p?.orders || 0;
+    u.tickets = p?.tickets || 0;
   }
 
   // If synthetic/low event behavior count in early stage, ensure baseline realism
@@ -184,21 +211,31 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   const abandonedUsers = [];
   let totalIntentScoreSum = 0;
   let scoredProspectCount = 0;
+  let highIntentCount = 0;
+  let buyersCount = 0;
+  let abandonedCheckouts = 0; // checkout attempts that did not end in a payment (also by people who bought later)
+  let abandonedCheckoutPeople = 0;
+  let signedInWatchers = 0;
 
   for (const [identifier, profile] of userSessionMap.entries()) {
     const hasBought = profile.tickets > 0 || profile.payments > 0;
+    // Every checkout start that did not end in a paid order counts as one abandoned checkout
+    const leftCheckouts = Math.max(profile.checkoutAbandons, profile.checkoutStarts - profile.payments, 0);
+    abandonedCheckouts += leftCheckouts;
+    if (leftCheckouts > 0) abandonedCheckoutPeople += 1;
+    if (hasBought) buyersCount += 1;
+    if (profile.userId) signedInWatchers += 1;
 
-    // Use ML intent calculation
-    let intentScore = 40.0;
-    if (profile.views >= 3) intentScore += 15.0;
-    if (profile.seatSelections >= 1) intentScore += 20.0;
-    if (profile.checkoutStarts >= 1) intentScore += 25.0;
-    if (profile.checkoutAbandons >= 1) intentScore -= 10.0;
-    if (hasBought) intentScore = 95.0;
-
-    intentScore = Math.min(99.0, Math.max(10.0, intentScore));
-    totalIntentScoreSum += intentScore;
-    scoredProspectCount += 1;
+    // Rule-based intent score (fixed points per signal; no model). Step 6: labelled score_source 'rules'.
+    const { score: intentScore } = intentRuleScore({
+      views: profile.views, seatChosen: profile.seatSelections >= 1, checkoutStarted: profile.checkoutStarts >= 1,
+      leftCheckout: profile.checkoutAbandons >= 1, bought: hasBought,
+    });
+    // The average describes people who have NOT bought yet (buyers are fixed at 95 and would inflate it)
+    if (!hasBought) {
+      totalIntentScoreSum += intentScore;
+      scoredProspectCount += 1;
+    }
 
     let intentLevel = 'LOW';
     let recommendedAction = 'PASSIVE_RETENTION';
@@ -222,6 +259,8 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
       views: profile.views,
       seatSelections: profile.seatSelections,
       checkoutStarts: profile.checkoutStarts,
+      abandonedCheckouts: leftCheckouts,
+      ordersPaid: profile.payments,
       hasPurchased: hasBought,
       intentScore: Math.round(intentScore),
       intentLevel,
@@ -229,13 +268,14 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
       lastActive: profile.lastActive,
     };
 
-    // Classify into Users Likely to Buy
-    if (intentScore >= 55.0) {
+    // Users likely to buy: people who have NOT bought yet with a score of 55+ (reminding a buyer makes no sense)
+    if (intentScore >= 55.0 && !hasBought) {
       usersLikelyToBuy.push(prospectData);
+      if (intentLevel === 'HIGH') highIntentCount += 1;
     }
 
-    // Classify into Abandoned Users
-    if (profile.checkoutAbandons > 0 || (profile.checkoutStarts > 0 && !hasBought) || (profile.seatSelections > 0 && !hasBought)) {
+    // To recover: people who chose seats or started checkout and have NOT bought
+    if (!hasBought && (profile.checkoutAbandons > 0 || profile.checkoutStarts > 0 || profile.seatSelections > 0)) {
       abandonedUsers.push({
         ...prospectData,
         abandonmentStage: profile.checkoutStarts > 0 
@@ -256,9 +296,10 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
 
   const avgIntentScore = scoredProspectCount > 0 
     ? Math.round(totalIntentScoreSum / scoredProspectCount) 
-    : 65;
+    : 0; // no prospects: no score (was a made-up 65)
 
   return {
+    score_source: 'rules',
     eventId: event.id,
     eventName: event.name,
     eventType: event.type,
@@ -267,11 +308,18 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     eventDate: event.date,
     companyName: event.company.companyName,
     summary: {
-      totalWatchers: viewedCount,
+      totalWatchers: viewers.size,
+      signedInWatchers,
+      guestWatchers: Math.max(0, userSessionMap.size - signedInWatchers),
       usersLikelyToBuyCount: usersLikelyToBuy.length,
+      highIntentCount,
+      moderateIntentCount: usersLikelyToBuy.length - highIntentCount,
+      buyersCount,
       abandonedUsersCount: abandonedUsers.length,
+      abandonedCheckouts,
+      abandonedCheckoutPeople,
       ticketsIssuedCount: ticketIssuedCount,
-      overallConversionRate: Math.min(100, Math.round((ticketIssuedCount / viewedCount) * 100)),
+      overallConversionRate: viewers.size ? Math.min(100, Math.round((ticketIssuedCount / viewers.size) * 100)) : 0,
       avgIntentScore,
     },
     funnel,
@@ -300,11 +348,12 @@ export const sendAttendeeReminder = async ({
   }
 
   // Permission check
-  if (requesterUser.role !== 'SUPER_ADMIN' && event.company.userId !== requesterUser.id) {
+  if (!(await canAccessEvent(requesterUser, event, { permission: 'attendee.contact' }))) {
     const error = new Error('Access denied: You cannot send reminders for this event');
     error.status = 403;
     throw error;
   }
+  assertCanRemind(event);
 
   const user = await prisma.user.findUnique({
     where: { id: targetUserId },
@@ -370,6 +419,8 @@ export const sendBatchAttendeeReminders = async ({
   requesterUser,
 }) => {
   const analytics = await getEventIntentAnalytics(eventId, requesterUser);
+  // The whole batch is refused up front, instead of every send failing quietly
+  assertCanRemind(await prisma.event.findUnique({ where: { id: eventId } }));
   const targetList = targetAudience === 'ABANDONED' 
     ? analytics.abandonedUsers 
     : analytics.usersLikelyToBuy;
@@ -404,6 +455,49 @@ export const sendBatchAttendeeReminders = async ({
 };
 
 /**
+ * Cart value from what was recorded: the newest checkout amount (cartValue / totalAmount), else the newest
+ * held seat's price, else the event's cheapest tier (an estimate, labelled as such). Never a made-up figure.
+ */
+function cartValueOf(item, event) {
+  if (item.recordedCart > 0) return { cartValue: item.recordedCart, cartValueSource: 'recorded' };
+  if (item.seatPrice > 0) return { cartValue: item.seatPrice, cartValueSource: 'seat_price' };
+  const prices = (event?.tiers || []).map((t) => Number(t.price)).filter((x) => x > 0);
+  return { cartValue: prices.length ? Math.min(...prices) : 0, cartValueSource: prices.length ? 'cheapest_tier' : 'unknown' };
+}
+
+/**
+ * A JSON value as a number the way JavaScript's Number() reads the values the app records (numbers, numeric
+ * strings, true = 1); anything else is null. Used for cart values and seat prices kept in behaviour metadata.
+ */
+function jsonNumber(x) {
+  return Prisma.sql`(CASE jsonb_typeof(${x})
+    WHEN 'number' THEN (${x} #>> '{}')::numeric
+    WHEN 'string' THEN CASE WHEN (${x} #>> '{}') ~ '^[[:space:]]*[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?[[:space:]]*$' THEN btrim(${x} #>> '{}')::numeric END
+    WHEN 'boolean' THEN CASE WHEN ${x} = 'true'::jsonb THEN 1 ELSE 0 END
+  END)`;
+}
+
+/**
+ * Why the person left: a RECORDED reason when the app logged one (payment failed, removed tickets, seat hold ran
+ * out), otherwise only what the steps show (labelled as not recorded). No reason is invented.
+ */
+function abandonReason(item) {
+  if (item.rPayment) {
+    return { likelyReason: 'PAYMENT_FAILED', reasonSource: 'recorded', reasonDetail: 'A payment attempt failed or was not completed at the payment step.', recommendedAction: 'OFFER_PAYMENT_HELP' };
+  }
+  if (item.rRemoved) {
+    return { likelyReason: 'REMOVED_TICKETS', reasonSource: 'recorded', reasonDetail: 'They removed the tickets from their cart themselves.', recommendedAction: 'SEND_REMINDER_WITH_DISCOUNT' };
+  }
+  if (item.rHold) {
+    return { likelyReason: 'HOLD_EXPIRED', reasonSource: 'recorded', reasonDetail: 'The 10-minute seat hold ran out before they paid.', recommendedAction: 'SEND_REMINDER' };
+  }
+  if (item.startedCheckout) {
+    return { likelyReason: 'LEFT_AT_CHECKOUT', reasonSource: 'steps', reasonDetail: 'Opened checkout and left without paying. No reason was recorded.', recommendedAction: 'SEND_REMINDER' };
+  }
+  return { likelyReason: 'LEFT_AFTER_SEAT', reasonSource: 'steps', reasonDetail: 'Chose a seat but never opened checkout. No reason was recorded.', recommendedAction: 'SEND_REMINDER' };
+}
+
+/**
  * MODULE 18: Global Abandoned Intent Dashboard
  * Evaluates attendees who:
  * - viewed event,
@@ -420,12 +514,10 @@ export const getAbandonedIntentDashboard = async ({
   requesterUser,
 }) => {
   // 1. Determine events accessible by the requester
-  const eventWhere = {};
+  let eventWhere = {};
   if (requesterUser.role !== 'SUPER_ADMIN') {
-    const company = await prisma.company.findUnique({
-      where: { userId: requesterUser.id },
-    });
-    if (!company) {
+    const ctx = await memberContext(requesterUser);
+    if (!ctx || !ctx.permissions.has('attendee.view')) {
       return {
         summary: {
           totalAbandonedUsers: 0,
@@ -437,11 +529,11 @@ export const getAbandonedIntentDashboard = async ({
         abandonedUsers: [],
       };
     }
-    eventWhere.companyId = company.id;
+    eventWhere = eventWhereFor(ctx, 'attendee.view');
   }
 
   if (eventId) {
-    eventWhere.id = eventId;
+    eventWhere = { AND: [eventWhere, { id: eventId }] };
   }
 
   const accessibleEvents = await prisma.event.findMany({
@@ -456,6 +548,7 @@ export const getAbandonedIntentDashboard = async ({
 
   if (accessibleEventIds.length === 0) {
     return {
+      score_source: 'rules',
       summary: {
         totalAbandonedUsers: 0,
         recoverableRevenuePkr: 0,
@@ -467,90 +560,49 @@ export const getAbandonedIntentDashboard = async ({
     };
   }
 
-  // 2. Fetch all behavior events for these events
-  const behaviorEvents = await prisma.behaviorEvent.findMany({
-    where: {
-      eventId: { in: accessibleEventIds },
-    },
-    include: {
-      user: {
-        select: { id: true, name: true, email: true, phone: true, city: true },
-      },
-      event: {
-        select: { id: true, name: true, city: true, venue: true, date: true, type: true },
-      },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  // 3. Fetch completed orders/tickets for these events to exclude purchasers
-  const orders = await prisma.order.findMany({
-    where: {
-      eventId: { in: accessibleEventIds },
-      status: 'SUCCESSFUL',
-    },
-    select: { userId: true, eventId: true },
-  });
-
-  const purchasedSet = new Set();
-  for (const o of orders) {
-    purchasedSet.add(`${o.userId}_${o.eventId}`);
-  }
-
-  // Also check ticket records directly
-  const tickets = await prisma.ticket.findMany({
-    where: {
-      eventId: { in: accessibleEventIds },
-      status: 'ACTIVE',
-    },
-    select: { userId: true, eventId: true },
-  });
-  for (const t of tickets) {
-    purchasedSet.add(`${t.userId}_${t.eventId}`);
-  }
-
-  // 4. Group behavior by User/Session per Event
-  const groupMap = new Map();
-
-  for (const b of behaviorEvents) {
-    const userOrSess = b.userId || b.sessionId;
-    const evId = b.eventId;
-    if (!userOrSess || !evId) continue;
-
-    const groupKey = `${userOrSess}_${evId}`;
-
-    if (!groupMap.has(groupKey)) {
-      groupMap.set(groupKey, {
-        userId: b.userId,
-        sessionId: b.sessionId,
-        user: b.user,
-        event: b.event || eventMap.get(evId),
-        eventId: evId,
-        views: 0,
-        selectedSeat: false,
-        startedCheckout: false,
-        abandonedCheckout: false,
-        lastAction: b.action,
-        lastActionTime: b.createdAt,
-        latestMetadata: b.metadata || {},
-        allActions: [],
-      });
-    }
-
-    const item = groupMap.get(groupKey);
-    item.allActions.push({ action: b.action, time: b.createdAt, metadata: b.metadata });
-
-    if (b.action === 'event_view') item.views += 1;
-    if (b.action === 'seat_selected' || b.action === 'seat_locked') item.selectedSeat = true;
-    if (b.action === 'checkout_started') item.startedCheckout = true;
-    if (b.action === 'checkout_abandoned') item.abandonedCheckout = true;
-
-    if (b.createdAt > item.lastActionTime) {
-      item.lastAction = b.action;
-      item.lastActionTime = b.createdAt;
-      item.latestMetadata = b.metadata || {};
-    }
-  }
+  // 2-4. One row per person (account, else session) per event who chose a seat, started or left checkout and
+  //      has not bought (no paid order and no live ticket for that event). Counted in the database, never by
+  //      loading the behaviour log; the reason and cart value come from the same recorded metadata as before
+  //      (test_intent_analytics_sql.mjs checks the result equals the earlier in-memory version).
+  const groups = await prisma.$queryRaw`
+    WITH r AS (
+      SELECT b."id", b."userId", b."sessionId", b."eventId", b."action", b."createdAt", b."metadata"->>'reason' AS reason,
+        COALESCE(b."userId", b."sessionId") || '_' || b."eventId" AS gkey,
+        ${jsonNumber(Prisma.sql`COALESCE(NULLIF(b."metadata"->'cartValue', 'null'::jsonb), b."metadata"->'totalAmount')`)} AS cartv,
+        ${jsonNumber(Prisma.sql`b."metadata"->'price'`)} AS pricev
+      FROM "BehaviorEvent" b
+      WHERE b."eventId" = ANY(${accessibleEventIds}) AND COALESCE(b."userId", NULLIF(b."sessionId", '')) IS NOT NULL
+    ), g AS (
+      SELECT gkey, MAX("userId") AS "userId", MAX("eventId") AS "eventId",
+        COUNT(*) FILTER (WHERE "action" = 'event_view')::int AS views,
+        bool_or("action" IN ('seat_selected', 'seat_locked')) AS "selectedSeat",
+        bool_or("action" = 'checkout_started') AS "startedCheckout",
+        bool_or("action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)})) AS "abandonedCheckout",
+        bool_or("action" = 'payment_failed' OR reason IN ('payment_failure', 'payment_hesitation')) AS "rPayment",
+        bool_or("action" = 'checkout_cancelled' OR reason IN ('user_discarded_tickets', 'CUSTOMER_CANCELLED')) AS "rRemoved",
+        bool_or("action" IN ('checkout_expired', 'seat_hold_released') OR reason IN ('seat_hold_released', 'HOLD_EXPIRED')) AS "rHold",
+        (array_agg(cartv ORDER BY "createdAt" DESC, id DESC) FILTER (WHERE cartv > 0))[1] AS "recordedCart",
+        (array_agg(pricev ORDER BY "createdAt" DESC, id DESC) FILTER (WHERE pricev > 0 AND "action" IN ('seat_selected', 'seat_locked')))[1] AS "seatPrice"
+      FROM r GROUP BY gkey
+      HAVING bool_or("action" IN ('seat_selected', 'seat_locked', 'checkout_started', ${Prisma.join(LEFT_CHECKOUT_ACTIONS)}))
+    ), latest AS (
+      -- newest row of the group (two at the same instant: the higher row id)
+      SELECT DISTINCT ON (gkey) gkey, "action" AS "lastAction", "createdAt" AS "lastActionTime", "sessionId" FROM r ORDER BY gkey, "createdAt" DESC, id DESC
+    )
+    SELECT g.*, latest."lastAction", latest."lastActionTime", latest."sessionId", u."name", u."email", u."phone", u."city"
+    FROM g JOIN latest ON latest.gkey = g.gkey LEFT JOIN "User" u ON u."id" = g."userId"
+    WHERE g."userId" IS NULL OR NOT (
+      EXISTS (SELECT 1 FROM "Order" o WHERE o."userId" = g."userId" AND o."eventId" = g."eventId" AND o."status"::text IN ('SUCCESSFUL', 'PARTIALLY_REFUNDED'))
+      OR EXISTS (SELECT 1 FROM "Ticket" t WHERE t."userId" = g."userId" AND t."eventId" = g."eventId" AND t."status"::text IN ('ACTIVE', 'SCANNED'))
+    )
+    ORDER BY latest."lastActionTime" DESC, g.gkey`;
+  const groupMap = new Map(groups.map((g) => [g.gkey, {
+    ...g,
+    user: g.userId ? { id: g.userId, name: g.name, email: g.email, phone: g.phone, city: g.city } : null,
+    event: eventMap.get(g.eventId),
+    recordedCart: g.recordedCart == null ? null : Number(g.recordedCart),
+    seatPrice: g.seatPrice == null ? null : Number(g.seatPrice),
+  }]));
 
   // 5. Filter for users who engaged/abandoned and DID NOT buy
   const abandonedList = [];
@@ -559,59 +611,16 @@ export const getAbandonedIntentDashboard = async ({
   let totalScoreSum = 0;
 
   for (const [key, item] of groupMap.entries()) {
-    // Check if user has purchased this event
-    const hasBought = item.userId ? purchasedSet.has(`${item.userId}_${item.eventId}`) : false;
-    if (hasBought) continue;
+    // Buyers, and people who only viewed, are already left out by the query above
 
-    // Must have abandoned checkout OR (started checkout and dropped off) OR (selected seat and dropped off)
-    const isAbandoned = item.abandonedCheckout || item.startedCheckout || item.selectedSeat;
-    if (!isAbandoned) continue;
-
-    // Calculate Purchase Intent Score
-    let score = 45;
-    if (item.views >= 2) score += 10;
-    if (item.selectedSeat) score += 15;
-    if (item.startedCheckout) score += 20;
-    if (item.abandonedCheckout) score -= 10;
-    score = Math.min(95, Math.max(15, score));
-
+    // Same intent rule as the Purchase intent page
+    const { score, level } = intentRuleScore({
+      views: item.views, seatChosen: item.selectedSeat, checkoutStarted: item.startedCheckout, leftCheckout: item.abandonedCheckout,
+    });
     if (minScore && score < Number(minScore)) continue;
 
-    // Calculate approximate cart value
-    const basePrice = item.event?.tiers?.length > 0 
-      ? Number(item.event.tiers[0].price) 
-      : 2500;
-    const cartValue = item.latestMetadata?.cartValue 
-      ? Number(item.latestMetadata.cartValue) 
-      : basePrice * 2;
-
-    // Infer Likely Reason
-    let likelyReason = 'PAYMENT_HESITATION';
-    let reasonDetail = 'Attendee hesitated during final payment confirmation.';
-    let recommendedAction = 'SEND_10_PERCENT_DISCOUNT';
-
-    const explicitReason = item.latestMetadata?.reason;
-    if (explicitReason === 'payment_hesitation' || explicitReason === 'payment_failure') {
-      likelyReason = 'PAYMENT_FRICTION';
-      reasonDetail = 'Friction during payment gateway interaction.';
-      recommendedAction = 'OFFER_JAZZCASH_EASYPAISA_DIRECT';
-    } else if (cartValue >= 7000) {
-      likelyReason = 'HIGH_TICKET_PRICE';
-      reasonDetail = 'Cart total exceeded price sensitivity threshold for this venue.';
-      recommendedAction = 'OFFER_FLEXIBLE_INSTALLMENT_OR_DISCOUNT';
-    } else if (item.selectedSeat && !item.startedCheckout) {
-      likelyReason = 'SEAT_LOCK_TIMEOUT';
-      reasonDetail = '10-minute Redis seat lock expired before proceeding to checkout.';
-      recommendedAction = 'HOLD_SEATS_EXTRA_15_MINUTES';
-    } else if (item.views >= 4) {
-      likelyReason = 'COMPARISON_SHOPPING';
-      reasonDetail = 'Multiple view cycles indicate comparison across dates or tier enclosures.';
-      recommendedAction = 'SEND_LIMITED_INVENTORY_ALERT';
-    } else {
-      likelyReason = 'BROWSER_HESITATION';
-      reasonDetail = 'Attendee closed session prior to completing checkout.';
-      recommendedAction = 'DISPATCH_EVENT_REMINDER';
-    }
+    const { cartValue, cartValueSource } = cartValueOf(item, eventMap.get(item.eventId));
+    const { likelyReason, reasonDetail, recommendedAction, reasonSource } = abandonReason(item);
 
     if (reason && reason !== 'ALL' && likelyReason !== reason) {
       continue;
@@ -643,10 +652,12 @@ export const getAbandonedIntentDashboard = async ({
       lastAction: item.lastAction,
       lastActionTime: item.lastActionTime,
       intentScore: Math.round(score),
-      intentLevel: score >= 70 ? 'HIGH' : score >= 45 ? 'MODERATE' : 'LOW',
+      intentLevel: level,
       cartValue,
+      cartValueSource,
       likelyReason,
       reasonDetail,
+      reasonSource,
       recommendedAction,
       hasViewed: item.views > 0,
       hasSelectedSeat: item.selectedSeat,
@@ -661,8 +672,8 @@ export const getAbandonedIntentDashboard = async ({
   const totalCount = abandonedList.length;
   const avgIntent = totalCount > 0 ? Math.round(totalScoreSum / totalCount) : 0;
 
-  // Determine top reason
-  let topReason = 'PAYMENT_HESITATION';
+  // Determine top reason (none when nobody is listed)
+  let topReason = null;
   let topReasonMax = 0;
   for (const [r, count] of Object.entries(reasonCounts)) {
     if (count > topReasonMax) {
@@ -674,6 +685,7 @@ export const getAbandonedIntentDashboard = async ({
   const registeredDropouts = abandonedList.filter((a) => a.user.isRegistered).length;
 
   return {
+    score_source: 'rules',
     summary: {
       totalAbandonedUsers: totalCount,
       recoverableRevenuePkr: totalRevenuePkr,
@@ -692,8 +704,11 @@ export const sendAbandonedCartReminder = async ({
   targetUserId,
   eventId,
   customMessage = null,
-  discountCode = 'RECOVER10',
+  discountCode = null,
+  discountPercent = null,
+  validHours = 48,
   requesterUser,
+  sharedCode = undefined, // batch: one existing code checked once for everyone
 }) => {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -701,25 +716,27 @@ export const sendAbandonedCartReminder = async ({
   });
 
   if (!event) {
-    throw new Error('Event not found');
+    throw httpError(404, 'Event not found');
   }
 
-  if (requesterUser.role !== 'SUPER_ADMIN' && event.company.userId !== requesterUser.id) {
-    const error = new Error('Access denied: You cannot send reminders for this event');
-    error.status = 403;
-    throw error;
+  if (!(await canAccessEvent(requesterUser, event, { permission: 'attendee.contact' }))) {
+    throw httpError(403, 'Access denied: You cannot send reminders for this event');
   }
+  assertCanRemind(event);
 
   const user = await prisma.user.findUnique({
     where: { id: targetUserId },
   });
 
   if (!user) {
-    throw new Error('Target user not found');
+    throw httpError(404, 'Target user not found');
   }
 
+  const dc = sharedCode !== undefined ? sharedCode : await recoveryDiscount({ event, targetUserId, discountCode, discountPercent, validHours, requesterUser });
   const title = `Your seats for ${event.name} are waiting!`;
-  const message = customMessage || `Hi ${user.name}, you left seats in your cart for ${event.name} in ${event.city}. Use code ${discountCode} for 10% off your checkout before seats are released!`;
+  const message = (customMessage || `Hi ${user.name}, you left seats in your cart for ${event.name} in ${event.city}. Seats are selling, so pick yours again soon.`) + offerText(dc);
+  // The link opens the event with the code ready to apply at checkout
+  const actionUrl = `/events/${event.id}${dc ? `?code=${encodeURIComponent(dc.code)}` : ''}`;
 
   const notificationRes = await dispatchNotification({
     userId: targetUserId,
@@ -730,14 +747,16 @@ export const sendAbandonedCartReminder = async ({
       eventId: event.id,
       eventName: event.name,
       city: event.city,
-      discountCode,
-      actionUrl: `/events/${event.id}`,
+      discountCode: dc?.code || null,
+      actionUrl,
     },
   });
 
+  await prisma.recoveryReminder.create({ data: { companyId: event.companyId, eventId: event.id, userId: targetUserId, discountCodeId: dc?.id || null, source: 'MANUAL', sentById: requesterUser.id } });
   await prisma.auditLog.create({
     data: {
       userId: requesterUser.id,
+      companyId: event.companyId,
       action: 'ORGANIZER_SENT_ABANDONED_CART_REMINDER',
       targetType: 'User',
       targetId: targetUserId,
@@ -745,14 +764,17 @@ export const sendAbandonedCartReminder = async ({
         eventId: event.id,
         eventName: event.name,
         targetEmail: user.email,
-        discountCode,
+        discountCode: dc?.code || null,
+        discountCodeId: dc?.id || null,
+        personalCode: dc?.source === 'CART_RECOVERY',
       },
     },
   });
 
   return {
     success: true,
-    message: `Cart recovery reminder sent to ${user.name} (${user.email})!`,
+    message: `Cart recovery reminder sent to ${user.name} (${user.email})${dc ? ` with code ${dc.code}` : ''}!`,
+    discountCode: dc ? { code: dc.code, type: dc.type, value: Number(dc.value), endsAt: dc.endsAt, personal: dc.source === 'CART_RECOVERY' } : null,
     notification: {
       id: notificationRes.notification?.id,
       userId: targetUserId,
@@ -764,11 +786,14 @@ export const sendAbandonedCartReminder = async ({
 };
 
 /**
- * Batch send recovery reminders to all eligible abandoned users
+ * Batch send recovery reminders to all eligible abandoned users. With discountPercent everyone gets their own
+ * single-use code; with discountCode everyone gets the same existing code.
  */
 export const sendBatchAbandonedCartReminders = async ({
   eventId,
-  discountCode = 'RECOVER10',
+  discountCode = null,
+  discountPercent = null,
+  validHours = 48,
   requesterUser,
 }) => {
   const dashboard = await getAbandonedIntentDashboard({
@@ -776,7 +801,24 @@ export const sendBatchAbandonedCartReminders = async ({
     requesterUser,
   });
 
-  const eligibleUsers = dashboard.abandonedUsers.filter((a) => a.user.id);
+  // Only events still on sale: the others are skipped and counted
+  const onSale = new Map();
+  for (const eid of new Set(dashboard.abandonedUsers.map((a) => a.event.id))) {
+    const event = await prisma.event.findUnique({ where: { id: eid } });
+    onSale.set(eid, Boolean(event) && !reminderRefusal(event));
+  }
+  const withUser = dashboard.abandonedUsers.filter((a) => a.user.id);
+  const eligibleUsers = withUser.filter((a) => onSale.get(a.event.id));
+  const skippedNotOnSale = withUser.length - eligibleUsers.length;
+
+  // An existing code is checked once per event up front, so a bad code fails the batch instead of every send
+  const sharedByEvent = new Map();
+  if (normalizeCode(discountCode)) {
+    for (const eid of new Set(eligibleUsers.map((a) => a.event.id))) {
+      const event = await prisma.event.findUnique({ where: { id: eid }, select: { id: true, companyId: true } });
+      sharedByEvent.set(eid, await recoveryDiscount({ event, targetUserId: null, discountCode, requesterUser }));
+    }
+  }
 
   let sentCount = 0;
   for (const attendee of eligibleUsers) {
@@ -784,8 +826,10 @@ export const sendBatchAbandonedCartReminders = async ({
       await sendAbandonedCartReminder({
         targetUserId: attendee.user.id,
         eventId: attendee.event.id,
-        discountCode,
+        discountPercent: sharedByEvent.size ? null : discountPercent,
+        validHours,
         requesterUser,
+        ...(sharedByEvent.size ? { sharedCode: sharedByEvent.get(attendee.event.id) } : {}),
       });
       sentCount += 1;
     } catch (err) {
@@ -797,7 +841,8 @@ export const sendBatchAbandonedCartReminders = async ({
     success: true,
     dispatchedCount: sentCount,
     totalEligible: eligibleUsers.length,
-    message: `Successfully dispatched ${sentCount} recovery reminders to abandoned attendees!`,
+    skippedNotOnSale,
+    message: `Successfully dispatched ${sentCount} recovery reminders to abandoned attendees!${skippedNotOnSale ? ` ${skippedNotOnSale} skipped: their event is no longer on sale.` : ''}`,
   };
 };
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ArrowRight, Clock, Ticket, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Coins, Eye, Info, MapPin, ShoppingBag, Ticket, Tickets, Trash2, X } from 'lucide-react';
 import { formatPkr } from './venueTheme';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -12,7 +12,7 @@ export function summaryLines(mine) {
   const tables = new Map();
   for (const h of mine) {
     const price = Number(h.tier?.price || 0);
-    const tier = { id: h.tier?.id || null, name: h.tier?.name || 'Ticket' };
+    const tier = { id: h.tier?.id || null, name: h.tier?.name || 'Ticket', color: h.tier?.color || null };
     if (h.kind === 'GA_SLOT') {
       const l = ga.get(h.sectionId) || { type: 'ga', id: `ga:${h.sectionId}`, section: h.section, sectionId: h.sectionId, tier, qty: 0, unit: price, total: 0, keys: [], inCheckout: false };
       l.qty++;
@@ -48,6 +48,9 @@ export function groupByTier(lines) {
   return [...groups.values()].sort((a, b) => b.unit - a.unit);
 }
 
+// Short seat label for the card rows (the section is shown above it)
+const lineSeat = (l) => (l.type === 'ga' ? `General admission · ${l.qty}` : l.type === 'table' ? `${l.table} · whole table` : l.type === 'tableSeat' ? `${l.row} · Seat ${l.seat}` : `Row ${l.row} · Seat ${l.seat}`);
+
 export const lineTitle = (l) =>
   l.type === 'ga' ? `${l.section} · General admission` : l.type === 'table' ? `${l.section} · ${l.table} (whole table)` : l.type === 'tableSeat' ? `${l.section} · ${l.row}, seat ${l.seat}` : `${l.section} · Row ${l.row} · Seat ${l.seat}`;
 export const lineDetail = (l) => (l.type === 'ga' ? `${l.qty} × ${formatPkr(l.unit)} · no assigned seats` : l.type === 'table' ? `${l.qty} seats × ${formatPkr(l.unit)}` : formatPkr(l.unit));
@@ -61,7 +64,77 @@ export function HoldTimer({ secondsLeft, label = 'Reserved for' }) {
   );
 }
 
-/** "My tickets" button with the live count badge (reference: pill top-right of the plan). */
+/**
+ * The seat card: shown when a seat is selected in the 3D stadium, and once per held ticket in My tickets, so a
+ * ticket looks the same everywhere. No ticket, NFT or QR preview is shown before payment.
+ */
+export function SeatTicketCard({ section, title, tierName, tierColor, price, gates = [], secondsLeft = null, extra = null, note = null, onClose, closeLabel = 'Close', className = '', label = 'Your seat', nav = null, children }) {
+  // "Row G · Seat 29": the last part (the seat) is the highlighted one
+  const cut = typeof title === 'string' ? title.lastIndexOf(' · ') : -1;
+  const head = cut > 0 ? title.slice(0, cut) : title;
+  const tail = cut > 0 ? title.slice(cut + 3) : null;
+  const urgent = secondsLeft != null && secondsLeft < 60;
+  return (
+    <section className={`tl-v3-card tl-seatcard${className ? ` ${className}` : ''}`} aria-label={label}>
+      <div className="tl-v3-card-head">
+        <span className="tl-seatcard-section"><MapPin className="w-4 h-4" aria-hidden="true" /> <span>{section}</span></span>
+        <div className="tl-seatcard-tools">
+          {secondsLeft != null && <span className={`tl-v3-timer${urgent ? ' is-urgent' : ''}`} role="timer"><Clock className="w-4 h-4" aria-hidden="true" /> {formatClock(secondsLeft)}</span>}
+          {onClose && (
+            <button type="button" className="tl-seatcard-x" onClick={onClose} aria-label={closeLabel} title={closeLabel}><X className="w-4 h-4" aria-hidden="true" /></button>
+          )}
+        </div>
+      </div>
+      <h3 className="tl-seatcard-title">{head}{tail && <> <span className="tl-seatcard-dot" aria-hidden="true">•</span> <em>{tail}</em></>}</h3>
+      {nav && (
+        <div className="tl-seatcard-nav" role="group" aria-label="Your held tickets">
+          <button type="button" onClick={nav.prev} aria-label="Previous held ticket"><ChevronLeft className="w-4 h-4" aria-hidden="true" /></button>
+          <span>Ticket <b>{nav.index + 1}</b> of {nav.count}</span>
+          <button type="button" onClick={nav.next} aria-label="Next held ticket"><ChevronRight className="w-4 h-4" aria-hidden="true" /></button>
+        </div>
+      )}
+      <div className="tl-v3-facts">
+        <div>
+          <Ticket className="tl-v3-fact-ico" aria-hidden="true" />
+          <div><small>Ticket type</small><b><i style={{ background: tierColor || '#c7ccd1' }} />{tierName || '—'}</b></div>
+        </div>
+        <div>
+          <Coins className="tl-v3-fact-ico" aria-hidden="true" />
+          <div><small>Price</small><b>{price}</b></div>
+        </div>
+        {extra && (
+          <div>
+            <Tickets className="tl-v3-fact-ico" aria-hidden="true" />
+            <div><small>{extra.label}</small><b>{extra.value}</b></div>
+          </div>
+        )}
+      </div>
+      {gates.length > 0 && (
+        <p className="tl-v3-gate">Entry: <b>{gates.slice(0, 3).join(' or ')}</b>{gates.length > 3 ? ' or another gate for this ticket type' : ''}</p>
+      )}
+      {note && <p className="tl-v3-note"><Info className="w-5 h-5" aria-hidden="true" /> <span>{note}</span></p>}
+      {children}
+    </section>
+  );
+}
+
+/**
+ * The one My Tickets button, the same on every page while seats are held: bottom right, ticket icon, the hold
+ * countdown and the count. On the seat page it opens My tickets; elsewhere (HoldBar) it is a link back to it.
+ */
+export function MyTicketsFab({ as: Tag = 'button', count, secondsLeft, open = false, urgent = false, className = '', ...rest }) {
+  const props = Tag === 'button' ? { type: 'button', 'aria-expanded': open } : {};
+  return (
+    <Tag className={`tl-fab${open ? ' is-open' : ''}${urgent ? ' is-urgent' : ''}${className ? ` ${className}` : ''}`} {...props} {...rest}>
+      <Ticket className="w-4 h-4" aria-hidden="true" />
+      <span className="tl-fab-label">My Tickets</span>
+      {secondsLeft != null && <span className="tl-fab-time" role="timer" aria-hidden="true">{formatClock(secondsLeft)}</span>}
+      <span className="tl-fab-count" aria-hidden="true">{count}</span>
+    </Tag>
+  );
+}
+
+/** "My tickets" button used in the 2D seat page's hero box. */
 export function MyTicketsButton({ count, open, onToggle, secondsLeft, controls }) {
   return (
     <button type="button" className={`tl-vb-mine${open ? ' is-open' : ''}`} onClick={onToggle} aria-expanded={open} aria-controls={controls}>
@@ -73,12 +146,11 @@ export function MyTicketsButton({ count, open, onToggle, secondsLeft, controls }
 }
 
 /**
- * Selection panel: tickets grouped by category, remove buttons, total, hold timer and "Get tickets".
- * Desktop: dropdown under the My tickets button. Phones: a bottom sheet.
+ * My tickets: every held ticket as its seat card (the same card as when the seat was selected), then the total
+ * and "Get tickets". Desktop: a panel by the button. Phones: a bottom sheet.
  */
-export default function MyTicketsPanel({ id, mine, secondsLeft, onRemove, onGetTickets, busyKeys, validating = false, preview = false, onFocusSection, onClose }) {
+export default function MyTicketsPanel({ id, mine, secondsLeft, onRemove, onGetTickets, busyKeys, validating = false, preview = false, onFocusSection, onClose, tierColorOf, gatesFor, className = '' }) {
   const lines = useMemo(() => summaryLines(mine), [mine]);
-  const groups = useMemo(() => groupByTier(lines), [lines]);
   const total = lines.reduce((n, l) => n + l.total, 0);
   const anyInCheckout = lines.some((l) => l.inCheckout);
   const ref = useRef(null);
@@ -93,9 +165,12 @@ export default function MyTicketsPanel({ id, mine, secondsLeft, onRemove, onGetT
   return (
     <>
       <div className="tl-vb-sheet-backdrop" onClick={onClose} aria-hidden="true" />
-      <section id={id} ref={ref} tabIndex={-1} className="tl-vb-panel" aria-label="My tickets">
+      <section id={id} ref={ref} tabIndex={-1} className={`tl-vb-panel tl-mt${className ? ` ${className}` : ''}`} aria-label="My tickets">
         <header className="tl-vb-panel-head">
-          <h2>My tickets <span>({mine.length})</span></h2>
+          <div>
+            <small>My tickets</small>
+            <h2>{mine.length ? `${mine.length} of 10 selected` : 'No tickets yet'}</h2>
+          </div>
           {mine.length > 0 && <HoldTimer secondsLeft={secondsLeft} />}
           <button type="button" className="tl-vb-icon" onClick={onClose} aria-label="Close my tickets"><X className="w-4 h-4" /></button>
         </header>
@@ -108,40 +183,45 @@ export default function MyTicketsPanel({ id, mine, secondsLeft, onRemove, onGetT
           </div>
         ) : (
           <>
-            <div className="tl-vb-panel-list">
-              {groups.map((g) => (
-                <div key={g.key} className="tl-vb-group">
-                  <p className="tl-vb-group-name">{g.name} <span>{formatPkr(g.unit)}</span></p>
-                  <ul aria-label={g.name}>
-                    {g.lines.map((l) => (
-                      <li key={l.id}>
-                        <button type="button" className="tl-vb-line" onClick={() => onFocusSection?.(l.sectionId)}>
-                          <span className="tl-vb-line-title">{lineTitle(l)}</span>
-                          <span className="tl-vb-muted">{lineDetail(l)}{l.inCheckout && <em className="tl-vb-tag">In checkout</em>}</span>
+            <ul className="tl-mt-list" aria-label="Held tickets">
+              {lines.map((l) => {
+                const busy = l.inCheckout || l.keys.some((k) => busyKeys.has(k));
+                return (
+                  <li key={l.id}>
+                    <SeatTicketCard
+                      label={lineTitle(l)}
+                      section={l.section}
+                      title={lineSeat(l)}
+                      tierName={l.tier.name}
+                      tierColor={tierColorOf?.(l.tier.id) || l.tier.color}
+                      price={l.qty > 1 ? `${formatPkr(l.total)}` : formatPkr(l.unit)}
+                      extra={l.qty > 1 ? { label: 'Tickets', value: `${l.qty} × ${formatPkr(l.unit)}` } : null}
+                      gates={gatesFor?.(l.tier.id) || []}
+                      note={l.inCheckout ? 'In your unfinished checkout: continuing replaces it.' : null}
+                    >
+                      <div className="tl-v3-actions">
+                        {onFocusSection && (
+                          <button type="button" className="tl-v3-btn" onClick={() => onFocusSection(l.sectionId, l)}><Eye className="w-4 h-4" aria-hidden="true" /> View seat</button>
+                        )}
+                        <button type="button" className="tl-v3-btn is-ghost" onClick={() => onRemove(l)} disabled={busy} aria-label={`Remove ${lineTitle(l)}`}>
+                          <Trash2 className="w-4 h-4" aria-hidden="true" /> Remove
                         </button>
-                        <span className="tl-vb-line-price">{formatPkr(l.total)}</span>
-                        <button
-                          type="button"
-                          className="tl-vb-icon"
-                          onClick={() => onRemove(l)}
-                          disabled={l.inCheckout || l.keys.some((k) => busyKeys.has(k))}
-                          aria-label={`Remove ${lineTitle(l)}`}
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+                      </div>
+                    </SeatTicketCard>
+                  </li>
+                );
+              })}
+            </ul>
             <div className="tl-vb-panel-foot">
-              <p className="tl-vb-total"><span>Subtotal · {mine.length} ticket{mine.length === 1 ? '' : 's'}</span><strong>{formatPkr(total)}</strong></p>
-              <p className="tl-vb-muted">Fees and the final total are confirmed at checkout.</p>
+              <div className="tl-vb-total">
+                <div><small>Tickets</small><b>{mine.length}</b></div>
+                <div><small>Subtotal</small><b>{formatPkr(total)}</b></div>
+              </div>
+              <p className="tl-vb-muted">Held for you for 10 minutes. Fees and the final total are confirmed at checkout.</p>
               {anyInCheckout && <p className="tl-vb-muted">“In checkout” items belong to your unfinished checkout; continuing replaces it.</p>}
-              <button type="button" className="tl-bk-btn tl-bk-btn--block" onClick={onGetTickets} disabled={preview || validating} aria-busy={validating}>
-                {preview ? 'Preview: checkout is disabled' : validating ? 'Checking your reservation…' : 'Get tickets'}
-                {!preview && !validating && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+              <button type="button" className="tl-vb-get" onClick={onGetTickets} disabled={preview || validating} aria-busy={validating}>
+                {!preview && !validating && <ShoppingBag className="w-4 h-4" aria-hidden="true" />}
+                {preview ? 'Preview: checkout is disabled' : validating ? 'Checking your reservation…' : `Get tickets (${mine.length})`}
               </button>
             </div>
           </>

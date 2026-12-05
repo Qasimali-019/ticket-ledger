@@ -122,26 +122,52 @@ export default function LocationPicker({ value, onChange, venue, city }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city]);
 
-  const search = async (e) => {
+  // Search: runs as you type (after a short pause), or straight away on Enter / Find.
+  // Only the latest request counts; older ones are cancelled.
+  const searchAbort = useRef(null);
+  const runSearch = async (q, { quiet = false } = {}) => {
+    searchAbort.current?.abort();
+    const ctrl = new AbortController();
+    searchAbort.current = ctrl;
+    setSearching(true);
+    if (!quiet) setMessage('');
+    try {
+      const res = await fetch(`${NOMINATIM}/search?format=jsonv2&limit=6&countrycodes=pk&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' }, signal: ctrl.signal });
+      const data = await res.json();
+      if (ctrl.signal.aborted) return;
+      setResults(data);
+      setMessage(data.length ? '' : 'No places found. Try a shorter name, or click the exact spot on the map.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') setMessage('Search is unavailable right now. Click the exact spot on the map instead.');
+    } finally {
+      if (searchAbort.current === ctrl) setSearching(false);
+    }
+  };
+
+  const search = (e) => {
     e?.preventDefault();
     const q = (query.trim() || [venue, city].filter(Boolean).join(', ')).trim();
     if (!q) {
       setMessage('Type the venue name or address to search.');
       return;
     }
-    setSearching(true);
-    setMessage('');
-    try {
-      const res = await fetch(`${NOMINATIM}/search?format=jsonv2&limit=6&countrycodes=pk&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
-      const data = await res.json();
-      setResults(data);
-      if (!data.length) setMessage('No places found. Try a shorter name, or click the exact spot on the map.');
-    } catch {
-      setMessage('Search is unavailable right now. Click the exact spot on the map instead.');
-    } finally {
-      setSearching(false);
-    }
+    runSearch(q);
   };
+
+  // Live results while typing: 3+ characters, 650 ms after the last key (OpenStreetMap allows ~1 search a second)
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) {
+      searchAbort.current?.abort();
+      setSearching(false);
+      if (!q) setResults(null);
+      return undefined;
+    }
+    const id = setTimeout(() => runSearch(q, { quiet: true }), 650);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+  useEffect(() => () => searchAbort.current?.abort(), []);
 
   const choose = (r) => {
     const lat = Number(r.lat);
@@ -186,7 +212,11 @@ export default function LocationPicker({ value, onChange, venue, city }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && search(e)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') search(e);
+              if (e.key === 'Escape') setResults(null);
+            }}
+            aria-busy={searching}
             placeholder={[venue, city].filter(Boolean).join(', ') || 'Search venue or address'}
           />
         </label>

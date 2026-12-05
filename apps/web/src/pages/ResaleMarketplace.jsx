@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useNavigationType } from 'react-router-dom';
+import usePaymentMethods from '../hooks/usePaymentMethods';
+import api from '../utils/api';
+import { Link, NavLink, useNavigate, useNavigationType } from 'react-router-dom';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -22,6 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import HomeHeader from '../components/home/HomeHeader';
+import { ACCOUNT_LINKS } from '../components/account/AccountShell';
+import '../components/account/account.css';
 import SiteFooter from '../components/home/SiteFooter';
 import { HERO_IMAGE, categoryName } from '../components/home/homeData';
 import { getEventVisual } from '../utils/eventMedia';
@@ -61,7 +65,7 @@ export default function ResaleMarketplace() {
   const [purchasing, setPurchasing] = useState(false);
   const [purchaseSuccess, setPurchaseSuccess] = useState(null);
   const [purchaseError, setPurchaseError] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('TEST_INSTANT');
+  const [paymentMethod, setPaymentMethod] = useState('SAFEPAY');
   // Synchronous guard: a double click fires twice before `purchasing` re-renders the button as disabled
   const purchasingRef = useRef(false);
 
@@ -138,8 +142,14 @@ export default function ResaleMarketplace() {
         throw new Error(data.message || 'Secondary ticket purchase failed');
       }
 
+      // Paid on Safepay's page; the server verifies the payment, then moves the ticket and its NFT
+      // (pages/SafepayReturn.jsx, type "resale")
+      const checkoutUrl = data.data?.paymentParams?.checkoutUrl;
+      if (checkoutUrl) {
+        window.location.assign(checkoutUrl);
+        return;
+      }
       setPurchaseSuccess(data.data);
-      // Refresh listings
       fetchListings();
     } catch (err) {
       setPurchaseError(err.message);
@@ -229,12 +239,22 @@ export default function ResaleMarketplace() {
 
             <span className="tl-rs-cta-ghost" aria-hidden="true">Resell</span>
 
+            {/* Same account menu as Ticket wallet, NFT tickets and Orders (those pages are for customers) */}
+            {['CUSTOMER', 'SUPER_ADMIN'].includes(user?.role) && (
+              <nav className="tl-acct-nav tl-rs-acct-nav" aria-label="Your account">
+                {ACCOUNT_LINKS.map((l) => (
+                  <NavLink key={l.to} to={l.to} className={({ isActive }) => `tl-acct-nav-link${isActive ? ' is-active' : ''}`}>
+                    {l.label}
+                  </NavLink>
+                ))}
+              </nav>
+            )}
+
             <div className="tl-rs-hero-content">
               <div className="tl-rs-hero-title">
-                <p className="tl-eyebrow">Fan resale · Can’t make it?</p>
-                <h1 id="tl-rs-title" className="tl-rs-cta-title">
-                  <span className="tl-rs-cta-line">List your ticket</span>
-                  <span className="tl-rs-cta-line">at a fair price<span className="tl-rs-accent">.</span></span>
+                <p className="tl-eyebrow">My account · Can’t make it? Resell at a fair price</p>
+                <h1 id="tl-rs-title" className="tl-rs-cta-title tl-rs-cta-title--green">
+                  <span className="tl-rs-cta-line">Fan resale<span className="tl-rs-accent">.</span></span>
                 </h1>
                 <p className="tl-rs-hero-sub">Fan-to-fan tickets, capped at 110% of face value.</p>
                 <div className="tl-hero-actions tl-rs-hero-actions">
@@ -336,6 +356,8 @@ export default function ResaleMarketplace() {
           <p className="tl-rs-count" aria-live="polite">
             {loading ? 'Loading resale tickets…' : error ? '' : `${listings.length} ${listings.length === 1 ? 'ticket' : 'tickets'} available`}
           </p>
+
+          {isAuthenticated && <WaitlistOffers listings={listings} onBuy={openPurchase} onChange={() => fetchListings()} />}
 
           {error && (
             <div className="tl-rs-alert" role="alert">
@@ -553,10 +575,47 @@ export default function ResaleMarketplace() {
   );
 }
 
+/**
+ * Waitlist turns (scope 6.8): a listed ticket is reserved for the waitlisted customers one at a time, for a
+ * limited window. Shows the signed-in customer's live offers with Buy and Pass (passing moves it to the next person).
+ */
+function WaitlistOffers({ listings, onBuy, onChange }) {
+  const [offers, setOffers] = useState([]);
+  const [busy, setBusy] = useState(null);
+  const load = useCallback(() => {
+    api.get('/resale/offers').then((r) => setOffers((r.data?.data?.offers || []).filter((o) => o.status === 'OFFERED' && new Date(o.expiresAt) > new Date()))).catch(() => setOffers([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!offers.length) return null;
+  const pass = async (id) => {
+    setBusy(id);
+    try { await api.post(`/resale/offers/${id}/decline`); } finally { setBusy(null); load(); onChange(); }
+  };
+  return (
+    <div className="tl-rs-offers" role="region" aria-label="Tickets reserved for you">
+      {offers.map((o) => {
+        const listing = listings.find((l) => l.id === o.listing.id);
+        const ev = o.listing.ticket?.event;
+        const until = new Date(o.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return (
+          <div key={o.id} className="tl-rs-alert tl-rs-offer" role="status">
+            <ShieldCheck className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span><b>Your waitlist turn:</b> a ticket for {ev?.name} is reserved for you at {rupees(o.listing.resalePrice)} until {until}.</span>
+            {listing && <button type="button" className="tl-btn tl-btn--green" onClick={() => onBuy(listing)}>Buy now</button>}
+            <button type="button" className="tl-btn tl-btn--ghost" disabled={busy === o.id} onClick={() => pass(o.id)}>Pass to next</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Resale is paid through Safepay (services/resaleService.js). The earlier options, hidden rather than deleted:
+// { value: 'TEST_INSTANT', label: '1-Click Test', icon: <CreditCard className="w-4 h-4" aria-hidden="true" /> },
+// { value: 'JAZZCASH', label: 'JazzCash', icon: <span className="tl-rs-pay-mark">JC</span> },
+// { value: 'EASYPAISA', label: 'EasyPaisa', icon: <span className="tl-rs-pay-mark">EP</span> },
 const PAYMENT_OPTIONS = [
-  { value: 'TEST_INSTANT', label: '1-Click Test', icon: <CreditCard className="w-4 h-4" aria-hidden="true" /> },
-  { value: 'JAZZCASH', label: 'JazzCash', icon: <span className="tl-rs-pay-mark">JC</span> },
-  { value: 'EASYPAISA', label: 'EasyPaisa', icon: <span className="tl-rs-pay-mark">EP</span> },
+  { value: 'SAFEPAY', label: 'Safepay', icon: <CreditCard className="w-4 h-4" aria-hidden="true" /> },
 ];
 
 /**
@@ -564,6 +623,7 @@ const PAYMENT_OPTIONS = [
  * stay in place), traps focus, closes on Escape unless a purchase is in flight, and returns focus on close.
  */
 function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, paymentMethod, setPaymentMethod, onConfirm, onClose }) {
+  const available = usePaymentMethods();
   const dialogRef = useRef(null);
 
   useEffect(() => {
@@ -614,7 +674,7 @@ function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, p
         <div className="tl-rs-dialog-head">
           <div>
             <p className="tl-eyebrow"><ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Fan resale purchase</p>
-            <h2 id="tl-rs-dialog-title">{purchaseSuccess ? 'Ticket transferred' : 'Confirm ticket transfer'}</h2>
+            <h2 id="tl-rs-dialog-title">{purchaseSuccess ? 'Ticket transferred' : 'Buy this ticket'}</h2>
           </div>
           <button type="button" className="tl-rs-close" onClick={onClose} disabled={purchasing} aria-label="Close">
             <X className="w-4 h-4" aria-hidden="true" />
@@ -626,14 +686,13 @@ function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, p
             <div className="tl-rs-success">
               <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
               <p>
-                The ticket is now in your account. The seller’s QR code has been revoked and a new rotating QR has been issued to you.
+                The ticket is now in your account. The seller’s QR code no longer works and a new signed QR has been issued to you.
               </p>
             </div>
             <dl className="tl-rs-summary">
               <div><dt>Event</dt><dd>{purchaseSuccess.ticket?.event?.name || listing.event.name}</dd></div>
               <div><dt>Seat</dt><dd>{seatLine}</dd></div>
               <div><dt>Paid</dt><dd>{rupees(listing.resalePrice)}</dd></div>
-              <div><dt>New QR nonce</dt><dd className="tl-rs-mono">{purchaseSuccess.ticket?.qrNonce}</dd></div>
             </dl>
             <div className="tl-rs-dialog-actions">
               <Link to="/wallet" className="tl-btn tl-btn--green" data-autofocus>
@@ -660,19 +719,24 @@ function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, p
             <fieldset className="tl-rs-pay">
               <legend>Payment method</legend>
               <div className="tl-rs-pay-grid">
-                {PAYMENT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={paymentMethod === opt.value}
-                    className="tl-rs-pay-opt"
-                    onClick={() => setPaymentMethod(opt.value)}
-                    disabled={purchasing}
-                  >
-                    {opt.icon}
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
+                {/* Card, bank account or wallet on Safepay's secure page; the ticket moves after the server verified it */}
+                {PAYMENT_OPTIONS.map((opt) => {
+                  const off = !available?.[opt.value]?.available;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={paymentMethod === opt.value}
+                      className="tl-rs-pay-opt"
+                      onClick={() => setPaymentMethod(opt.value)}
+                      disabled={purchasing || off}
+                      title={off ? 'Not available right now' : undefined}
+                    >
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </fieldset>
 
@@ -683,16 +747,18 @@ function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, p
               </div>
             )}
 
-            <button type="button" disabled={purchasing} onClick={onConfirm} className="tl-btn tl-btn--green tl-rs-confirm" data-autofocus>
+            <p className="tl-bk-muted">You pay on Safepay. The ticket and its NFT move to you once the payment is confirmed, and the seller’s QR stops working.</p>
+            {available && !available.SAFEPAY?.available && <p className="tl-bk-muted" role="status">Buying resale tickets is not available right now.</p>}
+            <button type="button" disabled={purchasing || !available?.SAFEPAY?.available} onClick={onConfirm} className="tl-btn tl-btn--green tl-rs-confirm" data-autofocus>
               {purchasing ? (
                 <>
                   <span className="tl-rs-spinner" aria-hidden="true" />
-                  <span>Processing transfer…</span>
+                  <span>Opening Safepay…</span>
                 </>
               ) : (
                 <>
                   <Lock className="w-4 h-4" aria-hidden="true" />
-                  <span>Confirm &amp; buy · {rupees(listing.resalePrice)}</span>
+                  <span>Pay with Safepay · {rupees(listing.resalePrice)}</span>
                 </>
               )}
             </button>

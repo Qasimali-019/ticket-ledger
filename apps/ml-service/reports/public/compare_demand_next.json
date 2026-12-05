@@ -1,0 +1,75 @@
+{
+  "model": "Demand after publication (next 24 h)",
+  "task": "reg",
+  "real_source": {
+    "title": "Hotel booking demand datasets (two Portuguese hotels, arrivals Jul 2015 - Aug 2017)",
+    "license": "CC BY 4.0 (the Data in Brief article and its data; checked through Crossref 2026-12-03); copy served by TidyTuesday",
+    "citation": "Antonio, N., de Almeida, A. & Nunes, L. (2019). Hotel booking demand datasets. Data in Brief 22, 41-49. https://doi.org/10.1016/j.dib.2018.11.126"
+  },
+  "synthetic_file": "demand_hourly.csv",
+  "labels": {
+    "synthetic": "sales_next_24h / venue_capacity",
+    "real": "bookings in the next 24 h / hotel capacity"
+  },
+  "shared_features": [
+    {
+      "feature": "days_left",
+      "synthetic": "days_until_event",
+      "real": "days before the night"
+    },
+    {
+      "feature": "sold_rate",
+      "synthetic": "sell_through_so_far",
+      "real": "bookings so far / capacity"
+    },
+    {
+      "feature": "last24_rate",
+      "synthetic": "sold_last_24h / venue_capacity",
+      "real": "bookings in the last day / capacity"
+    },
+    {
+      "feature": "weekday",
+      "synthetic": "day_of_week",
+      "real": "arrival weekday"
+    },
+    {
+      "feature": "month",
+      "synthetic": "start_month",
+      "real": "arrival month"
+    }
+  ],
+  "not_mapped": "synthetic: price, organizer history, hours since sales open; real: cancellations so far",
+  "rows": {
+    "synthetic_train": 48000,
+    "synthetic_calibration": 12000,
+    "synthetic_total": 60000,
+    "real_train": 21402,
+    "real_calibration": 0,
+    "real_test": 7128
+  },
+  "test": {
+    "rows": 7128,
+    "mean_actual": 0.415
+  },
+  "cases": {
+    "1_synthetic_only": {
+      "wape": 2.178,
+      "mae": 0.904
+    },
+    "2_real_only": {
+      "wape": 1.3742,
+      "mae": 0.571
+    },
+    "3_combined": {
+      "wape": 1.441,
+      "mae": 0.598
+    }
+  },
+  "v0_synthetic_reference": {
+    "measure": "weighted % error of next-24-hour sales (zero sales handled)",
+    "higher_is_better": false,
+    "model": 0.189,
+    "baseline": 0.6731,
+    "status": "REJECTED"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "source": {
+    "title": "Web robot detection - Server logs (labelled sessions with features)",
+    "page": "https://zenodo.org/records/3477932",
+    "license": "CC BY 4.0 (Zenodo record metadata, checked 2026-12-03)",
+    "citation": "Lagopoulos, A. & Tsoumakas, G. (2019). Web robot detection - Server logs [Data set]. Zenodo. https://doi.org/10.5281/zenodo.3477932",
+    "archive_sha256": "12c42095fae0f167988c9f76348080ea6e72bd9d499e6c68d22ede8d99553ad4"
+  },
+  "split": {
+    "method": "random 60/20/20 stratified by label (sessions have no timestamps)",
+    "rows": {
+      "train": 40410,
+      "calibration": 13471,
+      "test": 13471
+    },
+    "bot_rate_test": 0.2004
+  },
+  "timing_only": {
+    "auc": 0.9474,
+    "average_precision": 0.7646,
+    "brier": 0.07161,
+    "brier_base_rate": 0.16021,
+    "calibration_error_ece": 0.0024,
+    "top10_share": 0.8338,
+    "model_flags_at_1pct_false": {
+      "flagged": 840,
+      "precision": 0.9179,
+      "recall": 0.2857,
+      "false_flag_rate": 0.00641
+    },
+    "rule_same_flag_count": {
+      "flagged": 841,
+      "precision": 0.0321,
+      "recall": 0.01,
+      "false_flag_rate": 0.07557
+    },
+    "rule_auc": 0.1879,
+    "features": [
+      "NUMBER_OF_REQUESTS",
+      "TOTAL_DURATION",
+      "AVERAGE_TIME",
+      "STANDARD_DEVIATION",
+      "REPEATED_REQUESTS",
+      "NIGHT",
+      "HTTP_RESPONSE_4XX",
+      "HTTP_RESPONSE_5XX",
+      "MAX_BARRAGE",
+      "CONSECUTIVE"
+    ]
+  },
+  "all_features": {
+    "auc": 0.9959,
+    "average_precision": 0.9839,
+    "brier": 0.01766,
+    "brier_base_rate": 0.16021,
+    "calibration_error_ece": 0.0053,
+    "top10_share": 0.9969,
+    "model_flags_at_1pct_false": {
+      "flagged": 2623,
+      "precision": 0.9546,
+      "recall": 0.9278,
+      "false_flag_rate": 0.01105
+    },
+    "rule_same_flag_count": {
+      "flagged": 2657,
+      "precision": 0.0181,
+      "recall": 0.0178,
+      "false_flag_rate": 0.2422
+    },
+    "rule_auc": 0.1879,
+    "features": [
+      "NUMBER_OF_REQUESTS",
+      "TOTAL_DURATION",
+      "AVERAGE_TIME",
+      "STANDARD_DEVIATION",
+      "REPEATED_REQUESTS",
+      "HTTP_RESPONSE_2XX",
+      "HTTP_RESPONSE_3XX",
+      "HTTP_RESPONSE_4XX",
+      "HTTP_RESPONSE_5XX",
+      "GET_METHOD",
+      "POST_METHOD",
+      "HEAD_METHOD",
+      "OTHER_METHOD",
+      "NIGHT",
+      "UNASSIGNED",
+      "IMAGES",
+      "TOTAL_HTML",
+      "HTML_TO_IMAGE",
+      "HTML_TO_CSS",
+      "HTML_TO_JS",
+      "WIDTH",
+      "DEPTH",
+      "STD_DEPTH",
+      "CONSECUTIVE",
+      "DATA",
+      "PPI",
+      "SF_REFERRER",
+      "SF_FILETYPE",
+      "MAX_BARRAGE",
+      "PENALTY",
+      "TOTAL_TOPICS",
+      "UNIQUE_TOPICS",
+      "PAGE_SIMILARITY",
+      "PAGE_VARIANCE",
+      "BOOLEAN_PAGE_VARIANCE"
+    ]
+  }
+}
