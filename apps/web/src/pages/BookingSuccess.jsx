@@ -65,7 +65,16 @@ export default function BookingSuccess() {
   const checkWithProvider = useCallback(async () => {
     setProviderCheck({ busy: true, msg: null });
     try {
-      const { data } = await api.post('/bookings/confirm', { orderId, paymentDetails: {} }, { timeout: 45000 });
+      let data;
+      try {
+        ({ data } = await api.post('/bookings/confirm', { orderId, paymentDetails: {} }, { timeout: 45000 }));
+      } catch (e) {
+        // Part of a multi-event checkout: its one payment is checked (and all its orders confirmed) together
+        const groupId = e.response?.data?.code === 'PAY_THROUGH_CART' && e.response.data.groupId;
+        if (!groupId) throw e;
+        ({ data } = await api.post('/bookings/cart/confirm', { groupId, paymentDetails: {} }, { timeout: 60000 }));
+        data = null; // the cart answer lists every order; re-read this one
+      }
       window.dispatchEvent(new Event('tl:holds-changed'));
       setProviderCheck({ busy: false, msg: null });
       if (data?.data?.order) setOrder(data.data.order);
