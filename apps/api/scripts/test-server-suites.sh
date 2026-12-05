@@ -83,7 +83,7 @@ for f in $FILES; do
 done
 stop
 # Evidence that nothing was sent: a real SMTP transport or a chain call would show up in the server log
-grep -niE "smtp\.gmail|EAUTH|535 |minting mode: live|eth_sendRawTransaction" "$OUT/server.log" > "$OUT/side_effects.txt" && echo "WARNING: possible external activity, see $OUT/side_effects.txt"
+grep -niE "smtp\.gmail|EAUTH|535[ -]5\.[0-9]|minting mode: live|eth_sendRawTransaction" "$OUT/server.log" > "$OUT/side_effects.txt" && echo "WARNING: possible external activity, see $OUT/side_effects.txt"
 psql "$U/postgres" -qc "DROP DATABASE IF EXISTS $DB" >/dev/null 2>&1
 awk -F'|' '{t+=$2; p+=$3; f+=$4} END {print "TOTAL tests="t" pass="p" fail="f}' "$OUT/summary.txt"
 echo "logs: $OUT"

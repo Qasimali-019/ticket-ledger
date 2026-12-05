@@ -313,33 +313,34 @@ model User {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
 
-  company            Company?
-  orders             Order[]
-  otpCodes           OtpCode[]
-  refreshTokens      RefreshToken[]
-  invitesSent        StaffInvite[]           @relation("InvitesSent")
-  staffAssignments   StaffEventAssignment[]  @relation("StaffAssignments")
-  assignmentsCreated StaffEventAssignment[]  @relation("AssignmentsCreated")
-  tickets            Ticket[]
-  scansPerformed     GateScan[]
-  checkInsPerformed  CheckIn[]               @relation("StaffCheckIns")
-  ticketsCheckedIn   Ticket[]                @relation("TicketCheckIns")
-  behaviorEvents     BehaviorEvent[]
-  notifications      Notification[]
-  wishlistItems      WishlistItem[]
-  auditLogs          AuditLog[]
-  resaleListings     ResaleListing[]         @relation("SellerListings")
-  transfersSent      TicketTransferHistory[] @relation("TransfersSent")
-  transfersReceived  TicketTransferHistory[] @relation("TransfersReceived")
-  waitlistEntries    Waitlist[]
-  custodialWallet    CustodialWallet?
+  company                  Company?
+  orders                   Order[]
+  otpCodes                 OtpCode[]
+  refreshTokens            RefreshToken[]
+  invitesSent              StaffInvite[]           @relation("InvitesSent")
+  staffAssignments         StaffEventAssignment[]  @relation("StaffAssignments")
+  assignmentsCreated       StaffEventAssignment[]  @relation("AssignmentsCreated")
+  tickets                  Ticket[]
+  scansPerformed           GateScan[]
+  checkInsPerformed        CheckIn[]               @relation("StaffCheckIns")
+  ticketsCheckedIn         Ticket[]                @relation("TicketCheckIns")
+  behaviorEvents           BehaviorEvent[]
+  notifications            Notification[]
+  wishlistItems            WishlistItem[]
+  auditLogs                AuditLog[]
+  resaleListings           ResaleListing[]         @relation("SellerListings")
+  transfersSent            TicketTransferHistory[] @relation("TransfersSent")
+  transfersReceived        TicketTransferHistory[] @relation("TransfersReceived")
+  waitlistEntries          Waitlist[]
+  custodialWallet          CustodialWallet?
+  sellerPayoutAccount      SellerPayoutAccount?
   transferRequestsSent     TicketTransferRequest[] @relation("TransferRequestsSent")
   transferRequestsReceived TicketTransferRequest[] @relation("TransferRequestsReceived")
-  resalePurchases    ResalePurchase[]
-  waitlistOffers     WaitlistOffer[]
-  refundsReceived    Refund[]                @relation("RefundsReceived")
-  mintResolutions    MintResolution[]        @relation("MintResolutionAdmin")
-  memberships        OrganizationMember[]    @relation("OrgMemberships")
+  resalePurchases          ResalePurchase[]
+  waitlistOffers           WaitlistOffer[]
+  refundsReceived          Refund[]                @relation("RefundsReceived")
+  mintResolutions          MintResolution[]        @relation("MintResolutionAdmin")
+  memberships              OrganizationMember[]    @relation("OrgMemberships")
 
   @@index([role])
   @@index([status])
@@ -876,14 +877,14 @@ model Ticket {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  scans           GateScan[]
-  checkIns        CheckIn[]
-  resaleListings  ResaleListing[]
-  transferHistory TicketTransferHistory[]
-  nftSyncTasks    NftSyncTask[]
+  scans            GateScan[]
+  checkIns         CheckIn[]
+  resaleListings   ResaleListing[]
+  transferHistory  TicketTransferHistory[]
+  nftSyncTasks     NftSyncTask[]
   transferRequests TicketTransferRequest[]
-  refund          Refund?
-  mintResolutions MintResolution[]
+  refund           Refund?
+  mintResolutions  MintResolution[]
 
   @@index([userId])
   @@index([eventId])
@@ -893,78 +894,80 @@ model Ticket {
 }
 
 model ResaleListing {
-  id             String       @id @default(uuid())
+  id             String           @id @default(uuid())
   ticketId       String
-  ticket         Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticket         Ticket           @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   sellerId       String
-  seller         User         @relation("SellerListings", fields: [sellerId], references: [id])
+  seller         User             @relation("SellerListings", fields: [sellerId], references: [id])
   buyerId        String?
-  originalPrice  Decimal      @db.Decimal(10, 2)
-  resalePrice    Decimal      @db.Decimal(10, 2)
-  maxResalePrice Decimal      @db.Decimal(10, 2) // <= 1.10 * originalPrice; the contract enforces the same cap on transfer
+  originalPrice  Decimal          @db.Decimal(10, 2)
+  resalePrice    Decimal          @db.Decimal(10, 2)
+  maxResalePrice Decimal          @db.Decimal(10, 2) // <= 1.10 * originalPrice; the contract enforces the same cap on transfer
+  // TicketLedger's resale fee (% of the resale price), fixed when the ticket is listed so the seller knows what they
+  // will receive. Null on listings made before the fee existed: those sales carry no fee.
+  feePercent     Decimal?         @db.Decimal(5, 2)
   // Waitlist priority: until openToAllAt only the customer holding the current offer may buy it
   openToAllAt    DateTime?
   purchases      ResalePurchase[]
   waitlistOffers WaitlistOffer[]
-  status         ResaleStatus @default(ACTIVE)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  status         ResaleStatus     @default(ACTIVE)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([status])
   @@index([ticketId])
 }
 
 model GateScan {
-  id         String         @id @default(uuid())
-  ticketId   String
-  ticket     Ticket         @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  staffId    String
-  staff      User           @relation(fields: [staffId], references: [id])
-  scanTime   DateTime       @default(now())
-  result     GateScanResult
-  gateNumber String?
-  notes      String?
-  checkInId  String? // the CheckIn this row mirrors (rows written since check-in idempotency)
+  id             String         @id @default(uuid())
+  ticketId       String
+  ticket         Ticket         @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  staffId        String
+  staff          User           @relation(fields: [staffId], references: [id])
+  scanTime       DateTime       @default(now())
+  result         GateScanResult
+  gateNumber     String?
+  notes          String?
+  checkInId      String? // the CheckIn this row mirrors (rows written since check-in idempotency)
   // A reversed admission is kept (history) and left out of admission counts
   reversedAt     DateTime?
   reversedById   String?
   reversalReason String?
 
   @@index([checkInId])
-
   @@index([ticketId])
   @@index([staffId])
 }
 
 /// Every gate scan, admitted or not (audit trail and fraud evidence). ticketId is null for junk QRs.
 model CheckIn {
-  id             String        @id @default(uuid())
-  ticketId       String?
-  ticket         Ticket?       @relation(fields: [ticketId], references: [id], onDelete: SetNull)
-  eventId        String
-  staffId        String
-  staff          User          @relation("StaffCheckIns", fields: [staffId], references: [id])
-  deviceId       String?
-  gate           String?
-  result         CheckInResult
-  reason         String
-  offline        Boolean       @default(false)
+  id              String         @id @default(uuid())
+  ticketId        String?
+  ticket          Ticket?        @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  eventId         String
+  staffId         String
+  staff           User           @relation("StaffCheckIns", fields: [staffId], references: [id])
+  deviceId        String?
+  gate            String?
+  result          CheckInResult
+  reason          String
+  offline         Boolean        @default(false)
   // Blockchain check at this scan (scope 6.7): VERIFIED | UNVERIFIED (chain not confirmed, decided on the database
   // and Ed25519 pass) | OFFLINE (scanned offline, signature only) | a refusal code (NFT_INVALIDATED, ...)
-  chainStatus    String?
-  chainDetail    String?
-  conflict       Boolean       @default(false) // two devices admitted the same ticket while offline
-  direction      ScanDirection @default(ENTRY)
-  gateId         String?
-  reentry        Boolean       @default(false)
+  chainStatus     String?
+  chainDetail     String?
+  conflict        Boolean        @default(false) // two devices admitted the same ticket while offline
+  direction       ScanDirection  @default(ENTRY)
+  gateId          String?
+  reentry         Boolean        @default(false)
   // An authorized supervisor undid this admission (the ticket is valid again)
-  reversedAt     DateTime?
-  reversedById   String?
-  reversalReason String?
-  exceptionId    String?
-  scannedAt      DateTime      @default(now())
-  syncedAt       DateTime?
-  createdAt      DateTime      @default(now()) // server receipt time
+  reversedAt      DateTime?
+  reversedById    String?
+  reversalReason  String?
+  exceptionId     String?
+  scannedAt       DateTime       @default(now())
+  syncedAt        DateTime?
+  createdAt       DateTime       @default(now()) // server receipt time
   // Idempotency and evidence from the scanner (offline scan store): the device's scan id, which device it was
   // (GateDevice.id), its per-device sequence number, its clock reading as sent, and its own verdict
   clientScanId    String?
@@ -1069,14 +1072,14 @@ model TicketTransferHistory {
 }
 
 model Waitlist {
-  id        String   @id @default(uuid())
+  id        String          @id @default(uuid())
   offers    WaitlistOffer[]
   eventId   String
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event     Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  notified  Boolean  @default(false)
-  createdAt DateTime @default(now())
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notified  Boolean         @default(false)
+  createdAt DateTime        @default(now())
 
   @@unique([eventId, userId])
   @@index([eventId])
@@ -1474,24 +1477,24 @@ enum DeviceStatus {
 
 // A scanner device (phone / tablet) of an organization. A revoked device can't scan, sync or download lists.
 model GateDevice {
-  id             String       @id @default(uuid())
-  companyId      String
-  deviceKey      String // random id the device generated (lib/gateOffline.js)
-  name           String
-  status         DeviceStatus @default(ACTIVE)
-  registeredById String
-  lastUserId     String?
-  lastEventId    String?
-  lastGate       String?
-  lastSeenAt     DateTime?
-  lastSyncAt     DateTime?
-  pendingScans   Int          @default(0) // offline scans waiting on the device (last heartbeat)
-  lastSeqAcked   Int? // highest device sequence number the server has acknowledged
+  id                String       @id @default(uuid())
+  companyId         String
+  deviceKey         String // random id the device generated (lib/gateOffline.js)
+  name              String
+  status            DeviceStatus @default(ACTIVE)
+  registeredById    String
+  lastUserId        String?
+  lastEventId       String?
+  lastGate          String?
+  lastSeenAt        DateTime?
+  lastSyncAt        DateTime?
+  pendingScans      Int          @default(0) // offline scans waiting on the device (last heartbeat)
+  lastSeqAcked      Int? // highest device sequence number the server has acknowledged
   // Diagnostics reported by the scanner (heartbeat): see gateService.deviceHealth
   appVersion        String?
-  failedScans       Int       @default(0) // scans the server refused that wait on the device
-  deviceConflicts   Int       @default(0) // scans the device holds as conflicts
-  stuckScans        Int       @default(0) // pending longer than 15 minutes, or retried 5+ times
+  failedScans       Int          @default(0) // scans the server refused that wait on the device
+  deviceConflicts   Int          @default(0) // scans the device holds as conflicts
+  stuckScans        Int          @default(0) // pending longer than 15 minutes, or retried 5+ times
   oldestPendingAt   DateTime? // device time of the oldest scan not uploaded
   lastScanAt        DateTime? // the device's last scan (any result)
   storagePersisted  Boolean? // the browser agreed to keep the scan storage
@@ -1503,25 +1506,25 @@ model GateDevice {
   // Public key (JWK, ECDSA P-256) of the key pair the scanner keeps non-extractable; it signs every scan record
   signingKey        Json?
   signingKeyAt      DateTime?
-  packAt         DateTime? // when the device last downloaded the offline list
-  online         Boolean      @default(true)
-  userAgent      String?
-  revokedAt      DateTime?
-  revokedById    String?
-  revokeReason   String?
+  packAt            DateTime? // when the device last downloaded the offline list
+  online            Boolean      @default(true)
+  userAgent         String?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
   // Server-issued device credential (deviceAuthService): only the SHA-256 of the token is stored. Null = not
   // enrolled (legacy device, or enrollment reset / revoked by a supervisor).
-  tokenHash         String?   @unique
+  tokenHash         String?      @unique
   tokenIssuedAt     DateTime?
   enrolledById      String?
   // Requests made without a device token while the migration flag allowed it (GATE_DEVICE_AUTH=warn)
-  legacyRequests    Int       @default(0)
+  legacyRequests    Int          @default(0)
   lastLegacyAt      DateTime?
   // Rejected device credentials (wrong / missing token for an enrolled device)
-  authFailures      Int       @default(0)
+  authFailures      Int          @default(0)
   lastAuthFailureAt DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
 
   @@unique([companyId, deviceKey])
   @@index([companyId, status])
@@ -2162,22 +2165,22 @@ enum NftSyncStatus {
 // Database facts the contract cannot read for itself, pushed to it by the relayer with retries
 // (services/nftSyncService.js). One task per ticket and action.
 model NftSyncTask {
-  id            String        @id @default(uuid())
-  ticketId      String
-  ticket        Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  action        NftSyncAction
+  id              String        @id @default(uuid())
+  ticketId        String
+  ticket          Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  action          NftSyncAction
   // The token this task is about, captured when it was queued (a reissue later clears the ticket's own tokenId)
   tokenId         Int
   contractAddress String
   chainId         Int
-  reason        String?
-  status        NftSyncStatus @default(PENDING)
-  attempts      Int           @default(0)
-  nextAttemptAt DateTime      @default(now())
-  txHash        String?
-  error         String?
-  createdAt     DateTime      @default(now())
-  doneAt        DateTime?
+  reason          String?
+  status          NftSyncStatus @default(PENDING)
+  attempts        Int           @default(0)
+  nextAttemptAt   DateTime      @default(now())
+  txHash          String?
+  error           String?
+  createdAt       DateTime      @default(now())
+  doneAt          DateTime?
 
   @@unique([ticketId, action, tokenId])
   @@index([status, nextAttemptAt])
@@ -2275,4 +2278,51 @@ model WaitlistOffer {
   @@unique([listingId, userId])
   @@index([listingId, status])
   @@index([userId, status])
+}
+
+// ── Resale seller payouts ──────────────────────────────────────────────────────────────────────────────
+// Where TicketLedger sends a resale seller's proceeds. Account and wallet numbers are encrypted at rest
+// (services/financeCrypto.js); the API returns only their last 4 digits, except to a finance admin who reveals
+// them to make a transfer (audited).
+model SellerPayoutAccount {
+  id              String       @id @default(uuid())
+  userId          String       @unique
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payoutMethod    PayoutMethod @default(BANK_TRANSFER)
+  accountTitle    String
+  bankName        String?
+  ibanEncrypted   String?
+  ibanLast4       String?
+  walletEncrypted String?
+  walletLast4     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+// What TicketLedger owes a seller for one completed resale (services/sellerPayoutService.js): the resale price
+// collected from the buyer, minus the resale fee. One per resale purchase.
+model ResaleSellerPayout {
+  id            String       @id @default(uuid())
+  purchaseId    String       @unique
+  listingId     String
+  sellerId      String
+  eventId       String
+  salePrice     Decimal      @db.Decimal(10, 2)
+  feePercent    Decimal      @db.Decimal(5, 2)
+  fee           Decimal      @db.Decimal(10, 2)
+  netAmount     Decimal      @db.Decimal(10, 2)
+  status        PayoutStatus @default(SCHEDULED)
+  holdReason    String?
+  payoutMethod  String?
+  destination   String? // masked account (e.g. "Meezan Bank •••• 6702")
+  reference     String? // bank / wallet transaction reference
+  scheduledFor  DateTime
+  paidAt        DateTime?
+  processedById String?
+  failureReason String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([sellerId, status])
+  @@index([status, scheduledFor])
 }

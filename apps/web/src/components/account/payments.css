@@ -92,3 +92,41 @@
 }
 .tl-pr-details:hover { background: rgba(22, 163, 74, 0.1); }
 .tl-pr-details:focus-visible { outline: 2px solid #16a34a; outline-offset: 2px; }
+
+/* Resale earnings (ResaleEarnings.jsx) */
+.tl-re-intro { margin: -4px 0 12px; max-width: 70ch; font-size: 14px; line-height: 1.5; color: #5b6b61; }
+.tl-re-totals { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.tl-re-totals span { display: grid; gap: 2px; min-width: 140px; padding: 10px 14px; border: 1px solid #e2e8e1; border-radius: 10px; }
+.tl-re-totals small { font-size: 12px; color: #5b6b61; }
+.tl-re-totals b { font-size: 17px; color: #0b1a10; }
+.tl-re-totals .is-hold { border-color: #f5c2bd; }
+.tl-re-account { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #e2e8e1; border-radius: 12px; margin-bottom: 12px; }
+.tl-re-account span { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.tl-re-account small { font-size: 12px; color: #5b6b61; }
+.tl-re-account b { font-size: 14.5px; color: #0b1a10; }
+.tl-re-link { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid #d5ded4; border-radius: 9px; background: none; color: #15803d; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.tl-re-link:hover { border-color: #15803d; }
+.tl-re-saved { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 14px; color: #15803d; }
+.tl-re-form { display: grid; gap: 12px; max-width: 520px; margin-bottom: 14px; }
+.tl-re-methods { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
+.tl-re-methods legend { margin-bottom: 6px; font-size: 13px; font-weight: 700; color: #0b1a10; }
+.tl-re-methods label { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid #d5ded4; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: #475569; cursor: pointer; }
+.tl-re-methods label.is-on { border-color: #15803d; background: #e3f1e5; color: #15803d; }
+.tl-re-methods input { position: absolute; opacity: 0; pointer-events: none; }
+.tl-re-methods label:focus-within { outline: 2px solid #15803d; outline-offset: 2px; }
+.tl-re-field { display: grid; gap: 4px; }
+.tl-re-field span { font-size: 13px; font-weight: 700; color: #0b1a10; }
+.tl-re-field input { min-height: 42px; padding: 0 12px; border: 1px solid #d5ded4; border-radius: 9px; background: #fff; color: #0b1a10; font: inherit; font-size: 14px; }
+.tl-re-field input:focus { outline: 2px solid #15803d; outline-offset: 1px; border-color: #15803d; }
+.tl-re-field small { font-size: 12px; color: #5b6b61; }
+.tl-re-actions { display: flex; align-items: center; gap: 10px; }
+.tl-re-list { margin-top: 4px; }
+.tl-basic--dark .tl-re-intro, .tl-basic--dark .tl-re-totals small, .tl-basic--dark .tl-re-account small, .tl-basic--dark .tl-re-field small { color: rgba(244, 244, 241, 0.65); }
+.tl-basic--dark .tl-re-totals span, .tl-basic--dark .tl-re-account { border-color: rgba(244, 244, 241, 0.14); background: rgba(244, 244, 241, 0.03); }
+.tl-basic--dark .tl-re-totals b, .tl-basic--dark .tl-re-account b, .tl-basic--dark .tl-re-methods legend, .tl-basic--dark .tl-re-field span { color: #f4f4f1; }
+.tl-basic--dark .tl-re-totals .is-hold { border-color: rgba(248, 113, 113, 0.45); }
+.tl-basic--dark .tl-re-link { border-color: rgba(34, 224, 107, 0.4); color: #22e06b; }
+.tl-basic--dark .tl-re-saved { color: #22e06b; }
+.tl-basic--dark .tl-re-methods label { border-color: rgba(244, 244, 241, 0.18); color: rgba(244, 244, 241, 0.8); }
+.tl-basic--dark .tl-re-methods label.is-on { border-color: #22e06b; background: rgba(34, 224, 107, 0.12); color: #22e06b; }
+.tl-basic--dark .tl-re-field input { border-color: rgba(244, 244, 241, 0.18); background: rgba(244, 244, 241, 0.05); color: #f4f4f1; }

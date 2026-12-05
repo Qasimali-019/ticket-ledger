@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { breakdown, currentResaleFeePercent, myResaleEarnings, saveMyAccount } from '../services/sellerPayoutService.js';
 import { testCheckoutAllowed } from '../services/payments/config.js';
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
@@ -95,7 +96,9 @@ export const listTicketForResale = async (req, res) => {
       });
     }
 
-    // Create active Resale Listing
+    // Create active Resale Listing. The resale fee in force now is fixed on the listing: the seller is told what
+    // they will receive, and a later change of the fee setting does not change it.
+    const feePercent = await currentResaleFeePercent();
     const listing = await prisma.resaleListing.create({
       data: {
         ticketId: ticket.id,
@@ -103,6 +106,7 @@ export const listTicketForResale = async (req, res) => {
         originalPrice,
         resalePrice,
         maxResalePrice,
+        feePercent,
         status: 'ACTIVE',
       },
       include: {
@@ -187,8 +191,11 @@ export const listTicketForResale = async (req, res) => {
     await offerNext(listing.id).catch((e) => console.warn('[waitlist] offer failed:', e.message));
     return res.status(201).json({
       success: true,
-      message: `Ticket listed for Rs. ${resalePrice.toLocaleString()}, within the 110% cap. Waitlisted fans get first access.`,
-      data: { listing },
+      message: (() => {
+        const b = breakdown(resalePrice, feePercent);
+        return `Ticket listed for Rs. ${resalePrice.toLocaleString()}, within the 110% cap.${b.fee > 0 ? ` If it sells you receive Rs. ${b.sellerReceives.toLocaleString()} (after the ${b.feePercent}% resale fee).` : ''} Waitlisted fans get first access.`;
+      })(),
+      data: { listing: { ...listing, ...breakdown(resalePrice, feePercent) } },
     });
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -401,7 +408,7 @@ export const getMyListings = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: { listings },
+      data: { listings: listings.map((l) => ({ ...l, ...breakdown(l.resalePrice, l.feePercent) })) },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -492,5 +499,41 @@ export const relistResaleListing = async (req, res) => {
     return res.json({ success: true, message: 'Your ticket is listed again with the new date.', data: { listing: updated } });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /resale/fee?price=: the resale fee for a new listing and what the seller would receive at that price.
+ */
+export const getResaleFee = async (req, res) => {
+  try {
+    const feePercent = await currentResaleFeePercent();
+    const price = Number(req.query.price);
+    return res.json({ success: true, data: { feePercent, ...(price > 0 ? breakdown(price, feePercent) : {}) } });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Could not load the resale fee.' });
+  }
+};
+
+/** GET /resale/earnings: the seller's resale payouts, totals and payout details (masked). */
+export const getMyResaleEarnings = async (req, res) => {
+  try {
+    return res.json({ success: true, data: await myResaleEarnings(req.user.id) });
+  } catch (error) {
+    console.error('Resale earnings failed:', error);
+    return res.status(500).json({ success: false, message: 'Could not load your resale earnings.' });
+  }
+};
+
+/** PUT /resale/payout-account: where the seller's resale money goes (needs their password). */
+export const putMyPayoutAccount = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const account = await saveMyAccount(req.user, { password: b.password, payoutMethod: b.payoutMethod, accountTitle: b.accountTitle, bankName: b.bankName, iban: b.iban, walletNumber: b.walletNumber });
+    return res.json({ success: true, message: 'Payout details saved. Your resale money goes to this account.', data: { account } });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, code: error.code, message: error.message });
+    console.error('Seller payout account failed:', error);
+    return res.status(500).json({ success: false, message: 'Could not save your payout details.' });
   }
 };

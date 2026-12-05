@@ -10,6 +10,7 @@ import {
 import { authenticateJWT, requireRole, loadOrgContext } from '../middlewares/auth.js';
 import { pendingFinanceReviews, reviewFinance } from '../services/orgProfileService.js';
 import { adminPayouts, decide as decidePayout } from '../services/payoutService.js';
+import { adminSellerPayouts, decideSellerPayout, revealSellerAccount } from '../services/sellerPayoutService.js';
 import { AccessError } from '../services/orgAccess.js';
 import { requireAdmin } from '../services/adminAccess.js';
 import { requireCompleteProfile } from '../services/profileCompleteness.js';
@@ -107,6 +108,34 @@ router.post('/admin/payouts/:id/decide', requireAdmin('admin.finance'), async (r
     res.json({ success: true, message: { PAID: 'Marked paid. The organizer was told.', FAILED: 'Marked failed. The organizer was told.', HOLD: 'Payout put on hold.', RELEASE: 'Hold released.', RETRY: 'Ready to pay again.' }[action] || 'Saved.', data: { payout } });
   } catch (e) {
     adminFail(res, e, 'Could not update the payout.');
+  }
+});
+
+// Payouts to resale sellers: the resale price minus TicketLedger's resale fee (services/sellerPayoutService.js)
+router.get('/admin/seller-payouts', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const status = ['SCHEDULED', 'ON_HOLD', 'PROCESSING', 'PAID', 'FAILED', 'CANCELLED'].includes(req.query.status) ? req.query.status : undefined;
+    res.json({ success: true, data: { payouts: await adminSellerPayouts({ status }) } });
+  } catch (e) {
+    adminFail(res, e, 'Could not load seller payouts.');
+  }
+});
+router.post('/admin/seller-payouts/:id/account', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    res.json({ success: true, data: { account: await revealSellerAccount(req.user, req.params.id) } });
+  } catch (e) {
+    adminFail(res, e, 'Could not show the account.');
+  }
+});
+router.post('/admin/seller-payouts/:id/decide', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const action = String(req.body?.action || '');
+    const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim().slice(0, 120) : '';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+    const payout = await decideSellerPayout(req.user, req.params.id, { action, reference, reason });
+    res.json({ success: true, message: { PAID: 'Marked paid. The seller was told.', FAILED: 'Marked failed. The seller was told.', HOLD: 'Payout put on hold. The seller was told.', RELEASE: 'Hold released.', RETRY: 'Ready to pay again.' }[action] || 'Saved.', data: { payout } });
+  } catch (e) {
+    adminFail(res, e, 'Could not update the seller payout.');
   }
 });
 

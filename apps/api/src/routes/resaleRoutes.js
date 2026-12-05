@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, optionalAuth } from '../middlewares/auth.js';
+import { authRateLimiter } from '../middlewares/rateLimit.js';
 import {
   listTicketForResale,
   cancelResaleListing,
@@ -11,6 +12,9 @@ import {
   getMyWaitlistOffers,
   declineWaitlistOffer,
   relistResaleListing,
+  getResaleFee,
+  getMyResaleEarnings,
+  putMyPayoutAccount,
 } from '../controllers/resaleController.js';
 
 const router = Router();
@@ -28,5 +32,11 @@ router.get('/purchases', requireAuth, getMyResalePurchases);
 router.get('/offers', requireAuth, getMyWaitlistOffers);
 router.post('/offers/:offerId/decline', requireAuth, declineWaitlistOffer);
 router.post('/relist/:listingId', requireAuth, relistResaleListing);
+
+// Resale fee and seller payouts (services/sellerPayoutService.js). Saving payout details checks the password,
+// so it is rate-limited like sign-in.
+router.get('/fee', optionalAuth, getResaleFee);
+router.get('/earnings', requireAuth, getMyResaleEarnings);
+router.put('/payout-account', requireAuth, authRateLimiter, putMyPayoutAccount);
 
 export default router;

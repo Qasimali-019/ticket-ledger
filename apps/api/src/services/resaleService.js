@@ -4,6 +4,7 @@ import { moveOwnership, TransferError, transferRefusal } from './transferService
 import { closeOffers, offerNext, purchaseAccess } from './waitlistService.js';
 import { moveRefusal } from './eventTiming.js';
 import { notifyAdmins } from './notificationService.js';
+import { breakdown, recordSellerProceeds } from './sellerPayoutService.js';
 
 /*
  * Controlled resale purchases (scope 6.8), paid through the normal gateway (Safepay):
@@ -103,6 +104,7 @@ export async function confirmPurchase(purchaseId, userId = null) {
       await tx.resaleListing.update({ where: { id: listing.id }, data: { status: 'SOLD', buyerId: purchase.buyerId } });
       await tx.resalePurchase.update({ where: { id: purchase.id }, data: { status: 'COMPLETED', completedAt: new Date() } });
       await closeOffers(listing.id, tx);
+      await recordSellerProceeds(tx, { listing, purchase, eventId: listing.ticket.eventId });
     });
     return { status: 'COMPLETED', ticketId: listing.ticketId, txHash: purchase.chainTxHash };
   }
@@ -113,11 +115,15 @@ export async function confirmPurchase(purchaseId, userId = null) {
         await tx.resaleListing.update({ where: { id: listing.id }, data: { status: 'SOLD', buyerId: purchase.buyerId } });
         await tx.resalePurchase.update({ where: { id: purchase.id }, data: { status: 'COMPLETED', completedAt: new Date(), chainTxHash: chain.txHash } });
         await closeOffers(listing.id, tx);
-        await tx.notification.create({ data: { userId: listing.sellerId, type: 'RESALE_TICKET_SOLD', title: 'Ticket sold on resale', message: `Your ticket for ${listing.ticket.event.name} sold for Rs. ${Number(purchase.amount).toLocaleString()}. Your QR for it no longer works.`, link: '/resale' } });
+        // What the seller is owed (price − the resale fee fixed on the listing), paid out by finance
+        const payout = await recordSellerProceeds(tx, { listing, purchase, eventId: listing.ticket.eventId });
+        const { fee, sellerReceives, feePercent } = breakdown(purchase.amount, listing.feePercent);
+        const feeText = fee > 0 ? ` After TicketLedger's ${feePercent}% resale fee (Rs. ${fee.toLocaleString()}) you receive Rs. ${sellerReceives.toLocaleString()}` : ` You receive Rs. ${sellerReceives.toLocaleString()}`;
+        const whenText = payout.status === 'ON_HOLD' ? ': add your payout details under Payments & refunds to get it.' : `, sent to ${payout.destination} in about ${Math.round((new Date(payout.scheduledFor) - Date.now()) / 86400000)} days.`;
+        await tx.notification.create({ data: { userId: listing.sellerId, type: 'RESALE_TICKET_SOLD', title: 'Ticket sold on resale', message: `Your ticket for ${listing.ticket.event.name} sold for Rs. ${Number(purchase.amount).toLocaleString()}.${feeText}${whenText} Your QR for it no longer works.`, link: '/profile?tab=payments' } });
         await tx.notification.create({ data: { userId: purchase.buyerId, type: 'RESALE_TICKET_PURCHASED', title: 'Resale ticket is yours', message: `${listing.ticket.event.name}: the ticket and its NFT are in your wallet with a new QR.`, link: '/wallet' } });
         await tx.auditLog.create({ data: { userId: purchase.buyerId, action: 'RESALE_PURCHASE_COMPLETED', targetType: 'Ticket', targetId: listing.ticketId, details: { listingId: listing.id, purchaseId: purchase.id, sellerId: listing.sellerId, price: Number(purchase.amount), cap: Number(listing.maxResalePrice), chainTxHash: chain.txHash, paymentTxId: purchase.paymentTxId } } });
-        // Seller proceeds are owed by the platform (collected through the gateway); paid out by finance
-        await tx.auditLog.create({ data: { userId: listing.sellerId, action: 'RESALE_SELLER_PROCEEDS_DUE', targetType: 'ResaleListing', targetId: listing.id, details: { amount: Number(purchase.amount), purchaseId: purchase.id } } });
+                await tx.auditLog.create({ data: { userId: listing.sellerId, action: 'RESALE_SELLER_PROCEEDS_DUE', targetType: 'ResaleListing', targetId: listing.id, details: { amount: Number(purchase.amount), fee, sellerReceives, purchaseId: purchase.id, sellerPayoutId: payout.id } } });
       },
     });
     return { status: 'COMPLETED', ticketId: listing.ticketId, txHash: out.txHash, onChain: out.onChain, simulated: out.simulated };

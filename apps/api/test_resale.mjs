@@ -185,6 +185,12 @@ test('MODULE 9 - P2P Resale Marketplace & Anti-Scalping Rules Tests', async (t) 
     const listData = await listRes.json();
     assert.equal(listRes.status, 201);
     relistedId = listData.data.listing.id;
+    // The resale fee (admin setting, 5% by default) is fixed on the listing and the seller is told what they get
+    const fee = Math.round(compliantPrice * 5) / 100;
+    assert.equal(Number(listData.data.listing.feePercent), 5);
+    assert.equal(listData.data.listing.fee, fee);
+    assert.equal(listData.data.listing.sellerReceives, compliantPrice - fee);
+    assert.match(listData.message, /you receive Rs\./i);
 
     // Seller cannot buy their own ticket
     const selfBuyRes = await fetch(`${BASE_URL}/resale/buy/${relistedId}`, {
@@ -214,6 +220,20 @@ test('MODULE 9 - P2P Resale Marketplace & Anti-Scalping Rules Tests', async (t) 
     const moved = await prisma.ticket.findUnique({ where: { id: testTicket.id } });
     assert.equal(moved.userId, buyerId);
     assert.notEqual(moved.qrNonce, testTicket.qrNonce, 'QR nonce must be regenerated to revoke seller access');
+
+    // TicketLedger now owes the seller the price minus the 5% fee: on hold until they add payout details
+    const payout = await prisma.resaleSellerPayout.findFirst({ where: { listingId: relistedId } });
+    assert.ok(payout, 'a seller payout is recorded with the sale');
+    assert.equal(payout.sellerId, sellerId);
+    assert.equal(Number(payout.salePrice), compliantPrice);
+    assert.equal(Number(payout.fee), Math.round(compliantPrice * 5) / 100);
+    assert.equal(Number(payout.netAmount), compliantPrice - Number(payout.fee));
+    const earnings = await (await fetch(`${BASE_URL}/resale/earnings`, { headers: { Authorization: `Bearer ${sellerToken}` } })).json();
+    const mine = earnings.data.payouts.find((x) => x.id === payout.id);
+    assert.ok(mine, 'the seller sees it under Payments & refunds');
+    assert.equal(mine.netAmount, Number(payout.netAmount));
+    const sold = await prisma.notification.findFirst({ where: { userId: sellerId, type: 'RESALE_TICKET_SOLD' }, orderBy: { createdAt: 'desc' } });
+    assert.match(sold.message, /resale fee/);
   });
 
   // 10. Verify seller no longer owns ticket and listing is marked SOLD

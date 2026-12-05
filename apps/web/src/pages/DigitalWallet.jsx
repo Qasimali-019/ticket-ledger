@@ -12,6 +12,7 @@ import Pager, { pageOf } from '../components/dash/Pager';
 import AccountSearch, { haystack, matchesQuery } from '../components/account/AccountSearch';
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
+import ResaleFeeLine from '../components/account/ResaleFeeLine';
 import {
   Wallet,
   QrCode,
@@ -419,7 +420,7 @@ export default function DigitalWallet() {
       }
 
       setSuccessMessage(`✓ Ticket listed on secondary marketplace for Rs. ${price.toLocaleString()}! Fans on the waitlist have received instant notifications.`);
-      dialog.alert({ tone: 'success', title: 'Listed for resale', message: `Your ticket is on fan resale for Rs. ${price.toLocaleString()}. We’ll email you when it sells.` });
+      dialog.alert({ tone: 'success', title: 'Listed for resale', message: data.message || `Your ticket is on fan resale for Rs. ${price.toLocaleString()}. We’ll email you when it sells.` });
       setResaleModalTicket(null);
       setResalePriceInput('');
       fetchWallet();
@@ -857,6 +858,7 @@ export default function DigitalWallet() {
                     <span>Min: PKR 1</span>
                     <span>Max Allowed: PKR {Math.floor(Number(resaleModalTicket.price) * 1.10).toLocaleString()}</span>
                   </div>
+                  <ResaleFeeLine price={resalePriceInput} />
                 </div>
 
                 {resaleError && (

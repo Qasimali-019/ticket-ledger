@@ -1,9 +1,11 @@
 import prisma from '../config/prisma.js';
 import { getSetting } from './systemConfig.js';
+import { resaleFeeTotals } from './sellerPayoutService.js';
 
 /*
  * The admin finance overview for a period: money in (paid orders by line), refunds, the platform's fee, what is
  * owed to organizations (payouts by status), money waiting for checks, daily sales and the top organizations.
+ * Resale: the resale fees TicketLedger kept and what it owes resale sellers (services/sellerPayoutService.js).
  */
 
 const money = (n) => Math.round(Number(n || 0) * 100) / 100;
@@ -15,14 +17,17 @@ export async function overview({ from, to } = {}) {
   const period = { gte: start, lte: end };
   const feePercent = Number(await getSetting('platformFeePercent'));
   const rate = feePercent / 100;
-  const [orders, refunds, failedRefunds, payouts, financeChecks, byMethod] = await Promise.all([
+  const [orders, refunds, failedRefunds, payouts, financeChecks, byMethod, resale, sellerPayouts] = await Promise.all([
     prisma.order.findMany({ where: { status: { in: PAID }, createdAt: period }, select: { createdAt: true, totalAmount: true, subtotalAmount: true, discountAmount: true, groupDiscountAmount: true, serviceFeeAmount: true, taxAmount: true, event: { select: { companyId: true } } } }),
     prisma.refund.aggregate({ where: { status: 'SUCCEEDED', processedAt: period }, _sum: { amount: true }, _count: { _all: true } }),
     prisma.refund.count({ where: { status: 'FAILED' } }),
     prisma.payout.groupBy({ by: ['status'], _sum: { netAmount: true }, _count: { _all: true } }),
     prisma.companyFinancialProfile.count({ where: { status: 'PENDING' } }),
     prisma.order.groupBy({ by: ['paymentMethod'], where: { status: { in: PAID }, createdAt: period }, _sum: { totalAmount: true }, _count: { _all: true } }),
+    resaleFeeTotals({ from: start, to: end }),
+    prisma.resaleSellerPayout.groupBy({ by: ['status'], _count: { _all: true } }),
   ]);
+  const sellerBy = Object.fromEntries(sellerPayouts.map((p) => [p.status, p._count._all]));
   let gross = 0;
   let tickets = 0;
   let discounts = 0;
@@ -59,9 +64,13 @@ export async function overview({ from, to } = {}) {
       refunded: money(refunds._sum.amount),
       refundsCount: refunds._count._all,
       platformFee: money(tickets * rate),
+      resaleFees: resale.resaleFees,
+      // TicketLedger's own income in the period: the platform fee on ticket sales plus resale fees
+      earned: money(tickets * rate + resale.resaleFees),
     },
+    resale: { ...resale, feePercent: Number(await getSetting('resaleFeePercent')) },
     payouts: payoutBy,
-    attention: { failedRefunds, payoutDetailsToCheck: financeChecks, payoutsReady: payoutBy.PROCESSING?.count || 0, payoutsOnHold: payoutBy.ON_HOLD?.count || 0 },
+    attention: { failedRefunds, payoutDetailsToCheck: financeChecks, payoutsReady: payoutBy.PROCESSING?.count || 0, payoutsOnHold: payoutBy.ON_HOLD?.count || 0, sellerPayoutsReady: sellerBy.PROCESSING || 0 },
     byMethod: byMethod.map((m) => ({ method: m.paymentMethod, orders: m._count._all, amount: money(m._sum.totalAmount) })),
     daily: Object.entries(daily).sort().map(([day, amount]) => ({ day, amount: money(amount) })),
     topOrganizations: top.map(([id, amount]) => ({ id, name: nameOf[id] || id, amount: money(amount) })),

@@ -149,7 +149,7 @@ export default function AdminFinance() {
   const days = useMemo(() => (data ? fillDays(data.daily, range.from, range.to) : []), [data, range]);
   const t = data?.totals || {};
   const attention = data?.attention || {};
-  const needsAttention = attention.failedRefunds > 0 || attention.payoutDetailsToCheck > 0 || attention.payoutsReady > 0 || attention.payoutsOnHold > 0;
+  const needsAttention = attention.sellerPayoutsReady > 0 || attention.failedRefunds > 0 || attention.payoutDetailsToCheck > 0 || attention.payoutsReady > 0 || attention.payoutsOnHold > 0;
   const methodTotal = (data?.byMethod || []).reduce((n, m) => n + m.amount, 0);
   const orgTop = data?.topOrganizations?.[0]?.amount || 0;
   const activeQuick = QUICK.find((q) => q.from() === range.from && range.to === iso(new Date()))?.label;
@@ -157,7 +157,7 @@ export default function AdminFinance() {
   const kpis = [
     { icon: ShoppingCart, label: 'Collected', value: t.collected, sub: `${(t.orders || 0).toLocaleString()} paid orders`, bar: 100, barLabel: 'All money taken in' },
     { icon: Ticket, label: 'Ticket sales', value: t.ticketSales, sub: `after ${pkr(t.discounts)} discounts`, bar: pct(t.ticketSales, t.collected), barLabel: `${Math.round(pct(t.ticketSales, t.collected))}% of collected` },
-    { icon: Percent, label: 'Platform fee', value: t.platformFee, sub: `${data?.platformFeePercent ?? 0}% of ticket sales`, bar: pct(t.platformFee, t.ticketSales), barLabel: `${data?.platformFeePercent ?? 0}% take rate` },
+    { icon: Percent, label: 'TicketLedger earned', value: t.earned ?? t.platformFee, sub: `${pkr(t.platformFee)} platform fee (${data?.platformFeePercent ?? 0}% of ticket sales) + ${pkr(t.resaleFees)} resale fees (${data?.resale?.feePercent ?? 0}%)`, bar: pct(t.platformFee, t.ticketSales), barLabel: `${data?.platformFeePercent ?? 0}% take rate on ticket sales` },
     { icon: RotateCcw, label: 'Refunded', value: t.refunded, sub: `${(t.refundsCount || 0).toLocaleString()} refunds`, bar: pct(t.refunded, t.collected), barLabel: `${Math.round(pct(t.refunded, t.collected))}% of collected`, tone: 'rose' },
   ];
 
@@ -166,7 +166,7 @@ export default function AdminFinance() {
       <PageHero
         icon={Wallet}
         title="Finance"
-        intro="Money in, money back, the platform's fee and what TicketLedger owes organizers."
+        intro="Money in, money back, what TicketLedger earns (platform and resale fees) and what it owes organizers and resale sellers."
         aside={(
           <button type="button" className="tl-aov-refresh" onClick={load} disabled={loading}>
             <RefreshCw className={`w-4 h-4${loading ? ' tl-dash-spin' : ''}`} /> Refresh
@@ -230,6 +230,7 @@ export default function AdminFinance() {
               <strong>Needs attention</strong>
               <div>
                 {attention.payoutsReady > 0 && <Link to="/admin/payouts">{attention.payoutsReady} payout{attention.payoutsReady === 1 ? '' : 's'} ready to pay <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
+                {attention.sellerPayoutsReady > 0 && <Link to="/admin/payouts?view=sellers">{attention.sellerPayoutsReady} resale seller payout{attention.sellerPayoutsReady === 1 ? '' : 's'} ready to pay <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.payoutDetailsToCheck > 0 && <Link to="/admin/payouts">{attention.payoutDetailsToCheck} payout detail{attention.payoutDetailsToCheck === 1 ? '' : 's'} to check <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.failedRefunds > 0 && <Link to="/admin/event-approvals?tab=refunds">{attention.failedRefunds} refund{attention.failedRefunds === 1 ? '' : 's'} failed, retrying <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.payoutsOnHold > 0 && <span>{attention.payoutsOnHold} payout{attention.payoutsOnHold === 1 ? '' : 's'} on hold</span>}

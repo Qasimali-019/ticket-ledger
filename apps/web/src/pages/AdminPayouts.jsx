@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Wallet, RefreshCw, Check, X, PauseCircle, PlayCircle, RotateCcw } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Wallet, RefreshCw, Check, X, PauseCircle, PlayCircle, RotateCcw, Building2, Users } from 'lucide-react';
 import api from '../utils/api';
 import { DashCard, DashHead, DashState, Notice, Segmented, Status } from '../components/dash/DashShell';
 import PayoutReviews from '../components/PayoutReviews';
+import SellerPayouts from '../components/admin/SellerPayouts';
 
 /*
  * Super Admin payouts: what TicketLedger owes organizations per ended event. Make the bank / wallet transfer,
  * then mark it paid with the reference; mark failed with a reason, or hold / release. Payout details waiting
- * for verification are listed first.
+ * for verification are listed first. "Resale sellers" (?view=sellers): what fans who resold a ticket are owed
+ * (components/admin/SellerPayouts.jsx).
  */
 
 const errText = (e) => e?.response?.data?.message || e?.message || 'Something went wrong';
@@ -16,6 +19,21 @@ const when = (v) => (v ? new Date(v).toLocaleDateString(undefined, { dateStyle: 
 const TONE = { SCHEDULED: 'PENDING', ON_HOLD: 'SUSPENDED', PROCESSING: 'PENDING', PAID: 'APPROVED', FAILED: 'FAILED', CANCELLED: 'INACTIVE' };
 
 export default function AdminPayouts() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') === 'sellers' ? 'sellers' : 'organizers';
+  const viewSwitch = <Segmented label="Who is paid" options={[{ value: 'organizers', label: 'Organizers', icon: Building2 }, { value: 'sellers', label: 'Resale sellers', icon: Users }]} value={view} onChange={(v) => setParams(v === 'sellers' ? { view: 'sellers' } : {})} />;
+  if (view === 'sellers') {
+    return (
+      <div className="space-y-6">
+        <DashHead eyebrow="Admin console" title="Payouts" intro="Money owed to fans who resold a ticket: the resale price minus TicketLedger's resale fee. Transfer it, then record the reference here; the seller is told at each step." segment={viewSwitch} />
+        <SellerPayouts />
+      </div>
+    );
+  }
+  return <OrganizerPayouts viewSwitch={viewSwitch} />;
+}
+
+function OrganizerPayouts({ viewSwitch }) {
   const [status, setStatus] = useState('PROCESSING');
   const [rows, setRows] = useState(null);
   const [inputs, setInputs] = useState({});
@@ -39,8 +57,9 @@ export default function AdminPayouts() {
         eyebrow="Admin console"
         title="Payouts"
         intro="Money owed to organizers for ended events. Transfer it, then record the reference here; the organizer is told at each step."
-        segment={<Segmented label="Status" options={[{ value: 'PROCESSING', label: 'Ready to pay', icon: Wallet }, { value: 'SCHEDULED', label: 'Scheduled' }, { value: 'ON_HOLD', label: 'On hold' }, { value: 'FAILED', label: 'Failed' }, { value: 'PAID', label: 'Paid' }, { value: '', label: 'All' }]} value={status} onChange={setStatus} />}
+        segment={viewSwitch}
       />
+      <Segmented label="Status" options={[{ value: 'PROCESSING', label: 'Ready to pay', icon: Wallet }, { value: 'SCHEDULED', label: 'Scheduled' }, { value: 'ON_HOLD', label: 'On hold' }, { value: 'FAILED', label: 'Failed' }, { value: 'PAID', label: 'Paid' }, { value: '', label: 'All' }]} value={status} onChange={setStatus} />
       <PayoutReviews />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Notice>}
       <DashCard title="Payouts" icon={Wallet} aside={<button type="button" className="tl-st-icon-btn" onClick={load} aria-label="Refresh"><RefreshCw className="w-4 h-4" /></button>}>

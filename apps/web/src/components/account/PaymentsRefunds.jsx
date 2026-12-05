@@ -7,12 +7,14 @@ import { getEventVisual } from '../../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import './payments.css';
 import Pager, { pageOf } from '../dash/Pager';
+import ResaleEarnings from './ResaleEarnings';
 
 /**
  * Payments & refunds (profile tab). TicketLedger holds no balance: every payment is taken by the gateway and
  * every refund goes back to the method it was paid with. This lists both so the customer can check where their
  * money is, with the gateway's reference to quote to their bank / JazzCash / EasyPaisa.
- * Data: GET /bookings/my-bookings (orders) and GET /bookings/refunds.
+ * Data: GET /bookings/my-bookings (orders) and GET /bookings/refunds. Below: resale earnings (ResaleEarnings.jsx),
+ * the money TicketLedger owes the customer for tickets they resold.
  */
 
 const PAID = ['SUCCESSFUL', 'REFUNDED', 'PARTIALLY_REFUNDED'];
@@ -198,7 +200,7 @@ export default function PaymentsRefunds() {
     <div className="tl-pr">
       <ActivityDetails row={detail} onClose={() => setDetail(null)} />
       <div className="tl-pr-intro">
-        <p>Every payment you made and every refund sent back to you. TicketLedger doesn’t keep a balance: refunds always go back to the card or mobile account you paid with.</p>
+        <p>Every payment you made, every refund sent back to you, and money from tickets you resold. Refunds always go back to the card or mobile account you paid with.</p>
       </div>
 
       <div className="tl-ov-stats">
@@ -299,6 +301,8 @@ export default function PaymentsRefunds() {
           <Pager page={paged.page} total={shown.length} size={10} label={filter === 'refunds' ? 'Refunds' : filter === 'payments' ? 'Payments' : 'Activity'} onPage={(p) => { setPage(p); document.getElementById('pr-activity')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }} />
         )}
       </section>
+
+      <ResaleEarnings />
 
       {methodsUsed.length > 0 && (
         <section className="tl-ov-panel" aria-labelledby="pr-how">

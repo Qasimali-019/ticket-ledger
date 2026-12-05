@@ -23,6 +23,7 @@ import { reconcilePurchases } from './services/resaleService.js';
 import { expireOffers } from './services/waitlistService.js';
 import { expireStaleHolds } from './services/venueService.js';
 import { runPayouts } from './services/payoutService.js';
+import { runSellerPayouts } from './services/sellerPayoutService.js';
 import { runScheduledBroadcasts } from './services/broadcastService.js';
 import { applyPhases, runScheduledPublishing } from './services/eventToolsService.js';
 import { completeEndedEvents } from './services/eventTiming.js';
@@ -88,6 +89,8 @@ async function startServer() {
       await runLifecycleJobs();
       await escalateOverdue();
       await runPayouts();
+      // Resale sellers: what each completed resale owes its seller (price − resale fee)
+      await runSellerPayouts().catch((e) => console.error('[Seller payouts] failed:', e.message));
       // Gate upload log older than 90 days (scan records themselves are never removed)
       await pruneSyncBatches();
     } catch (e) {

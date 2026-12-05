@@ -9,6 +9,7 @@ import Pager, { pageOf } from '../components/dash/Pager';
 import AccountSearch, { haystack, matchesQuery } from '../components/account/AccountSearch';
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
+import ResaleFeeLine from '../components/account/ResaleFeeLine';
 import {
   Sparkles,
   ExternalLink,
@@ -121,7 +122,7 @@ export default function MyNFTTickets() {
 
       if (res.data.success) {
         setResaleSuccessMsg('Ticket successfully listed on secondary marketplace!');
-        dialog.alert({ tone: 'success', title: 'Listed for resale', message: 'Your ticket is on fan resale. We’ll email you when it sells.' });
+        dialog.alert({ tone: 'success', title: 'Listed for resale', message: res.data.message || 'Your ticket is on fan resale. We’ll email you when it sells.' });
         fetchNFTs();
         setTimeout(() => {
           setSelectedTicketForResale(null);
@@ -491,6 +492,7 @@ export default function MyNFTTickets() {
                     className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-sm focus:outline-none focus:border-[#22c55e]"
                     required
                   />
+                  <ResaleFeeLine price={resalePriceInput} />
                 </div>
 
                 {/* Quick Presets */}
