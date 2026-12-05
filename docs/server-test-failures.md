@@ -10,6 +10,26 @@ external activity.
   of its tests fails, so the module tests are not separate causes.
 - **None is skipped or silenced.** No test was changed to pass by weakening it.
 
+## Update 2026-12-05 (later): all 14 suites pass, 155/155
+
+Full sandbox run (`API_PORT=5050`, fresh copy of the development database, `server_suites_all14` plus re-runs
+`server_suites_oldb` and `server_suites_pia`): **155 tests, 155 pass**, no mail or chain activity in the log.
+Every remaining class A failure now tests the current behaviour instead of the old one:
+
+| | Suite and tests | Now asserts |
+|---|---|---|
+| A1 | abandoned_intent_dashboard 7, 8 | a made-up code is refused (400); the reminder carries a new personal code (`discountPercent`), named in the customer's notification; the batch sends personal codes |
+| A2 | behavior_system 6 | the profile's fraud score is `available: false`, `score: null`, `UNAVAILABLE`, with the "checkout only" explanation; purchase intent is `basis: 'rules'` |
+| A6 | fastapi_ml_service 3–5, final_master_suite 10 | direct calls send `ML_SERVICE_TOKEN` (`x-ml-token`); a call without it gets 401 (new test 2b); answers are labelled `prediction_source: 'rules'`. The fraud test uses a clear bot (sub-second checkout **and** 200 clicks/min = 90, blocked), a fast-only checkout (65, review) and a normal one (allowed): the old input scored 65 under the rules, not a bot |
+| A7 | fastapi_ml_service 2, ai_anti_scalping 3 | the three legacy synthetic models are **not** loaded |
+| A8 | fastapi_ml_service 6, 10 | direct `/train/fraud` answers 403 (gated pipeline); `POST /api/ml/train/fraud` answers 403 `TRAINING_DISABLED`, also 403 for a customer |
+| A9 | final_master_suite 1, 3, 4, 7, 8, 9 | rewritten for the current seed (one account per role) with `test_fixtures/eventFixture.js`: extra customers, an upcoming event and ticket of its own; a listing above 110% is refused, its own listing is on the market within the cap and then cancelled; it freezes its own scalper account (listed as SUSPENDED, blocked from the app); its own customer leaves a checkout, appears as an abandoned prospect and gets a personal-code reminder |
+
+Two suites had started failing because they used the seeded customer and the first listed event, and that
+customer has since **bought** the event (the dashboards correctly leave buyers out): `abandoned_intent_dashboard`
+5, 8 and `purchase_intent_analytics` 4. Both now use a new customer and an upcoming event of their own. The ML
+URL in the suites can be changed with `TEST_ML_URL` (default `http://localhost:8000`).
+
 ## Update 2026-12-05: transfer, resale and NFT suites pass
 
 `test_booking` 11/11, `test_digital_wallet` 10/10, `test_nft_minting` 8/8, `test_resale` 11/11 and

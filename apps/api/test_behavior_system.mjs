@@ -175,14 +175,21 @@ test('MODULE 13 - Behavior Tracking & User Behavioral Profile Tests', async (t) 
     assert.ok(profile.stats.walletConnected >= 1);
     assert.ok(profile.stats.logins >= 1);
 
-    // Verify ML scores
+    // Verify scores (purchase intent comes from the rules)
     assert.ok(profile.scores.purchaseIntent);
     assert.equal(typeof profile.scores.purchaseIntent.score, 'number');
     assert.ok(profile.scores.purchaseIntent.score >= 0 && profile.scores.purchaseIntent.score <= 100);
 
+    assert.equal(profile.scores.purchaseIntent.basis, 'rules');
+
+    // No fraud score on a profile: fraud is assessed only at checkout, from that checkout's activity. The profile
+    // says so plainly instead of showing a made-up number.
     assert.ok(profile.scores.fraudRisk);
-    assert.equal(typeof profile.scores.fraudRisk.score, 'number');
-    assert.ok(profile.scores.fraudRisk.score >= 0 && profile.scores.fraudRisk.score <= 100);
+    assert.equal(profile.scores.fraudRisk.available, false);
+    assert.equal(profile.scores.fraudRisk.score, null);
+    assert.equal(profile.scores.fraudRisk.level, 'UNAVAILABLE');
+    assert.match(profile.scores.fraudRisk.description, /checkout/);
+    assert.equal(profile.summary.riskLevel, 'UNAVAILABLE');
 
     // Verify chronological action timeline
     assert.ok(Array.isArray(profile.timeline));

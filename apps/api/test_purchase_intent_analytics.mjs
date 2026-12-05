@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
 
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
+// Its own upcoming event and a new customer (test_fixtures/eventFixture.js): buyers are counted apart from the
+// "likely to buy" list, so the seeded customer's purchase history must not decide the result.
+const fixture = eventFixture('Intent Analytics Event');
 
 test('MODULE 16 - Purchase Intent Analytics & Funnel Page Tests', async (t) => {
   let adminToken = null;
   let customerToken = null;
   let customerUser = null;
   let targetEvent = null;
+  t.after(() => fixture.retire());
 
   // 1. Authenticate Roles
   await t.test('1. Authenticate Super Admin and Customer', async () => {
@@ -20,10 +25,11 @@ test('MODULE 16 - Purchase Intent Analytics & Funnel Page Tests', async (t) => {
     assert.equal(adminRes.status, 200);
     adminToken = adminData.data.token;
 
+    const watcher = await fixture.createCustomer('intent', 'Intent Customer');
     const custRes = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'customer@ticketledger.pk', password: 'Password@123' }),
+      body: JSON.stringify({ email: watcher.email, password: PASSWORD }),
     });
     const custData = await custRes.json();
     assert.equal(custRes.status, 200);
@@ -33,11 +39,12 @@ test('MODULE 16 - Purchase Intent Analytics & Funnel Page Tests', async (t) => {
 
   // 2. Fetch an active event
   await t.test('2. Retrieve active event for intent analysis', async () => {
-    const res = await fetch(`${BASE_URL}/events`);
+    const { event } = await fixture.futureTicket('customer@ticketledger.pk');
+    const res = await fetch(`${BASE_URL}/events/${event.id}`);
     const data = await res.json();
     assert.equal(res.status, 200);
-    assert.ok(data.data.events.length > 0);
-    targetEvent = data.data.events[0];
+    targetEvent = data.data.event;
+    assert.equal(targetEvent.id, event.id);
   });
 
   // 3. Generate behavioral events across funnel stages

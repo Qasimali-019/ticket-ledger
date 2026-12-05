@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
 
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
+// Its own upcoming event and a new customer who never bought it (test_fixtures/eventFixture.js): the dashboard
+// rightly leaves out anyone who bought the event, so the seeded customer's purchase history must not matter.
+const fixture = eventFixture('Abandoned Dashboard Event');
 
 test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) => {
   let adminToken = null;
   let customerToken = null;
   let customerUser = null;
   let targetEvent = null;
+  t.after(() => fixture.retire());
 
   // 1. Authenticate Roles
   await t.test('1. Authenticate Super Admin and Customer', async () => {
@@ -20,10 +25,11 @@ test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) 
     assert.equal(adminRes.status, 200, 'Admin login should succeed');
     adminToken = adminData.data.token;
 
+    const prospect = await fixture.createCustomer('abandoner', 'Abandoning Customer');
     const custRes = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'customer@ticketledger.pk', password: 'Password@123' }),
+      body: JSON.stringify({ email: prospect.email, password: PASSWORD }),
     });
     const custData = await custRes.json();
     assert.equal(custRes.status, 200, 'Customer login should succeed');
@@ -33,11 +39,13 @@ test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) 
 
   // 2. Retrieve an active event
   await t.test('2. Retrieve active event for abandonment simulation', async () => {
-    const res = await fetch(`${BASE_URL}/events`);
+    // An upcoming event on sale (its one ticket belongs to someone else)
+    const { event } = await fixture.futureTicket('customer@ticketledger.pk');
+    const res = await fetch(`${BASE_URL}/events/${event.id}`);
     const data = await res.json();
     assert.equal(res.status, 200);
-    assert.ok(data.data.events.length > 0, 'Should find at least 1 event');
-    targetEvent = data.data.events.find(e => e.type !== 'CRICKET_MATCH') || data.data.events[0];
+    targetEvent = data.data.event;
+    assert.equal(targetEvent.id, event.id);
   });
 
   // 3. Verify Access Control (Customer must be denied access)
@@ -183,28 +191,38 @@ test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) 
     assert.equal(emptyJson.data.abandonedUsers.length, 0);
   });
 
-  // 7. Dispatch targeted recovery reminder
+  // 7. Dispatch targeted recovery reminder. A reminder may only carry a code that works: an existing active code of
+  // the organization for this event, or a new personal code (discountPercent). A made-up code is refused.
   await t.test('7. Send recovery reminder to specific abandoned customer', async () => {
-    const reminderRes = await fetch(`${BASE_URL}/analytics/abandoned/send-reminder`, {
+    const send = (body) => fetch(`${BASE_URL}/analytics/abandoned/send-reminder`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({
-        targetUserId: customerUser.id,
-        eventId: targetEvent.id,
-        discountCode: 'RECOVER10',
-        customMessage: `Dear ${customerUser.name}, your seats for ${targetEvent.name} are waiting! Complete your order now with 10% off using code RECOVER10.`,
-      }),
+      body: JSON.stringify({ targetUserId: customerUser.id, eventId: targetEvent.id, ...body }),
+    });
+
+    const madeUp = await send({ discountCode: 'RECOVER10-NOT-A-CODE' });
+    assert.equal(madeUp.status, 400, 'A code that does not exist must not be promised to the customer');
+    assert.match((await madeUp.json()).message, /not an active discount code/);
+
+    const reminderRes = await send({
+      discountPercent: 10,
+      customMessage: `Dear ${customerUser.name}, your seats for ${targetEvent.name} are waiting! Complete your order now.`,
     });
     const reminderJson = await reminderRes.json();
 
-    assert.equal(reminderRes.status, 200);
+    assert.equal(reminderRes.status, 200, reminderJson.message);
     assert.equal(reminderJson.success, true);
     assert.ok(reminderJson.notification.id);
+    const code = reminderJson.discountCode;
+    assert.ok(code?.code, 'A personal code is created');
+    assert.equal(code.personal, true);
+    assert.equal(code.type, 'PERCENT');
+    assert.equal(code.value, 10);
 
-    // Verify in-app notification delivered to customer
+    // Verify in-app notification delivered to customer, carrying the real code
     const notifRes = await fetch(`${BASE_URL}/notifications`, {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
@@ -214,7 +232,7 @@ test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) 
       (n) => n.id === reminderJson.notification.id
     );
     assert.ok(recoveryNotif, 'Dispatched notification should be received in customer notification inbox');
-    assert.ok(recoveryNotif.message.includes('RECOVER10'));
+    assert.ok(recoveryNotif.message.includes(code.code), 'The reminder names the personal code');
   });
 
   // 8. Batch Dispatch Recovery Reminders
@@ -227,12 +245,12 @@ test('MODULE 18 - Abandoned Intent Dashboard Integration Test Suite', async (t) 
       },
       body: JSON.stringify({
         eventId: targetEvent.id,
-        discountCode: 'BATCH15',
+        discountPercent: 15, // everyone reminded gets their own single-use code
       }),
     });
     const batchJson = await batchRes.json();
 
-    assert.equal(batchRes.status, 200);
+    assert.equal(batchRes.status, 200, batchJson.message);
     assert.equal(batchJson.success, true);
     assert.ok(batchJson.dispatchedCount >= 1, 'Should dispatch at least 1 reminder');
     assert.ok(batchJson.totalEligible >= 1, 'Should count total eligible prospects');

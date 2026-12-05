@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
-const ML_URL = 'http://localhost:8000';
+const ML_URL = process.env.TEST_ML_URL || 'http://localhost:8000';
 
 test('MODULE 12 - AI Anti-Scalping, Bot Detection & Behavioral Analytics Tests', async (t) => {
   let adminToken = null;
@@ -44,14 +44,13 @@ test('MODULE 12 - AI Anti-Scalping, Bot Detection & Behavioral Analytics Tests',
   });
 
   // 3. Verify Python FastAPI ML Service Health & Models Loaded
-  await t.test('3. Verify Python FastAPI ML Service Health & 3 Loaded Models', async () => {
+  await t.test('3. Verify Python FastAPI ML Service Health (legacy synthetic models off)', async () => {
     const res = await fetch(`${ML_URL}/health`);
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.status, 'healthy');
-    assert.equal(data.models_loaded.fraud_model, true);
-    assert.equal(data.models_loaded.demand_model, true);
-    assert.equal(data.models_loaded.intent_model, true);
+    // No model trained on synthetic data may serve: bot defense runs on the documented rules
+    assert.deepEqual(data.models_loaded, { fraud_model: false, demand_model: false, intent_model: false });
   });
 
   // 4. Test Normal Human Telemetry Check (Low Risk, Allowed)

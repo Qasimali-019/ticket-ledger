@@ -1,17 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventFixture, PASSWORD } from './test_fixtures/eventFixture.js';
 
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:5000/api';
-const ML_URL = 'http://localhost:8000';
+const ML_URL = process.env.TEST_ML_URL || 'http://localhost:8000';
+const ML_HEADERS = { 'Content-Type': 'application/json', 'x-ml-token': process.env.ML_SERVICE_TOKEN || '' };
+
+// Rewritten 2026-12-05 for the current seed (docs/server-test-failures.md A9): the seed has one account per role
+// (admin, organizer, staff, customer) and no fixed showcase events, bot ring or abandoned prospect. What the suite
+// needs beyond that it makes itself (test_fixtures/eventFixture.js: an upcoming event, a ticket, extra customers),
+// and retires afterwards.
+const fixture = eventFixture('Master Suite Event');
+const login = async (email) => {
+  const res = await fetch(`${BASE_URL}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: PASSWORD }),
+  });
+  const data = await res.json();
+  assert.equal(res.status, 200, `Login for ${email} must succeed`);
+  return data.data;
+};
+const track = (token, action, eventId, metadata) => fetch(`${BASE_URL}/behavior/track`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body: JSON.stringify({ action, eventId, metadata }),
+});
 
 test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)', async (t) => {
   let adminToken = null;
   let organizerToken = null;
   let staffToken = null;
   let customerTokens = [];
-  let pslEvent = null;
-  let concertEvent = null;
-  let festEvent = null;
+  let seatedEvent = null; // a public event with a seat map (from the database copy)
+  let own = null;         // the suite's own upcoming event and the customer's ticket on it
+  t.after(() => fixture.retire());
 
   // -------------------------------------------------------------
   // Test 1: Authenticate All Seeded Roles
@@ -50,26 +73,14 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
     assert.equal(staffData.data.user.role, 'GATE_STAFF');
     staffToken = staffData.data.token;
 
-    // 1d. 5 Customers
-    const customerEmails = [
-      'customer@ticketledger.pk',
-      'customer2@ticketledger.pk',
-      'customer3@ticketledger.pk',
-      'customer4@ticketledger.pk',
-      'customer5@ticketledger.pk',
-    ];
-
-    for (const email of customerEmails) {
-      const res = await fetch(`${BASE_URL}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password: 'Password@123' }),
-      });
-      const data = await res.json();
-      assert.equal(res.status, 200, `Login for ${email} must succeed`);
-      customerTokens.push({ email, token: data.data.token, user: data.data.user });
+    // 1d. Customers: the seeded one and two made for this run
+    customerTokens.push({ email: 'customer@ticketledger.pk', ...(await login('customer@ticketledger.pk')) });
+    for (const tag of ['master_c2', 'master_c3']) {
+      const u = await fixture.createCustomer(tag, `Master ${tag}`);
+      customerTokens.push({ email: u.email, ...(await login(u.email)) });
     }
-    assert.equal(customerTokens.length, 5);
+    for (const c of customerTokens) assert.equal(c.user.role, 'CUSTOMER');
+    assert.equal(customerTokens.length, 3);
   });
 
   // -------------------------------------------------------------
@@ -92,52 +103,54 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
   });
 
   // -------------------------------------------------------------
-  // Test 3: Verify the 3 Pakistani Events
+  // Test 3: Public events list
   // -------------------------------------------------------------
-  await t.test('3. Retrieve and inspect the 3 Pakistani Events (PSL, Concert, Festival)', async () => {
-    const res = await fetch(`${BASE_URL}/events`);
+  await t.test('3. Retrieve and inspect the public events (Pakistani cities, venues, types)', async () => {
+    own = await fixture.futureTicket('customer@ticketledger.pk', { price: 2500 });
+    const res = await fetch(`${BASE_URL}/events?limit=100`);
     const data = await res.json();
     assert.equal(res.status, 200);
 
-    pslEvent = data.data.events.find((e) => e.name.includes('PSL 10 Final'));
-    concertEvent = data.data.events.find((e) => e.name.includes('Atif Aslam'));
-    festEvent = data.data.events.find((e) => e.name.includes('Karachi Winter Music Festival'));
+    const events = data.data.events;
+    assert.ok(events.length >= 3, 'Several public events are listed');
+    for (const e of events) {
+      assert.ok(e.name && e.city && e.venue && e.type, `${e.id} has a name, city, venue and type`);
+    }
+    // The suite's own upcoming event is public, with its details
+    const mine = events.find((e) => e.id === own.event.id);
+    assert.ok(mine, 'A newly published upcoming event is listed');
+    assert.equal(mine.city, 'Lahore');
+    assert.equal(mine.type, 'MUSIC_CONCERT');
 
-    assert.ok(pslEvent, 'PSL Event must exist');
-    assert.equal(pslEvent.city, 'Lahore');
-    assert.equal(pslEvent.venue, 'Gaddafi Stadium, Ferozepur Road');
-    assert.equal(pslEvent.type, 'CRICKET_MATCH');
-
-    assert.ok(concertEvent, 'Lahore Concert must exist');
-    assert.equal(concertEvent.city, 'Lahore');
-    assert.equal(concertEvent.venue, 'Alhamra Arts Council Open Air, The Mall');
-
-    assert.ok(festEvent, 'Karachi Music Festival must exist');
-    assert.equal(festEvent.city, 'Karachi');
-    assert.equal(festEvent.venue, 'Beach View Park, Clifton Block 4');
+    // A public event with a seat map, for test 4
+    for (const e of events) {
+      const seats = await (await fetch(`${BASE_URL}/seats/event/${e.id}`)).json();
+      if (seats.data?.seats?.length) { seatedEvent = e; break; }
+    }
+    assert.ok(seatedEvent, 'At least one public event has a seat map');
   });
 
   // -------------------------------------------------------------
-  // Test 4: Verify Tiers and Seats for PSL Event
+  // Test 4: Tiers and seats
   // -------------------------------------------------------------
-  await t.test('4. Inspect Ticket Tiers and Stadium Seats for PSL Match', async () => {
-    const res = await fetch(`${BASE_URL}/events/${pslEvent.id}`);
+  await t.test('4. Inspect Ticket Tiers and Seats of a seated event', async () => {
+    const res = await fetch(`${BASE_URL}/events/${seatedEvent.id}`);
     const data = await res.json();
     assert.equal(res.status, 200);
 
     const event = data.data.event;
-    assert.ok(event.tiers.length >= 4, 'PSL must have at least 4 pricing tiers');
+    assert.ok(event.tiers.length >= 1, 'The event has pricing tiers');
+    for (const tier of event.tiers) {
+      assert.ok(tier.name, 'Every tier is named');
+      assert.ok(Number(tier.price) >= 0, `${tier.name} has a price`);
+    }
 
-    const vip = event.tiers.find((t) => t.name.includes('VIP'));
-    const general = event.tiers.find((t) => t.name.includes('General'));
-    assert.ok(Number(vip.price) >= 5000, 'VIP tier price should be >= 5000');
-    assert.ok(Number(general.price) >= 800, 'General tier price should be >= 800');
-
-    // Fetch Seats
-    const seatsRes = await fetch(`${BASE_URL}/seats/event/${pslEvent.id}`);
+    const seatsRes = await fetch(`${BASE_URL}/seats/event/${seatedEvent.id}`);
     const seatsData = await seatsRes.json();
     assert.equal(seatsRes.status, 200);
     assert.ok(seatsData.data.seats.length > 0, 'Seats map must be populated');
+    const tierIds = new Set(event.tiers.map((x) => x.id));
+    assert.ok(seatsData.data.seats.every((seat) => !seat.tierId || tierIds.has(seat.tierId)), 'Every seat belongs to one of the event tiers');
   });
 
   // -------------------------------------------------------------
@@ -181,74 +194,108 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
   // Test 7: Verify P2P Resale Listing & 110% Cap Enforcement
   // -------------------------------------------------------------
   await t.test('7. Verify P2P Resale Listing and 110% Price Cap Compliance', async () => {
+    const seller = customerTokens[0];
+    const list = (resalePrice) => fetch(`${BASE_URL}/resale/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${seller.token}` },
+      body: JSON.stringify({ ticketId: own.ticket.id, resalePrice }),
+    });
+
+    const scalped = await list(Math.floor(2500 * 1.5));
+    assert.equal(scalped.status, 400, 'Above 110% of the original price is refused');
+
+    const listed = await list(2600);
+    const listedData = await listed.json();
+    assert.equal(listed.status, 201, listedData.message);
+    const listingId = listedData.data.listing.id;
+
     const res = await fetch(`${BASE_URL}/resale/market`);
     const data = await res.json();
     assert.equal(res.status, 200);
 
     const listings = data.data.listings;
     assert.ok(listings.length >= 1, 'Should have active resale listing');
-    const item = listings[0];
+    const item = listings.find((l) => l.id === listingId);
+    assert.ok(item, 'The new listing is on the market');
     assert.equal(item.status, 'ACTIVE');
-    assert.ok(Number(item.resalePrice) <= Number(item.maxAllowedCeiling), 'Resale price must not exceed 110% cap');
+    for (const l of listings) {
+      assert.ok(Number(l.resalePrice) <= Number(l.maxAllowedCeiling), `Listing ${l.id} must not exceed the 110% cap`);
+    }
+
+    const cancel = await fetch(`${BASE_URL}/resale/cancel/${listingId}`, { method: 'POST', headers: { Authorization: `Bearer ${seller.token}` } });
+    assert.equal(cancel.status, 200);
   });
 
-
-
   // -------------------------------------------------------------
-  // Test 8: Verify Fraud-like User & ML Anti-Scalp Watchlist
+  // Test 8: Freeze a scalper account, fraud alerts
   // -------------------------------------------------------------
-  await t.test('8. Verify Scalper Bot Ring User is FROZEN and Flagged by ML', async () => {
-    const res = await fetch(`${BASE_URL}/admin/users?status=SUSPENDED`, {
+  await t.test('8. Verify a Scalper Account can be FROZEN and fraud alerts are recorded with valid scores', async () => {
+    const bot = customerTokens[2];
+    const freezeRes = await fetch(`${BASE_URL}/ml/freeze-user/${bot.user.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ reason: 'Master suite: scalper bot pattern', confirm: bot.email }),
+    });
+    assert.equal(freezeRes.status, 200);
+
+    const res = await fetch(`${BASE_URL}/admin/users?status=SUSPENDED&search=${encodeURIComponent(bot.email)}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const data = await res.json();
     assert.equal(res.status, 200);
-
-    const botUser = data.data.users.find((u) => u.email === 'scalper.bot@proxyfarm.com');
+    const botUser = data.data.users.find((u) => u.email === bot.email);
     assert.ok(botUser, 'Bot user must be present in frozen users');
     assert.equal(botUser.status, 'SUSPENDED');
 
-    // Verify Fraud Alerts
+    const blocked = await fetch(`${BASE_URL}/tickets/wallet`, { headers: { Authorization: `Bearer ${bot.token}` } });
+    assert.equal(blocked.status, 403, 'A frozen account cannot use the app');
+
     const alertsRes = await fetch(`${BASE_URL}/admin/fraud-alerts?limit=10`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const alertsData = await alertsRes.json();
     assert.equal(alertsRes.status, 200);
-    const botAlert = alertsData.data.alerts.find((a) => a.fraudScore >= 90);
-    assert.ok(botAlert, 'High risk bot alert (score >= 90) must be recorded');
+    assert.ok(Array.isArray(alertsData.data.alerts));
+    for (const a of alertsData.data.alerts) {
+      assert.ok(Number(a.fraudScore) >= 0 && Number(a.fraudScore) <= 100, 'Fraud alert scores are 0-100');
+    }
   });
 
   // -------------------------------------------------------------
-  // Test 9: Verify Abandoned Checkout Prospect (Omer Farooq)
+  // Test 9: Abandoned checkout prospect and 1-click recovery
   // -------------------------------------------------------------
   await t.test('9. Verify Abandoned Checkout Prospect and 1-Click Recovery', async () => {
-    const res = await fetch(`${BASE_URL}/analytics/abandoned?eventId=${pslEvent.id}`, {
+    const prospect = customerTokens[1];
+    const eventId = own.event.id;
+    for (const [action, metadata] of [
+      ['event_view', { source: 'master_suite' }],
+      ['seat_selected', { section: 'A' }],
+      ['checkout_started', { cartValue: 2500 }],
+      ['checkout_abandoned', { reason: 'payment_hesitation', cartValue: 2500 }],
+    ]) {
+      assert.equal((await track(prospect.token, action, eventId, metadata)).status, 200, action);
+    }
+
+    const res = await fetch(`${BASE_URL}/analytics/abandoned?eventId=${eventId}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const data = await res.json();
     assert.equal(res.status, 200);
 
-    const omer = data.data.abandonedUsers.find((u) => u.user.email === 'omer.abandoned@gmail.com');
-    assert.ok(omer, 'Omer Farooq must appear as an abandoned prospect');
-    assert.equal(omer.likelyReason, 'PAYMENT_FAILED');
-    assert.equal(omer.cartValue, 7500);
+    const found = data.data.abandonedUsers.find((u) => u.user.id === prospect.user.id);
+    assert.ok(found, 'The customer who left the checkout appears as an abandoned prospect');
+    assert.ok(found.likelyReason);
 
-    // Test 1-Click Reminder
+    // 1-click reminder with a personal code (a reminder may only carry a code that works)
     const reminderRes = await fetch(`${BASE_URL}/analytics/abandoned/send-reminder`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        targetUserId: omer.user.id,
-        eventId: pslEvent.id,
-        discountCode: 'RECOVER10',
-      }),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ targetUserId: prospect.user.id, eventId, discountPercent: 10 }),
     });
     const reminderData = await reminderRes.json();
-    assert.equal(reminderRes.status, 200);
+    assert.equal(reminderRes.status, 200, reminderData.message);
     assert.equal(reminderData.success, true);
+    assert.equal(reminderData.discountCode.personal, true);
   });
 
   // -------------------------------------------------------------
@@ -264,7 +311,7 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
     // 10b. Intent Prediction
     const intentRes = await fetch(`${ML_URL}/intent/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: ML_HEADERS,
       body: JSON.stringify({
         page_views: 6,
         time_on_page_seconds: 240,
@@ -279,7 +326,7 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
     // 10c. Demand Forecast
     const demandRes = await fetch(`${ML_URL}/forecast/demand`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: ML_HEADERS,
       body: JSON.stringify({
         event_type: 'CRICKET_MATCH',
         city: 'Lahore',
@@ -290,6 +337,7 @@ test('MODULE 20 - TicketLedger Final Master Verification Suite (All 20 Modules)'
     const demandData = await demandRes.json();
     assert.equal(demandRes.status, 200);
     assert.ok((demandData.projected_48h_sales || demandData.predicted_48h_sales) > 0);
+    assert.equal(demandData.prediction_source, 'rules', 'Rule-based (no synthetic model serves)');
   });
 
 
