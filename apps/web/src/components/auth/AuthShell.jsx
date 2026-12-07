@@ -1,60 +1,76 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, IdCard, Forward, RefreshCw, Ticket } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, RefreshCw, ShieldCheck, TicketPlus, Zap } from 'lucide-react';
 import airUniversityLogo from '../../assets/air-university-logo.png';
 import HomeHeader from '../home/HomeHeader';
 import '../home/home.css';
 import './auth.css';
 
-/** The ticket illustration on the green panel: a paper ticket in front of a glowing glass one. */
+// Floodlit stadium (the app's own hero photo), tinted green in CSS for the page and the left panel
+const STADIUM = '/hero/football.jpg';
+
+/** The paper ticket inside a glowing green orbit ring, on the stadium panel. */
 function TicketArt() {
+  const ring = { fill: 'none', stroke: '#4ade80', strokeWidth: 3, strokeLinecap: 'round' };
   return (
-    <svg className="tl-auth-art" viewBox="0 0 520 380" aria-hidden="true" focusable="false">
+    <svg className="tl-auth-art" viewBox="0 0 520 330" aria-hidden="true" focusable="false">
       <defs>
-        <linearGradient id="auth-glass" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#4ade80" stopOpacity="0.55" />
-          <stop offset="1" stopColor="#16a34a" stopOpacity="0.12" />
-        </linearGradient>
         <linearGradient id="auth-paper" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#f7f3e8" />
-          <stop offset="1" stopColor="#e6dfcd" />
+          <stop offset="0" stopColor="#fbfcfa" />
+          <stop offset="1" stopColor="#dfe5df" />
         </linearGradient>
-        <filter id="auth-glow" x="-60%" y="-60%" width="220%" height="220%">
-          <feGaussianBlur stdDeviation="10" />
+        <filter id="auth-ring-glow" x="-20%" y="-60%" width="140%" height="220%">
+          <feGaussianBlur stdDeviation="5" />
         </filter>
-        <filter id="auth-shadow" x="-40%" y="-40%" width="180%" height="200%">
-          <feDropShadow dx="0" dy="18" stdDeviation="16" floodColor="#000" floodOpacity="0.45" />
+        <filter id="auth-shadow" x="-30%" y="-30%" width="160%" height="180%">
+          <feDropShadow dx="0" dy="22" stdDeviation="18" floodColor="#000" floodOpacity="0.55" />
         </filter>
       </defs>
-      {/* Green wire looping around the tickets */}
-      <path d="M40 200c-30-60 60-90 130-70M430 250c60 30 40 90-30 95-40 3-60-20-70-45" fill="none" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" opacity="0.85" />
-      {/* Glass ticket behind */}
-      <g transform="translate(250 40) rotate(-16)">
-        <rect x="0" y="0" width="220" height="130" rx="14" fill="#22c55e" opacity="0.35" filter="url(#auth-glow)" />
-        <path d="M14 0h192a14 14 0 0 1 14 14v40a12 12 0 0 0 0 24v38a14 14 0 0 1-14 14H14A14 14 0 0 1 0 116V78a12 12 0 0 0 0-24V14A14 14 0 0 1 14 0Z" fill="url(#auth-glass)" stroke="#86efac" strokeOpacity="0.7" strokeWidth="1.5" />
-        <path d="M156 10v110" stroke="#bbf7d0" strokeOpacity="0.6" strokeWidth="2" strokeDasharray="6 7" />
+      {/* Back half of the ring, behind the ticket */}
+      <g transform="rotate(-12 260 185)">
+        <path d="M30 185A230 72 0 0 1 490 185" {...ring} strokeWidth="8" opacity="0.5" filter="url(#auth-ring-glow)" />
+        <path d="M30 185A230 72 0 0 1 490 185" {...ring} opacity="0.85" />
       </g>
-      {/* Paper ticket in front */}
-      <g transform="translate(70 150) rotate(-14)" filter="url(#auth-shadow)">
-        <path d="M18 0h300a18 18 0 0 1 18 18v52a16 16 0 0 0 0 32v54a18 18 0 0 1-18 18H18A18 18 0 0 1 0 156v-54a16 16 0 0 0 0-32V18A18 18 0 0 1 18 0Z" fill="url(#auth-paper)" />
-        <path d="M250 12v150" stroke="#2f3a33" strokeWidth="2" strokeDasharray="7 8" opacity="0.55" />
-        <text x="34" y="64" fontFamily="'Plus Jakarta Sans', sans-serif" fontWeight="800" fontSize="30" letterSpacing="-1" fill="#0b1a10">Ticket<tspan fill="#15803d">Ledger</tspan></text>
-        {Array.from({ length: 16 }, (_, i) => (
-          <rect key={i} x={36 + i * 7 + (i % 3)} y="96" width={i % 3 === 0 ? 4 : 2} height="44" fill="#1f2a23" />
+      {/* Paper ticket */}
+      <g transform="translate(118 88) rotate(-14)" filter="url(#auth-shadow)">
+        <path d="M18 0h284a18 18 0 0 1 18 18v48a16 16 0 0 0 0 32v50a18 18 0 0 1-18 18H18A18 18 0 0 1 0 148V98a16 16 0 0 0 0-32V18A18 18 0 0 1 18 0Z" fill="url(#auth-paper)" />
+        <path d="M236 14v138" stroke="#2f3a33" strokeWidth="2" strokeDasharray="7 7" opacity="0.5" />
+        <svg x="28" y="26" width="38" height="30" viewBox="131 211 760 604">
+          <MarkPaths outline="#0b1a10" />
+        </svg>
+        <text x="72" y="50" fontFamily="'Plus Jakarta Sans', sans-serif" fontWeight="800" fontSize="24" letterSpacing="-0.8" fill="#0b1a10">TicketLedger</text>
+        {Array.from({ length: 22 }, (_, i) => (
+          <rect key={i} x={30 + i * 7 + (i % 4)} y="80" width={i % 3 === 0 ? 4 : 2} height="46" fill="#111a14" />
         ))}
-        <g transform="translate(290 128)">
-          <circle r="24" fill="#16a34a" stroke="#0f5a2c" strokeWidth="2" />
-          <path d="M-10 0l7 7 13-14" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
       </g>
-      {/* Chain at the end of the wire */}
-      <g fill="none" stroke="#22c55e" strokeWidth="3">
-        <rect x="412" y="318" width="22" height="22" rx="5" />
-        <rect x="446" y="318" width="22" height="22" rx="5" />
-        <rect x="480" y="318" width="22" height="22" rx="5" />
-        <path d="M434 329h12M468 329h12" />
+      {/* Check badge on the stub */}
+      <g transform="translate(392 152)">
+        <circle r="27" fill="#16a34a" stroke="#ffffff" strokeWidth="3" />
+        <path d="M-11 1l8 8 15-16" fill="none" stroke="#fff" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+      {/* Front half of the ring, over the ticket */}
+      <g transform="rotate(-12 260 185)">
+        <path d="M490 185A230 72 0 0 1 30 185" {...ring} strokeWidth="9" opacity="0.55" filter="url(#auth-ring-glow)" />
+        <path d="M490 185A230 72 0 0 1 30 185" {...ring} stroke="#86efac" />
       </g>
     </svg>
+  );
+}
+
+/** The TicketLedger mark's three shapes; `outline` colours the two outline pieces. */
+function MarkPaths({ outline = '#ffffff', gradientId = 'auth-mark-gradient' }) {
+  return (
+    <>
+      <defs>
+        <linearGradient id={gradientId} x1="238.56" y1="512.87" x2="882.95" y2="512.87" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#0175fe" />
+          <stop offset="1" stopColor="#3d3ffc" />
+        </linearGradient>
+      </defs>
+      <path fill={outline} d="M139.15,521.13v-116.25s-.48-10,9.5-25.09c5.12-7.75,12.3-13.92,20.61-18.06l284.8-142.04c.29-.14.58-.24.9-.3.14-.02.31-.05.5-.08,11.54-1.67,21.8,7.51,21.8,19.17v26.6s-.53,16.38-11.87,30.78c-3.84,4.87-8.94,8.59-14.57,11.19l-216.58,100.11s-11.52,5.25-20.54,18.74c-5.95,8.89-8.83,19.49-8.87,30.19l-.45,110.48c-.01,2.54-2.77,4.11-4.95,2.82l-53.83-31.65c-.18-.1-.34-.22-.5-.36-1.15-1.03-5.96-5.99-5.96-16.25Z" />
+      <path fill={`url(#${gradientId})`} d="M880.95,559.42l-28.97-77.29c-79.04,21.64-103.71-49.01-103.71-49.01-22.05-74.07,52.79-107.91,52.79-107.91l-30.63-83.9c-.99-2.7-2.29-5.29-3.98-7.61-13.57-18.59-32.59-15.86-38.87-14.32-1.16.28-2.29.69-3.38,1.18l-464.6,209.81c-3.35,1.51-6.45,3.54-9.05,6.13-7.3,7.28-10.18,16.14-11.3,21.45-.48,2.28-.7,4.61-.7,6.95v98.78s203.37-98.65,203.37-98.65l2.02,342.44,423.89-205.82c.32-.15.64-.32.94-.5,16.55-9.7,14.63-30.14,13.36-37.38-.26-1.48-.67-2.93-1.19-4.33ZM549.57,404.85l-11.52-30.38c-2.71-7.2.89-15.24,8.09-17.97,1.61-.6,3.27-.89,4.91-.89,5.62,0,10.95,3.42,13.06,8.99l11.49,30.38c2.74,7.2-.89,15.24-8.09,17.97-7.17,2.74-15.24-.89-17.94-8.09ZM583.77,487.82l-11.49-30.38c-2.74-7.2.89-15.24,8.09-17.97,1.61-.6,3.27-.89,4.91-.89,5.62,0,10.92,3.42,13.03,8.99l11.52,30.38c2.71,7.2-.92,15.24-8.09,17.97-7.2,2.71-15.24-.89-17.97-8.09ZM617.22,569.36l-11.52-30.38c-2.74-7.17.89-15.24,8.09-17.94,1.64-.63,3.3-.92,4.94-.92,5.62,0,10.92,3.45,13,9.02l11.52,30.38c2.74,7.2-.89,15.24-8.09,17.94-7.2,2.74-15.24-.89-17.94-8.09ZM669.12,659.02c-7.2,2.71-15.24-.89-17.97-8.09l-11.52-30.38c-2.71-7.2.92-15.24,8.09-17.97,1.64-.62,3.3-.89,4.94-.89,5.62,0,10.92,3.42,13.03,8.99l11.52,30.38c2.71,7.2-.92,15.24-8.09,17.97Z" />
+      <path fill={outline} d="M238.24,691.4v-65.99c0-7.88,2.25-15.67,6.89-22.04,3-4.12,7.23-8.32,13.12-11.45l150.44-79.05v293.45l-154.75-88.9s-13.08-5.61-15.46-21.86c-.2-1.37-.24-2.77-.24-4.15Z" />
+    </>
   );
 }
 
@@ -62,20 +78,12 @@ function TicketArt() {
 function TicketLedgerMark({ className }) {
   return (
     <svg className={className} viewBox="131 211 760 604" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="auth-mark-gradient" x1="238.56" y1="512.87" x2="882.95" y2="512.87" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#0175fe" />
-          <stop offset="1" stopColor="#3d3ffc" />
-        </linearGradient>
-      </defs>
-      <path fill="#ffffff" d="M139.15,521.13v-116.25s-.48-10,9.5-25.09c5.12-7.75,12.3-13.92,20.61-18.06l284.8-142.04c.29-.14.58-.24.9-.3.14-.02.31-.05.5-.08,11.54-1.67,21.8,7.51,21.8,19.17v26.6s-.53,16.38-11.87,30.78c-3.84,4.87-8.94,8.59-14.57,11.19l-216.58,100.11s-11.52,5.25-20.54,18.74c-5.95,8.89-8.83,19.49-8.87,30.19l-.45,110.48c-.01,2.54-2.77,4.11-4.95,2.82l-53.83-31.65c-.18-.1-.34-.22-.5-.36-1.15-1.03-5.96-5.99-5.96-16.25Z" />
-      <path fill="url(#auth-mark-gradient)" d="M880.95,559.42l-28.97-77.29c-79.04,21.64-103.71-49.01-103.71-49.01-22.05-74.07,52.79-107.91,52.79-107.91l-30.63-83.9c-.99-2.7-2.29-5.29-3.98-7.61-13.57-18.59-32.59-15.86-38.87-14.32-1.16.28-2.29.69-3.38,1.18l-464.6,209.81c-3.35,1.51-6.45,3.54-9.05,6.13-7.3,7.28-10.18,16.14-11.3,21.45-.48,2.28-.7,4.61-.7,6.95v98.78s203.37-98.65,203.37-98.65l2.02,342.44,423.89-205.82c.32-.15.64-.32.94-.5,16.55-9.7,14.63-30.14,13.36-37.38-.26-1.48-.67-2.93-1.19-4.33ZM549.57,404.85l-11.52-30.38c-2.71-7.2.89-15.24,8.09-17.97,1.61-.6,3.27-.89,4.91-.89,5.62,0,10.95,3.42,13.06,8.99l11.49,30.38c2.74,7.2-.89,15.24-8.09,17.97-7.17,2.74-15.24-.89-17.94-8.09ZM583.77,487.82l-11.49-30.38c-2.74-7.2.89-15.24,8.09-17.97,1.61-.6,3.27-.89,4.91-.89,5.62,0,10.92,3.42,13.03,8.99l11.52,30.38c2.71,7.2-.92,15.24-8.09,17.97-7.2,2.71-15.24-.89-17.97-8.09ZM617.22,569.36l-11.52-30.38c-2.74-7.17.89-15.24,8.09-17.94,1.64-.63,3.3-.92,4.94-.92,5.62,0,10.92,3.45,13,9.02l11.52,30.38c2.74,7.2-.89,15.24-8.09,17.94-7.2,2.74-15.24-.89-17.94-8.09ZM669.12,659.02c-7.2,2.71-15.24-.89-17.97-8.09l-11.52-30.38c-2.71-7.2.92-15.24,8.09-17.97,1.64-.62,3.3-.89,4.94-.89,5.62,0,10.92,3.42,13.03,8.99l11.52,30.38c2.71,7.2-.92,15.24-8.09,17.97Z" />
-      <path fill="#ffffff" d="M238.24,691.4v-65.99c0-7.88,2.25-15.67,6.89-22.04,3-4.12,7.23-8.32,13.12-11.45l150.44-79.05v293.45l-154.75-88.9s-13.08-5.61-15.46-21.86c-.2-1.37-.24-2.77-.24-4.15Z" />
+      <MarkPaths gradientId="auth-mark-gradient-logo" />
     </svg>
   );
 }
 
-/** "TicketLedger — in collaboration with — Air University" lock-up on the green panel. */
+/** "TicketLedger — in collaboration with — Air University" lock-up. */
 function CoBrand() {
   return (
     <div className="tl-auth-cobrand" role="img" aria-label="TicketLedger in collaboration with Air University">
@@ -92,36 +100,83 @@ function CoBrand() {
   );
 }
 
+/** Light streaks sweeping round the card, as in the stadium design. */
+function LightStreaks() {
+  return (
+    <svg className="tl-auth-streaks" viewBox="0 0 1600 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="auth-streak" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#22c55e" stopOpacity="0" />
+          <stop offset="0.5" stopColor="#4ade80" stopOpacity="0.9" />
+          <stop offset="1" stopColor="#22c55e" stopOpacity="0" />
+        </linearGradient>
+        <filter id="auth-streak-glow" x="-10%" y="-50%" width="120%" height="200%">
+          <feGaussianBlur stdDeviation="6" />
+        </filter>
+      </defs>
+      <path d="M-40 760C300 980 1150 1000 1640 720" stroke="url(#auth-streak)" strokeWidth="10" fill="none" filter="url(#auth-streak-glow)" opacity="0.7" />
+      <path d="M-40 760C300 980 1150 1000 1640 720" stroke="url(#auth-streak)" strokeWidth="2" fill="none" />
+      <path d="M-40 850C420 1010 1100 1020 1640 820" stroke="url(#auth-streak)" strokeWidth="1.2" fill="none" opacity="0.5" />
+      <path d="M1100 -20C1400 60 1560 200 1640 360" stroke="url(#auth-streak)" strokeWidth="1.5" fill="none" opacity="0.45" />
+    </svg>
+  );
+}
+
+const PROMISES = [
+  { icon: ShieldCheck, top: 'Secure', bottom: '& Trusted' },
+  { icon: Zap, top: 'Fast', bottom: 'Booking' },
+  { icon: TicketPlus, top: 'Easy', bottom: 'Transfer' },
+];
+
 /**
  * Sign-in / sign-up layout shared by every auth screen (login, signup, verify, password reset, invites):
- * only the menu button on top, then a two-panel card and a small legal footer. The green panel shows the
- * TicketLedger × Air University lock-up and the ticket illustration; the light panel holds the form.
- * On phones the green panel shrinks to a banner.
+ * only the menu button on top, a green-tinted stadium behind everything, and a glowing two-panel card:
+ * the stadium panel (lock-up, promise, ticket, three promises) and the dark glass form panel.
+ * On phones the stadium panel shrinks to a banner.
  */
 export default function AuthShell({ eyebrow = 'Welcome to TicketLedger', title, subtitle, children, footer }) {
   return (
     <div className="tl-home tl-auth">
-      <HomeHeader tone="light" minimal />
+      <div className="tl-auth-bg" aria-hidden="true">
+        <img src={STADIUM} alt="" className="tl-auth-bg-photo" />
+        <span className="tl-auth-bg-tint" />
+        <LightStreaks />
+      </div>
+      <HomeHeader tone="dark" minimal />
       <main className="tl-auth-main">
         <div className="tl-auth-wrap">
           <div className="tl-auth-card">
             <section className="tl-auth-promo" aria-label="TicketLedger">
-              <p className="tl-auth-eyebrow">Your digital ticket wallet</p>
-              <CoBrand />
-              <p className="tl-auth-lead">Book, keep and transfer<br />your verified tickets.</p>
-              <TicketArt />
-              <ul className="tl-auth-steps">
-                <li><Ticket className="w-5 h-5" aria-hidden="true" /> Book</li>
-                <li aria-hidden="true" className="tl-auth-dot" />
-                <li><IdCard className="w-5 h-5" aria-hidden="true" /> Own</li>
-                <li aria-hidden="true" className="tl-auth-dot" />
-                <li><Forward className="w-5 h-5" aria-hidden="true" /> Transfer</li>
-              </ul>
+              <img src={STADIUM} alt="" className="tl-auth-promo-photo" aria-hidden="true" />
+              <span className="tl-auth-promo-tint" aria-hidden="true" />
+              <div className="tl-auth-promo-inner">
+                <CoBrand />
+                <p className="tl-auth-lead">
+                  Book, keep and transfer your <b>verified</b> tickets.
+                  <svg className="tl-auth-swoosh" viewBox="0 0 300 16" aria-hidden="true" focusable="false">
+                    <path d="M4 12C80 2 200 0 296 8" fill="none" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" />
+                  </svg>
+                </p>
+                <TicketArt />
+                <ul className="tl-auth-promises">
+                  {PROMISES.map(({ icon: Icon, top, bottom }) => (
+                    <li key={top}>
+                      <Icon className="tl-auth-promise-icon" aria-hidden="true" />
+                      <span>{top}<br />{bottom}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </section>
 
             <section className="tl-auth-form">
               <div className="tl-auth-form-inner">
-                {eyebrow && <p className="tl-auth-kicker">{eyebrow}</p>}
+                {eyebrow && (
+                  <p className="tl-auth-kicker">
+                    <span className="tl-auth-kicker-dot" aria-hidden="true" />
+                    {eyebrow}
+                  </p>
+                )}
                 <h1 className="tl-auth-title">{title}</h1>
                 {subtitle && <p className="tl-auth-sub">{subtitle}</p>}
                 <div className="tl-auth-body">{children}</div>
@@ -163,6 +218,7 @@ export function Field({ label, hint, icon: Icon, error, type = 'text', id, ...in
   return (
     <div className="tl-auth-field">
       <label htmlFor={inputId}>
+        {Icon && <Icon className="tl-auth-label-icon" aria-hidden="true" />}
         {label}
         {hint && <span> {hint}</span>}
       </label>

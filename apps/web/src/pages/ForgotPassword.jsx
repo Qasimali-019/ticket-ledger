@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Mail, ArrowRight } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import AuthShell, { Alert, Field, SubmitButton } from '../components/auth/AuthShell';
 import { validateEmail } from '../lib/validation';
 
@@ -39,7 +39,7 @@ export default function ForgotPassword() {
       title="Forgot your password?"
       subtitle="Enter your account email and we'll send you a 6-digit reset code."
       footer={
-        <Link to="/login" className="text-[#16a34a] hover:underline font-bold">
+        <Link to="/login">
           ← Back to sign in
         </Link>
       }
@@ -47,7 +47,7 @@ export default function ForgotPassword() {
       <Alert>{error}</Alert>
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <Field
-          label="Email Address"
+          label="Email address"
           icon={Mail}
           type="email"
           autoComplete="email"
@@ -56,8 +56,7 @@ export default function ForgotPassword() {
           placeholder="name@gmail.com"
         />
         <SubmitButton loading={loading} loadingText="Sending code..." disabled={!email}>
-          <span>Send Reset Code</span>
-          <ArrowRight className="w-4 h-4" />
+          <span>Send reset code</span>
         </SubmitButton>
       </form>
     </AuthShell>

@@ -11,7 +11,7 @@ import {
   Mail,
   ChevronDown,
   ChevronUp,
-  Users,
+  UserRound,
 } from 'lucide-react';
 import AuthShell, {
   Alert,
@@ -139,7 +139,7 @@ export default function Login() {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••"
+            placeholder="Enter your password"
           />
 
           <div className="tl-auth-forgot">
@@ -161,6 +161,8 @@ export default function Login() {
         </SubmitButton>
       </form>
 
+      <div className="tl-auth-or" aria-hidden="true"><span>OR</span></div>
+
       {/* Demo accounts for the project examiners */}
       <div className="tl-auth-demo is-boxed">
         <button
@@ -170,7 +172,7 @@ export default function Login() {
           className="tl-auth-demo-toggle"
         >
           <span>
-            <Users className="w-4 h-4" aria-hidden="true" />
+            <UserRound className="w-5 h-5" aria-hidden="true" />
             <span>FYP Examiner Demo Logins</span>
           </span>
 
@@ -182,7 +184,7 @@ export default function Login() {
         </button>
 
         {showExaminerPreset && (
-          <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+          <div className="tl-auth-demo-grid">
             {DEMO_ACCOUNTS.map((acc) => (
               <button
                 key={acc.email}
@@ -192,14 +194,10 @@ export default function Login() {
                   setPassword('Password@123');
                   setError('');
                 }}
-                className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left transition"
+                className="tl-auth-demo-acc"
               >
-                <div className="font-bold text-slate-800">
-                  {acc.label}
-                </div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  {acc.email}
-                </div>
+                <strong>{acc.label}</strong>
+                <small>{acc.email}</small>
               </button>
             ))}
           </div>
