@@ -62,7 +62,8 @@
   color: var(--dm-text);
   cursor: pointer;
 }
-/* Close turns red on hover, like every Cancel in the account pop-ups */
+/* The ✕ close: bright at rest, red on hover */
+.tl-dm-close { color: #ffffff; border-color: rgba(255, 255, 255, 0.32); background: rgba(255, 255, 255, 0.08); opacity: 1; }
 .tl-dm-close { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
 .tl-dm-close:hover { background: rgba(244, 63, 94, 0.16); border-color: rgba(251, 113, 133, 0.7); color: #fecdd3; }
 .tl-dm-close:focus-visible, .tl-dm-copy:focus-visible { outline: 2px solid var(--dm-green); outline-offset: 2px; }

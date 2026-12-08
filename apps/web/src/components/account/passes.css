@@ -321,8 +321,9 @@
   padding: 6px;
   border: 1px solid var(--ps-line);
   border-radius: 12px;
-  background: #102619;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  border-color: rgba(148, 163, 255, 0.2);
+  background: #0a1428;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
 }
 
 .tl-pass-menu button {
@@ -346,7 +347,7 @@
 }
 
 .tl-pass-menu button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(148, 163, 255, 0.1);
 }
 
 .tl-pass-menu button:disabled {
