@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { CalendarCheck, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Loader2, MapPin } from 'lucide-react';
 import api from '../../utils/api';
 
 // Dates are Pakistan days (PKT, UTC+5, no daylight saving). Bookings at the same venue need an hour between
@@ -53,10 +53,11 @@ const describe = (b) => {
 
 /**
  * Month calendar of a venue's bookings, like a flight date picker: each day shows free, partly booked or
- * fully booked, and clicking one picks it. Below, the chosen day's bookings and free times.
+ * fully booked, and clicking one picks it. Beside it, a summary of the picked day, time and venue; below, the
+ * chosen day's bookings and free times.
  * `formBookings` are other dates in this form at the same venue ({ formLabel, start, end }).
  */
-export default function AvailabilityCalendar({ city, placeId, space, date, onPick, formBookings = [], refreshKey }) {
+export default function AvailabilityCalendar({ city, placeId, space, date, onPick, formBookings = [], refreshKey, startTime, endDate, endTime, venueName }) {
   const today = todayIso();
   const initial = (date || today).slice(0, 7);
   const [month, setMonth] = useState(initial); // "2026-11"
@@ -106,72 +107,106 @@ export default function AvailabilityCalendar({ city, placeId, space, date, onPic
   };
   const monthName = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
+  const pickedDay = date ? (selected || dayPlan(date, all)) : null;
+  const stateLabel = !pickedDay ? null : date < today ? 'In the past' : { free: 'Available', partly: 'Partly booked', full: 'Fully booked' }[pickedDay.state];
+  const stateTone = !pickedDay ? '' : date < today ? 'full' : pickedDay.state;
+  const longDate = date ? new Date(dayStart(date)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Karachi' }) : '';
+  const timeText = startTime && endTime
+    ? `${fmtTime(pktInstant(date || today, startTime))} – ${endDate && date && endDate !== date ? `${new Date(dayStart(endDate)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Karachi' })}, ` : ''}${fmtTime(pktInstant(endDate || date || today, endTime))}`
+    : 'Set below';
+
   return (
-    <div className="tl-ac">
-      <div className="tl-ac-head">
-        <button type="button" className="tl-ac-nav" onClick={() => shift(-1)} disabled={month <= today.slice(0, 7)} aria-label="Previous month">
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <strong aria-live="polite">{monthName}</strong>
-        {status === 'loading' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading bookings" style={{ color: 'var(--st-green)' }} />}
-        <button type="button" className="tl-ac-nav" onClick={() => shift(1)} aria-label="Next month">
-          <ChevronRight className="w-4 h-4" />
-        </button>
+    <div className="tl-ac tl-pbd-cal">
+      <div className="tl-pbd-cal-head">
+        <h3><CalendarDays className="w-5 h-5" aria-hidden="true" /> Select date</h3>
+        <div className="tl-pbd-cal-month">
+          <span className="tl-pbd-month-pill" aria-live="polite">
+            <CalendarDays className="w-4 h-4" aria-hidden="true" /> {monthName}
+            {status === 'loading' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading bookings" />}
+          </span>
+          <button type="button" className="tl-ac-nav" onClick={() => shift(-1)} disabled={month <= today.slice(0, 7)} aria-label="Previous month">
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button type="button" className="tl-ac-nav" onClick={() => shift(1)} aria-label="Next month">
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {status === 'error' && <p className="tl-lp-msg" role="status">Couldn’t load this venue’s bookings. Your dates are still checked when you pick a time.</p>}
 
-      <div className="tl-ac-grid" role="grid" aria-label={`${monthName} availability`}>
-        {WEEKDAYS.map((w) => <span key={w} className="tl-ac-wd" aria-hidden="true">{w}</span>)}
-        {Array.from({ length: lead }, (_, i) => <span key={`lead-${i}`} aria-hidden="true" />)}
-        {days.map((d) => {
-          const label = d.past ? 'past' : d.state === 'free' ? 'free' : d.state === 'full' ? 'fully booked' : 'partly booked';
-          return (
-            <button
-              key={d.iso}
-              type="button"
-              className={`tl-ac-day is-${d.past ? 'past' : d.state}${d.iso === date ? ' is-selected' : ''}`}
-              disabled={d.past || status !== 'ready'}
-              onClick={() => onPick(d.iso)}
-              aria-pressed={d.iso === date}
-              aria-label={`${fmtDay(d.iso)}: ${label}`}
-            >
-              {d.day}
-              {d.here.some((b) => b.own || b.formLabel) && <i className="tl-ac-mine" aria-hidden="true" />}
-            </button>
-          );
-        })}
+      <div className="tl-pbd-cal-body">
+        <aside className="tl-pbd-summary" aria-live="polite">
+          <div className="tl-pbd-summary-top">
+            <CalendarCheck className="w-9 h-9" aria-hidden="true" />
+            <span>Selected date</span>
+            <strong>{date ? longDate : 'No date yet'}</strong>
+            {stateLabel ? <em className={`tl-pbd-pill is-${stateTone}`}>{stateLabel}</em> : <em className="tl-pbd-pill">Pick a day</em>}
+          </div>
+          <dl>
+            <div>
+              <Clock className="w-5 h-5" aria-hidden="true" />
+              <dt>Event time</dt>
+              <dd>{timeText}</dd>
+            </div>
+            <div>
+              <MapPin className="w-5 h-5" aria-hidden="true" />
+              <dt>Venue</dt>
+              <dd>{venueName || 'Not picked yet'}</dd>
+            </div>
+          </dl>
+        </aside>
+
+        <div className="tl-pbd-cal-main">
+          <div className="tl-ac-grid" role="grid" aria-label={`${monthName} availability`}>
+            {WEEKDAYS.map((w) => <span key={w} className="tl-ac-wd" aria-hidden="true">{w}</span>)}
+            {Array.from({ length: lead }, (_, i) => <span key={`lead-${i}`} aria-hidden="true" />)}
+            {days.map((d) => {
+              const label = d.past ? 'past' : d.state === 'free' ? 'free' : d.state === 'full' ? 'fully booked' : 'partly booked';
+              const mine = d.here.some((b) => b.own || b.formLabel);
+              return (
+                <button
+                  key={d.iso}
+                  type="button"
+                  className={`tl-ac-day is-${d.past ? 'past' : d.state}${d.iso === date ? ' is-selected' : ''}`}
+                  disabled={d.past || status !== 'ready'}
+                  onClick={() => onPick(d.iso)}
+                  aria-pressed={d.iso === date}
+                  aria-label={`${fmtDay(d.iso)}: ${label}${mine ? ', has your dates' : ''}`}
+                >
+                  {d.day}
+                  {d.iso === date && <Check className="tl-pbd-tick" aria-hidden="true" />}
+                  {!d.past && d.iso !== date && <i className={`tl-pbd-dot is-${mine ? 'mine' : d.state}`} aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <ul className="tl-ac-legend" aria-label="Legend">
+            <li><i className="tl-pbd-dot is-free" /> Available</li>
+            <li><i className="tl-pbd-dot is-partly" /> Limited</li>
+            <li><i className="tl-pbd-dot is-full" /> Unavailable</li>
+            <li><i className="tl-pbd-dot is-mine" /> Your dates</li>
+          </ul>
+        </div>
       </div>
 
-      <ul className="tl-ac-legend" aria-label="Legend">
-        <li><i className="is-free" /> Free</li>
-        <li><i className="is-partly" /> Partly booked</li>
-        <li><i className="is-full" /> Fully booked</li>
-        <li><i className="tl-ac-mine" /> Your dates</li>
-      </ul>
-
-      {selected && (
+      {selected && selected.here.length > 0 && (
         <div className="tl-ac-day-info" aria-live="polite">
           <strong>{fmtDay(selected.iso)}</strong>
-          {selected.here.length === 0 ? (
-            <p>Nothing is booked here this day. Any time works.</p>
-          ) : (
-            <>
-              <ul>
-                {selected.here.map((b, i) => (
-                  <li key={i}>
-                    <span className={`tl-ac-dot${b.own || b.formLabel ? ' is-mine' : ''}`} aria-hidden="true" />
-                    {fmtTime(b.start)} – {fmtTime(b.end)}{b.end - b.start > DAY || b.end > dayStart(selected.iso) + DAY ? ' (runs over more than one day)' : ''} · {describe(b)}
-                  </li>
-                ))}
-              </ul>
-              <p>
-                {selected.free.length
-                  ? <>Free for your event: {selected.free.map(([s, e]) => `${fmtTime(s)} – ${e >= dayStart(selected.iso) + DAY ? 'midnight' : fmtTime(e)}`).join(', ')}.</>
-                  : 'No time is free this day. Pick another date.'}
-              </p>
-            </>
-          )}
+          <ul>
+            {selected.here.map((b, i) => (
+              <li key={i}>
+                <span className={`tl-ac-dot${b.own || b.formLabel ? ' is-mine' : ''}`} aria-hidden="true" />
+                {fmtTime(b.start)} – {fmtTime(b.end)}{b.end - b.start > DAY || b.end > dayStart(selected.iso) + DAY ? ' (runs over more than one day)' : ''} · {describe(b)}
+              </li>
+            ))}
+          </ul>
+          <p>
+            {selected.free.length
+              ? <>Free for your event: {selected.free.map(([s, e]) => `${fmtTime(s)} – ${e >= dayStart(selected.iso) + DAY ? 'midnight' : fmtTime(e)}`).join(', ')}.</>
+              : 'No time is free this day. Pick another date.'}
+          </p>
         </div>
       )}
     </div>

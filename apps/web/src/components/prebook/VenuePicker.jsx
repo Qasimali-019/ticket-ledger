@@ -47,19 +47,53 @@ async function googleDetails(item, session) {
   };
 }
 
-/** OpenStreetMap search (used without a Google key; run on Enter / Find, not per keystroke). */
-async function osmResults(input, city) {
-  const q = [input, city, 'Pakistan'].filter(Boolean).join(', ');
-  const res = await fetch(`${NOMINATIM}/search?format=jsonv2&limit=6&countrycodes=pk&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
-  const data = await res.json();
-  return data
-    .filter((r) => ['node', 'way', 'relation'].includes(r.osm_type))
-    .map((r) => ({
-      id: `osm:${r.osm_type}/${r.osm_id}`,
-      name: r.name || r.display_name.split(',')[0],
-      detail: r.display_name,
-      place: { placeId: `osm:${r.osm_type}/${r.osm_id}`, placeName: r.name || r.display_name.split(',')[0], latitude: fix(r.lat), longitude: fix(r.lon), locationAddress: r.display_name },
-    }));
+const PHOTON = 'https://photon.komoot.io/api/';
+const PK_BBOX = '60.87,23.63,77.84,37.10';
+const OSM_TYPES = { N: 'node', W: 'way', R: 'relation' };
+
+/**
+ * OpenStreetMap search-as-you-type (used without a Google key). Photon is built for per-keystroke
+ * suggestions; Nominatim's policy forbids that, so it is only the fallback when Photon fails.
+ * Place ids stay `osm:<type>/<id>`, the same as Nominatim's, so saved venues keep their calendars.
+ */
+async function osmResults(input, city, signal) {
+  const center = CITY_COORDS[(city || '').toLowerCase()];
+  const params = new URLSearchParams({ q: input, limit: '8', lang: 'en', bbox: PK_BBOX });
+  if (center) {
+    params.set('lat', String(center[0]));
+    params.set('lon', String(center[1]));
+  }
+  try {
+    const res = await fetch(`${PHOTON}?${params}`, { signal });
+    if (!res.ok) throw new Error(`photon ${res.status}`);
+    const data = await res.json();
+    return (data.features || [])
+      .filter((f) => OSM_TYPES[f.properties?.osm_type] && (!f.properties.countrycode || f.properties.countrycode === 'PK'))
+      .map((f) => {
+        const p = f.properties;
+        const [lng, lat] = f.geometry.coordinates;
+        const name = p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || p.city || 'Unnamed place';
+        const detail = [p.street && p.name ? p.street : null, p.district, p.city || p.county, p.state, 'Pakistan'].filter(Boolean).join(', ');
+        const placeId = `osm:${OSM_TYPES[p.osm_type]}/${p.osm_id}`;
+        return { id: placeId, name, detail, place: { placeId, placeName: name, latitude: fix(lat), longitude: fix(lng), locationAddress: [name, detail].filter(Boolean).join(', ') } };
+      })
+      .filter((item, i, all) => all.findIndex((o) => o.id === item.id) === i)
+      .slice(0, 6);
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    // Fallback: one Nominatim search (only reached when Photon is down)
+    const q = [input, city, 'Pakistan'].filter(Boolean).join(', ');
+    const res = await fetch(`${NOMINATIM}/search?format=jsonv2&limit=6&countrycodes=pk&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' }, signal });
+    const data = await res.json();
+    return data
+      .filter((r) => ['node', 'way', 'relation'].includes(r.osm_type))
+      .map((r) => ({
+        id: `osm:${r.osm_type}/${r.osm_id}`,
+        name: r.name || r.display_name.split(',')[0],
+        detail: r.display_name,
+        place: { placeId: `osm:${r.osm_type}/${r.osm_id}`, placeName: r.name || r.display_name.split(',')[0], latitude: fix(r.lat), longitude: fix(r.lon), locationAddress: r.display_name },
+      }));
+  }
 }
 
 /**
@@ -72,6 +106,7 @@ export default function VenuePicker({ id, city, value, onChange, legacyVenue, er
   const listId = useId();
   const session = useRef(null);
   const seq = useRef(0);
+  const abort = useRef(null);
   const [google, setGoogle] = useState(googleMapsAvailable);
   const [query, setQuery] = useState(value?.placeId ? '' : legacyVenue || '');
   const [items, setItems] = useState(null);
@@ -81,28 +116,35 @@ export default function VenuePicker({ id, city, value, onChange, legacyVenue, er
 
   const picked = Boolean(value?.placeId);
 
-  const search = async (text, { typed = false } = {}) => {
+  const search = async (text) => {
     const q = text.trim();
     const n = ++seq.current;
+    abort.current?.abort();
     if (q.length < 2) {
       setItems(null);
+      setMessage('');
+      setBusy(false);
       return;
     }
-    if (!google && typed) return; // OpenStreetMap is searched on Enter / Find only
     setBusy(true);
     setMessage('');
     try {
-      const found = google ? await googleSuggestions(q, city, session) : await osmResults(q, city);
+      let found;
+      if (google) found = await googleSuggestions(q, city, session);
+      else {
+        abort.current = new AbortController();
+        found = await osmResults(q, city, abort.current.signal);
+      }
       if (n !== seq.current) return;
       setItems(found);
       setActive(-1);
       if (!found.length) setMessage('No places found. Try the venue’s name as it appears on Google Maps, or a shorter name.');
-    } catch {
-      if (n !== seq.current) return;
+    } catch (err) {
+      if (n !== seq.current || err?.name === 'AbortError') return;
       if (google && !googleMapsAvailable()) {
         // The key was refused: carry on with OpenStreetMap
         setGoogle(false);
-        setMessage('Google search isn’t available right now, so results come from OpenStreetMap. Press Find to search.');
+        setMessage('Google search isn’t available right now, so results come from OpenStreetMap.');
       } else {
         setMessage('Search is unavailable right now. Check your connection and try again.');
       }
@@ -112,12 +154,13 @@ export default function VenuePicker({ id, city, value, onChange, legacyVenue, er
     }
   };
 
-  // Google suggestions follow the typing (debounced)
+  // Suggestions follow the typing (debounced), from Google or OpenStreetMap
   useEffect(() => {
-    if (!google || picked) return undefined;
-    const timer = setTimeout(() => search(query, { typed: true }), 300);
+    if (picked) return undefined;
+    const timer = setTimeout(() => search(query), google ? 300 : 350);
     return () => clearTimeout(timer);
-  }, [query, google, picked]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, google, picked, city]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => abort.current?.abort(), []);
 
   const choose = async (item) => {
     setBusy(true);
@@ -202,11 +245,6 @@ export default function VenuePicker({ id, city, value, onChange, legacyVenue, er
             placeholder={`Search a venue in ${city || 'Pakistan'}, e.g. Expo Centre`}
           />
         </label>
-        {!google && (
-          <button type="button" className="tl-wz-btn" onClick={() => search(query)} disabled={busy}>
-            <Search className="w-4 h-4" /> Find
-          </button>
-        )}
       </div>
 
       {items?.length > 0 && (

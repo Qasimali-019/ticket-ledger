@@ -4,7 +4,9 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
+  Clock,
   Cloud,
   CloudOff,
   Eye,
@@ -511,19 +513,19 @@ export default function PrebookForm() {
       {step === 2 && (
       <>
       {data.rows.length > 1 && (
-        <nav aria-label="Dates in this form" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+        <nav aria-label="Dates in this form" className="tl-pbd-tabs">
           {data.rows.map((r, i) => {
             const bad = !rowEvents[r.key] && checks[r.key] && !checks[r.key].ok && !checks[r.key].incomplete;
             return (
               <button
                 key={r.key}
                 type="button"
-                className={`tl-wz-btn${i === curIdx ? ' tl-wz-btn--green' : ''}`}
-                style={{ minHeight: 36, padding: '0 14px', ...(bad && i !== curIdx ? { borderColor: 'var(--st-rose, #e11d48)' } : null) }}
+                className={`tl-pbd-tab${i === curIdx ? ' is-current' : ''}${bad ? ' is-bad' : ''}`}
                 aria-current={i === curIdx ? 'step' : undefined}
                 onClick={() => showDate(i)}
               >
                 Date {i + 1}{r.date ? ` · ${r.date}` : ''}{rowEvents[r.key] ? ' · sent' : ''}
+                {i === curIdx && <CheckCircle2 className="w-4 h-4" aria-hidden="true" />}
               </button>
             );
           })}
@@ -538,14 +540,8 @@ export default function PrebookForm() {
           const clash = !ev && check && !check.ok && !check.incomplete && check.message;
           const label = `Date ${index + 1}`;
           const ci = row.custom?.images || {};
-          return (
-            <article
-              key={row.key}
-              id={`row-${row.key}`}
-              className="tl-wz-card"
-              style={clash ? { borderColor: 'var(--st-rose, #e11d48)', boxShadow: '0 0 0 2px rgba(225, 29, 72, 0.15)' } : undefined}
-              aria-label={label}
-            >
+          const clashStyle = clash ? { borderColor: 'var(--st-rose, #e11d48)', boxShadow: '0 0 0 2px rgba(225, 29, 72, 0.15)' } : undefined;
+          const head = (
               <div className="tl-wz-card-head is-plain" style={{ alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <h2 style={{ fontSize: 20 }}>{label}</h2>
@@ -558,8 +554,12 @@ export default function PrebookForm() {
                   </button>
                 )}
               </div>
-
+          );
+          return (
+            <article key={row.key} id={`row-${row.key}`} className={ev ? 'tl-wz-card' : 'tl-pbd-date'} aria-label={label}>
               {ev ? (
+                <>
+                {head}
                 /* Submitted: a summary of its own event record, managed from here or the event tools */
                 <div style={{ display: 'grid', gap: 10, fontSize: 15 }}>
                   <p>
@@ -605,8 +605,11 @@ export default function PrebookForm() {
                     )}
                   </div>
                 </div>
+                </>
               ) : (
                 <>
+                  <div className="tl-wz-card tl-pbd-venue" style={clashStyle}>
+                  {head}
                   <div className="tl-wz-grid">
                     <div className="tl-wz-field is-wide">
                       <label htmlFor={`v-${row.key}`}>Venue</label>
@@ -620,12 +623,16 @@ export default function PrebookForm() {
                       />
                     </div>
                     {row.placeId && (
-                      <>
                         <Field id={`s-${row.key}`} label="Space inside the venue (optional)" wide hint="e.g. Hall 2 or FMC Parking. Leave it empty to book the whole venue. Different spaces at the same venue can host events at the same time.">
                           <input id={`s-${row.key}`} className="tl-wz-input" value={row.space || ''} maxLength={120} onChange={(e) => setRow(row.key, { space: e.target.value })} placeholder="Whole venue" />
                         </Field>
-                        <div className="tl-wz-field is-wide">
-                          <span className="tl-wz-label">Pick a date</span>
+                    )}
+                  </div>
+                  </div>
+
+                  {/* ---------- Select date (venue calendar) and time ---------- */}
+                  <div className="tl-pbd-select">
+                    {row.placeId ? (
                           <AvailabilityCalendar
                             city={shared.city}
                             placeId={row.placeId}
@@ -638,10 +645,20 @@ export default function PrebookForm() {
                               .filter(({ other }) => other.key !== row.key && !rowEvents[other.key] && samePlace(row, other))
                               .map(({ other, i }) => ({ formLabel: `Date ${i + 1}`, start: pktInstant(other.date, other.time), end: pktInstant(other.endDate, other.endTime) }))
                               .filter((b) => b.end > b.start)}
+                            startTime={row.time}
+                            endDate={row.endDate}
+                            endTime={row.endTime}
+                            venueName={venueText(row)}
                           />
-                        </div>
-                      </>
+                    ) : (
+                      <div className="tl-pbd-cal-empty">
+                        <CalendarDays className="w-6 h-6" aria-hidden="true" />
+                        <p><strong>Select date</strong><br />Pick the venue above and its calendar shows here, with the days that are free.</p>
+                      </div>
                     )}
+                  <div className="tl-pbd-time">
+                  <h3><Clock className="w-5 h-5" aria-hidden="true" /> Select time</h3>
+                  <div className="tl-wz-grid tl-pbd-time-grid">
                     <Field id={`d-${row.key}`} label="Start date" error={check && !check.ok && check.field === 'date' && row.date ? check.message : null}>
                       <input id={`d-${row.key}`} className="tl-wz-input" type="date" min={todayIso()} value={row.date} onChange={(e) => setRow(row.key, { date: e.target.value })} />
                     </Field>
@@ -672,8 +689,11 @@ export default function PrebookForm() {
                       )}
                     </div>
                   </div>
+                  </div>
+                  </div>
 
-                  <div style={{ marginTop: 16 }}>
+                  <div className="tl-wz-card">
+                  <div>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600, cursor: 'pointer' }}>
                       <input type="checkbox" checked={row.custom?.isPublic !== false} onChange={(e) => setCustom(row.key, { isPublic: e.target.checked })} />
                       Show this date publicly
@@ -723,6 +743,7 @@ export default function PrebookForm() {
                       </div>
                     </div>
                   )}
+                  </div>
                 </>
               )}
             </article>
@@ -730,18 +751,18 @@ export default function PrebookForm() {
         })}
       </section>
 
-      <div className="tl-wz-foot" style={{ marginTop: 14, borderTop: 0, paddingTop: 0 }}>
-        <button type="button" className="tl-wz-btn" onClick={back}>
-          <ArrowLeft className="w-4 h-4" /> {curIdx > 0 ? `Back to date ${curIdx}` : 'Back'}
+      <div className="tl-pbd-foot">
+        <button type="button" className="tl-pbd-btn" onClick={back}>
+          <ArrowLeft className="w-4 h-4" /> {curIdx > 0 ? `Back to date ${curIdx}` : 'Back to images'}
         </button>
         <div className="tl-wz-foot-right">
           {curIdx < data.rows.length - 1 && (
-            <button type="button" className="tl-wz-btn" onClick={() => showDate(curIdx + 1)}>
+            <button type="button" className="tl-pbd-btn" onClick={() => showDate(curIdx + 1)}>
               Next: date {curIdx + 2} <ArrowRight className="w-4 h-4" />
             </button>
           )}
-          <button type="button" className="tl-wz-btn" onClick={addRow} disabled={data.rows.length >= 30}>
-            <Plus className="w-4 h-4" /> Add another date
+          <button type="button" className="tl-pbd-btn is-green" onClick={addRow} disabled={data.rows.length >= 30}>
+            Next: add another date <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </div>
