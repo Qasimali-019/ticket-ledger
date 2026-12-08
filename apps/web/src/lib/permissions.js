@@ -25,6 +25,7 @@ export const ROLE_LABELS = {
   FINANCE_MANAGER: 'Finance Manager',
   STAFF: 'Staff',
   GATE_STAFF: 'Gate Staff',
+  SALES_AGENT: 'Sales Agent',
 };
 
 // Any of these opens the Organization page (profile, documents, payouts, branches); each tab checks its own

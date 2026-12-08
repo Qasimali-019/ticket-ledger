@@ -68,7 +68,7 @@ export async function ticketsBoughtFor(userId, eventId, excludeOrderIds = []) {
  * The chain seat key for a new ticket on this seat. A ticket that moved away from the seat (a seat change)
  * keeps the seat's key for its NFT, so a later buyer of the seat gets a fresh key (`<seat>~m<n>`).
  */
-async function chainSeatFor(tx, seatId) {
+export async function chainSeatFor(tx, seatId) {
   const moved = await tx.ticket.count({ where: { chainSeatId: { startsWith: seatId }, seatId: { not: seatId } } });
   return moved ? `${seatId}~m${moved}` : null;
 }

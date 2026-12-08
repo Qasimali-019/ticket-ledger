@@ -21,6 +21,7 @@ const METHOD_TEXT = {
   JAZZCASH: 'your JazzCash account',
   EASYPAISA: 'your Easypaisa account',
   MOCK: 'your original payment method',
+  CASH: 'cash at the organizer’s box office (bring your ticket)',
 };
 export const methodText = (method) => METHOD_TEXT[method] || 'your original payment method';
 
@@ -40,6 +41,11 @@ export async function payerFor(ticket, db = prisma) {
       select: { id: true },
     });
     return { userId: resale.toUserId, amount: Number(resale.price), orderId: null, resaleListingId: listing?.id || null, method: null, paymentTxId: null };
+  }
+  // Bought for cash at the box office: paid back in cash at the desk to whoever holds it now (the buyer who claimed
+  // it, or the box-office account while the paper ticket is unclaimed). Never sent through a payment gateway.
+  if (ticket.order.paymentMethod === 'CASH') {
+    return { userId: ticket.userId, amount: Number(ticket.price), orderId: ticket.orderId, resaleListingId: null, method: 'CASH', paymentTxId: ticket.order.paymentTxId };
   }
   return {
     userId: ticket.order.userId,
@@ -103,7 +109,16 @@ export async function processRefunds(ids) {
   });
   const sent = [];
   const failed = [];
+  // Cash refunds wait for the organizer's box office (services/boxOfficeService.js): the holder is told once, here
+  const cash = refunds.filter((r) => r.method === 'CASH');
+  for (const g of Object.values(Object.groupBy(cash, (r) => `${r.userId}|${r.eventId}`))) {
+    const holder = await prisma.user.findUnique({ where: { id: g[0].userId }, select: { boxOfficeCompanyId: true } });
+    if (holder?.boxOfficeCompanyId) continue; // unclaimed paper tickets: the box office pays whoever brings them
+    const total = g.reduce((n, r) => n + Number(r.amount), 0);
+    await prisma.notification.create({ data: { userId: g[0].userId, type: 'REFUND_CASH_WAITING', title: `Refund ready: ${pkr(total)} for “${g[0].event.name}”`, message: `You bought ${g.length === 1 ? 'this ticket' : 'these tickets'} for cash, so the organizer pays you back in cash at their box office. Bring your ticket.`, link: '/my-bookings' } }).catch(() => {});
+  }
   for (const r of refunds) {
+    if (r.method === 'CASH') continue;
     // Claim it first, so the hourly retry and a request in flight never send the same refund twice
     const claimed = await prisma.refund.updateMany({ where: { id: r.id, status: { in: ['PENDING', 'FAILED'] } }, data: { status: 'PROCESSING', attempts: { increment: 1 } } });
     if (!claimed.count) continue;
@@ -172,9 +187,16 @@ export async function retryRefunds() {
   await prisma.refund.updateMany({ where: { status: 'PROCESSING', updatedAt: { lt: new Date(now - 30 * 60 * 1000) } }, data: { status: 'FAILED', failureReason: 'Interrupted while processing.' } });
   const due = await prisma.refund.findMany({
     where: {
-      OR: [
-        { status: 'FAILED', attempts: { lt: MAX_REFUND_ATTEMPTS } },
-        { status: 'PENDING', createdAt: { lt: new Date(now - 5 * 60 * 1000) } },
+      // Cash refunds are paid at the box office, never retried through a gateway
+      // (a resale refund has no method: null must stay in, which `not: 'CASH'` alone would drop)
+      AND: [
+        { OR: [{ method: null }, { method: { not: 'CASH' } }] },
+        {
+          OR: [
+            { status: 'FAILED', attempts: { lt: MAX_REFUND_ATTEMPTS } },
+            { status: 'PENDING', createdAt: { lt: new Date(now - 5 * 60 * 1000) } },
+          ],
+        },
       ],
     },
     select: { id: true },

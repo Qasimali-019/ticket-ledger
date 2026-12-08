@@ -22,6 +22,8 @@ export const PERMISSIONS = {
   'attendee.contact': 'Send reminders to attendees and prospects',
   'support.respond': "Read and answer customers' support requests about the organization's events",
   'gate.scan': 'Scan tickets at the gate',
+  'boxoffice.sell': 'Sell tickets in person for cash, within the quotas given to them (box office)',
+  'boxoffice.manage': 'Give sales agents ticket quotas, see box-office sales, record cash handed in and pay back returned tickets',
   'gate.stats': 'See gate entry statistics and recent scans',
   'gate.supervise': 'Supervise gates: set up gates and re-entry, assign gate staff, manage scanner devices, approve exceptions, reverse check-ins, gate reports',
   'finance.view': 'See revenue, payouts and refund figures',
@@ -38,7 +40,7 @@ export const PERMISSIONS = {
 };
 export const ALL_PERMISSIONS = Object.keys(PERMISSIONS);
 
-export const ROLES = ['OWNER', 'ADMIN', 'EVENT_MANAGER', 'FINANCE_MANAGER', 'STAFF', 'GATE_STAFF'];
+export const ROLES = ['OWNER', 'ADMIN', 'EVENT_MANAGER', 'FINANCE_MANAGER', 'STAFF', 'GATE_STAFF', 'SALES_AGENT'];
 export const ROLE_LABELS = {
   OWNER: 'Owner',
   ADMIN: 'Organization Admin',
@@ -46,15 +48,18 @@ export const ROLE_LABELS = {
   FINANCE_MANAGER: 'Finance Manager',
   STAFF: 'Staff',
   GATE_STAFF: 'Gate Staff',
+  SALES_AGENT: 'Sales Agent',
 };
 
 export const ROLE_PERMISSIONS = {
   OWNER: ALL_PERMISSIONS,
   ADMIN: ALL_PERMISSIONS,
-  EVENT_MANAGER: ['event.view', 'event.create', 'event.edit', 'event.submit', 'event.pricing', 'event.lifecycle', 'event.promote', 'booking.view', 'attendee.view', 'attendee.contact', 'gate.scan', 'gate.stats', 'gate.supervise', 'staff.view', 'discount.manage', 'support.respond'],
-  FINANCE_MANAGER: ['event.view', 'booking.view', 'finance.view', 'finance.refunds', 'finance.manage', 'org.documents', 'audit.view'],
+  EVENT_MANAGER: ['event.view', 'event.create', 'event.edit', 'event.submit', 'event.pricing', 'event.lifecycle', 'event.promote', 'booking.view', 'attendee.view', 'attendee.contact', 'gate.scan', 'gate.stats', 'gate.supervise', 'staff.view', 'discount.manage', 'support.respond', 'boxoffice.sell', 'boxoffice.manage'],
+  FINANCE_MANAGER: ['event.view', 'booking.view', 'finance.view', 'finance.refunds', 'finance.manage', 'org.documents', 'audit.view', 'boxoffice.manage'],
   STAFF: ['event.view', 'booking.view', 'attendee.view', 'gate.stats'],
   GATE_STAFF: ['gate.scan', 'gate.stats'],
+  // Sells only the quotas they were given (SalesAgent rows); sees nothing else of the organization
+  SALES_AGENT: ['boxoffice.sell'],
 };
 
 // These roles see only the events they are assigned to (StaffEventAssignment)

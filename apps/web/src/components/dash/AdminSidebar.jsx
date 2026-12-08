@@ -28,6 +28,7 @@ import {
   CalendarPlus,
   LayoutGrid,
   ShoppingCart,
+  Store,
   Tag,
   TrendingUp,
 } from 'lucide-react';
@@ -65,6 +66,8 @@ export const ICONS = {
   '/organizer/organization': Building2,
   '/organizer/organization?tab=payouts': Wallet,
   '/organizer/discounts': Tag,
+  '/organizer/box-office': Store,
+  '/box-office/sell': Store,
   '/organizer/purchase-intent': TrendingUp,
   '/organizer/demand-forecast': BarChart3,
   '/organizer/abandoned-intents': ShoppingCart,

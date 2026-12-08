@@ -28,6 +28,7 @@ import staffRoutes from './routes/staffRoutes.js';
 import orgRoutes from './routes/orgRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
 import giftRoutes from './routes/giftRoutes.js';
+import boxOfficeRoutes from './routes/boxOfficeRoutes.js';
 import { publicConfig as publicSiteConfig } from './controllers/adminConsoleController.js';
 import venueRoutes from './routes/venueRoutes.js';
 import wishlistRoutes from './routes/wishlistRoutes.js';
@@ -130,6 +131,7 @@ app.use('/api/staff', staffRoutes);
 app.use('/api/org', orgRoutes);
 app.use('/api/support', supportRoutes);
 app.use('/api/gifts', giftRoutes);
+app.use('/api/box-office', boxOfficeRoutes);
 // Site-wide settings every visitor needs (banner, organizer registration open)
 app.get('/api/site-config', publicSiteConfig);
 app.use('/api/venues', venueRoutes);

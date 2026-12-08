@@ -59,6 +59,9 @@ import OrganizerCheckoutSettings from './pages/OrganizerCheckoutSettings';
 import AdminPayouts from './pages/AdminPayouts';
 import Cart from './pages/Cart';
 import GiftClaim from './pages/GiftClaim';
+import ClaimTicket from './pages/ClaimTicket';
+import BoxOfficeSell from './pages/BoxOfficeSell';
+import BoxOfficeManage from './pages/BoxOfficeManage';
 import AdminFinance from './pages/AdminFinance';
 import AdminPlatform from './pages/AdminPlatform';
 import AdminInvestigations from './pages/AdminInvestigations';
@@ -226,6 +229,10 @@ export default function App() {
               <Route path="/payment/safepay/:type/:id" element={<ProtectedRoute><SafepayReturn /></ProtectedRoute>} />
               <Route path="/payment/safepay/:type/:id/cancelled" element={<ProtectedRoute><SafepayReturn cancelled /></ProtectedRoute>} />
               <Route path="/gifts/:token" element={<GiftClaim />} />
+              {/* Box office: buyers claim paper tickets; agents sell (boxoffice.sell); managers run it (boxoffice.manage) */}
+              <Route path="/claim" element={<ClaimTicket />} />
+              <Route path="/claim/:code" element={<ClaimTicket />} />
+              <Route path="/box-office/sell" element={<DashShell><ProtectedRoute permission={'boxoffice.sell'}><BoxOfficeSell /></ProtectedRoute></DashShell>} />
               <Route path="/booking-success/:orderId" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
               <Route path="/booking-success/:id" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
               <Route path="/bookings/:orderId/confirmation" element={<ProtectedRoute><BookingSuccess /></ProtectedRoute>} />
@@ -268,6 +275,7 @@ export default function App() {
               <Route path="/organizer/events/:id/manage" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'event.view'} requireApprovedCompany><EventTools /></ProtectedRoute></DashShell>} />
               <Route path="/organizer/checkout-settings" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={['finance.view', 'event.edit']} requireApprovedCompany><OrganizerCheckoutSettings /></ProtectedRoute></DashShell>} />
               <Route path="/organizer/gates" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'gate.supervise'}><GateManagement /></ProtectedRoute></DashShell>} />
+              <Route path="/organizer/box-office" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'boxoffice.manage'} requireApprovedCompany><BoxOfficeManage /></ProtectedRoute></DashShell>} />
               <Route path="/organizer/discounts" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'discount.manage'} requireApprovedCompany><OrganizerDiscounts /></ProtectedRoute></DashShell>} />
               <Route path="/organizer/dashboard" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'event.view'} requireApprovedCompany><OrganizerDashboard /></ProtectedRoute></DashShell>} />
               <Route path="/organizer/events/new" element={<DashShell><ProtectedRoute allowedRoles={['ORGANIZER', 'SUPER_ADMIN']} permission={'event.create'} requireApprovedCompany><CreateEventChoice /></ProtectedRoute></DashShell>} />

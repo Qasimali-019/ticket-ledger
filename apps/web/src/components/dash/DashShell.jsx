@@ -71,6 +71,9 @@ const CONSOLES = {
       // Revenue and payouts per event (the Organization page's Payouts tab)
       { to: '/organizer/organization?tab=payouts', label: 'Finance', permission: 'finance.view' },
       { to: '/organizer/discounts', label: 'Discount codes', permission: 'discount.manage' },
+      // In-person cash sales: managers give quotas and collect the cash; agents sell
+      { to: '/organizer/box-office', label: 'Box office', permission: 'boxoffice.manage' },
+      { to: '/box-office/sell', label: 'Sell tickets', permission: 'boxoffice.sell' },
       { to: '/organizer/purchase-intent', label: 'Purchase intent', permission: 'attendee.view' },
       { to: '/organizer/demand-forecast', label: 'Demand forecast', permission: 'event.pricing' },
       { to: '/organizer/abandoned-intents', label: 'Abandoned intents', permission: 'attendee.view' },
@@ -79,6 +82,11 @@ const CONSOLES = {
       { to: '/organizer/checkout-settings', label: 'Checkout settings', permission: ['finance.view', 'event.edit'] },
       { to: '/scanner', label: 'Scanner', permission: 'gate.scan' },
     ],
+  },
+  // Sales agents (only boxoffice.sell): their selling desks
+  BOX_OFFICE: {
+    label: 'Box office',
+    links: [{ to: '/box-office/sell', label: 'Sell tickets' }],
   },
   GATE_STAFF: {
     label: 'Gate console',
@@ -103,6 +111,7 @@ export function consoleFor(user) {
       const links = CONSOLES.ORGANIZER.links.filter((l) => can(user, l.permission));
       return { label: org.name ? `${org.name} studio` : CONSOLES.ORGANIZER.label, links };
     }
+    if (org.permissions.includes('boxoffice.sell')) return { ...CONSOLES.BOX_OFFICE, label: org.name ? `${org.name} box office` : CONSOLES.BOX_OFFICE.label };
     if (org.permissions.includes('gate.scan')) return CONSOLES.GATE_STAFF;
     return user.isSupportAgent ? { label: 'Support desk', links: [{ to: '/support/desk', label: 'Queue' }] } : null;
   }
@@ -157,7 +166,7 @@ function NavGroup({ group, current }) {
 }
 
 // Screens on the organizer studio theme. The rest of the consoles follow once it is signed off.
-const STUDIO_ROUTES = ['/admin/finance', '/admin/platform', '/admin/investigations', '/organizer/checkout-settings', '/admin/payouts', '/organizer/support', '/support/desk', '/organizer/gates', '/scanner', '/organizer/team', '/organizer/organization', '/organizer/discounts', '/admin/dashboard', '/admin/companies', '/admin/organizer-approvals', '/admin/event-approvals', '/admin/fraud-watchlist', '/admin/fraud-review', '/admin/behavior-profile', '/organizer/dashboard', '/admin/purchase-intent', '/analytics/intent', '/admin/demand-forecast', '/demand-forecast', '/admin/abandoned-intents', '/admin/ai-monitor', '/admin/ai-models', '/admin/ai-readiness', '/organizer/purchase-intent', '/organizer/demand-forecast', '/organizer/abandoned-intents'];
+const STUDIO_ROUTES = ['/admin/finance', '/admin/platform', '/admin/investigations', '/organizer/checkout-settings', '/admin/payouts', '/organizer/support', '/support/desk', '/organizer/gates', '/scanner', '/organizer/team', '/organizer/organization', '/organizer/discounts', '/organizer/box-office', '/box-office/sell', '/admin/dashboard', '/admin/companies', '/admin/organizer-approvals', '/admin/event-approvals', '/admin/fraud-watchlist', '/admin/fraud-review', '/admin/behavior-profile', '/organizer/dashboard', '/admin/purchase-intent', '/analytics/intent', '/admin/demand-forecast', '/demand-forecast', '/admin/abandoned-intents', '/admin/ai-monitor', '/admin/ai-models', '/admin/ai-readiness', '/organizer/purchase-intent', '/organizer/demand-forecast', '/organizer/abandoned-intents'];
 
 // Admin nav badges (like unread counts): what is waiting for a decision. Re-read on every page change, every
 // 30 seconds, and when a review page fires `tl:pending-changed` after a decision.
@@ -190,10 +199,10 @@ function usePendingCounts(enabled, pathname) {
 const ADMIN_DARK = /^\/(admin\/|organizer\/(team|gates|dashboard)\/?$|support\/desk|scanner\/?$)/;
 /** True inside an admin console page on the dark layout: page headings render the stadium hero. */
 // Organizer pages that are the same screens admins or gate staff use: shown on the same dark design
-const ORG_SHARED = /^\/(organizer\/(dashboard|team|gates|purchase-intent|demand-forecast|abandoned-intents)|demand-forecast|analytics\/intent|support\/desk|scanner|staff\/events)\/?$/;
+const ORG_SHARED = /^\/(organizer\/(dashboard|team|gates|purchase-intent|demand-forecast|abandoned-intents)|demand-forecast|analytics\/intent|support\/desk|scanner|staff\/events|box-office\/sell)\/?$/;
 // Organizer studio pages on the same dark design: creating and editing events (and every step of their setup),
 // prebookings and the organization profile. Admins open the same screens on the same look.
-const STUDIO_DARK = /^\/organizer\/(organization|discounts|checkout-settings|support(\/[^/]+)?|events\/new|create-event|prebook(\/[^/]+)?|events\/[^/]+\/(edit|submit|manage|changes|venue))\/?$/;
+const STUDIO_DARK = /^\/organizer\/(organization|discounts|box-office|checkout-settings|support(\/[^/]+)?|events\/new|create-event|prebook(\/[^/]+)?|events\/[^/]+\/(edit|submit|manage|changes|venue))\/?$/;
 export const AdminDarkContext = createContext(false);
 export const useAdminDark = () => useContext(AdminDarkContext);
 

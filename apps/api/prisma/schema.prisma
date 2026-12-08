@@ -47,6 +47,7 @@ enum OrgRole {
   FINANCE_MANAGER
   STAFF // general staff (dashboard, assigned events only)
   GATE_STAFF // ticket scanning at assigned events
+  SALES_AGENT // sells tickets in person for cash (box office), within the quotas the organizer gives them
 }
 
 enum MemberStatus {
@@ -185,6 +186,7 @@ enum RefundReason {
   RESCHEDULE_OPT_OUT // the holder can't make the new date or venue
   POSTPONED_OPT_OUT // the holder didn't want to wait for a new date
   ADMIN // issued by a TicketLedger admin
+  BOX_OFFICE // a box-office ticket returned at the desk and paid back in cash
 }
 
 // An organizer's request to move an event that already has ticket holders
@@ -201,6 +203,7 @@ enum PaymentMethod {
   JAZZCASH
   EASYPAISA
   MOCK
+  CASH // sold in person at the box office by a sales agent (services/boxOfficeService.js)
 }
 
 enum TicketStatus {
@@ -298,6 +301,9 @@ model User {
   // Organizers: the company they own. Gate staff: the company whose events they work.
   companyId              String?
   memberOfCompany        Company?        @relation("CompanyMembers", fields: [companyId], references: [id], onDelete: SetNull)
+  // Set only on an organization's box-office custody account: it holds box-office tickets until their buyers
+  // claim them. It can't sign in (random password, deactivated, no real email).
+  boxOfficeCompanyId     String?         @unique
   emailVerifiedAt        DateTime?
   otpCode                String?
   otpExpiresAt           DateTime?
@@ -341,6 +347,7 @@ model User {
   refundsReceived          Refund[]                @relation("RefundsReceived")
   mintResolutions          MintResolution[]        @relation("MintResolutionAdmin")
   memberships              OrganizationMember[]    @relation("OrgMemberships")
+  salesAgentQuotas         SalesAgent[]            @relation("SalesAgentUser")
 
   @@index([role])
   @@index([status])
@@ -598,6 +605,7 @@ model Event {
   waitlist         Waitlist[]
   staffInvites     StaffInvite[]
   staffAssignments StaffEventAssignment[]
+  salesAgents      SalesAgent[]
   refunds          Refund[]
   scheduleChanges  EventScheduleChange[]
 
@@ -725,9 +733,10 @@ model Order {
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
-  tickets    Ticket[]
-  refunds    Refund[]
-  redemption DiscountRedemption?
+  tickets       Ticket[]
+  refunds       Refund[]
+  redemption    DiscountRedemption?
+  boxOfficeSale BoxOfficeSale?
 
   @@unique([userId, idempotencyKey])
   @@index([userId])
@@ -885,6 +894,7 @@ model Ticket {
   transferRequests TicketTransferRequest[]
   refund           Refund?
   mintResolutions  MintResolution[]
+  boxOfficeClaim   BoxOfficeClaim?
 
   @@index([userId])
   @@index([eventId])
@@ -2325,4 +2335,95 @@ model ResaleSellerPayout {
 
   @@index([sellerId, status])
   @@index([status, scheduledFor])
+}
+
+// ---------------------------------------------------------------------------------------------- box office
+// In-person sales for cash (services/boxOfficeService.js). The organizer gives a sales agent a quota of tickets for
+// one event; the agent sells them, the tickets are held by the organization's box-office custody account (never the
+// agent's own account) and each one carries a one-time claim code. A buyer who claims moves the ticket and its NFT
+// into their own wallet. Money: the agent hands the cash in to the organizer (CashHandIn).
+
+enum BoxOfficeClaimStatus {
+  UNCLAIMED // printed and handed over; the paper ticket works at the gate
+  CLAIMED // moved into the buyer's own account (the paper QR stopped working)
+  REFUNDED // returned and paid back in cash
+}
+
+// One agent's quota for one event
+model SalesAgent {
+  id          String          @id @default(uuid())
+  companyId   String
+  eventId     String
+  event       Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User            @relation("SalesAgentUser", fields: [userId], references: [id], onDelete: Restrict)
+  // Where they sell, shown on tickets and reports ("Bahria University, Islamabad")
+  label       String
+  quota       Int
+  sold        Int             @default(0) // tickets sold so far (kept with the sale, checked against quota atomically)
+  // Ticket types they may sell (empty = every type)
+  tierIds     String[]        @default([])
+  active      Boolean         @default(true)
+  createdById String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  sales       BoxOfficeSale[]
+  handIns     CashHandIn[]
+
+  @@unique([eventId, userId])
+  @@index([companyId])
+  @@index([userId])
+}
+
+// One in-person sale: an order paid in cash, for one buyer
+model BoxOfficeSale {
+  id          String           @id @default(uuid())
+  companyId   String
+  eventId     String
+  agentId     String
+  agent       SalesAgent       @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  orderId     String           @unique
+  order       Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  buyerName   String
+  buyerPhone  String
+  buyerEmail  String?
+  ticketCount Int
+  amount      Decimal          @db.Decimal(10, 2) // cash the agent collected
+  createdAt   DateTime         @default(now())
+  claims      BoxOfficeClaim[]
+
+  @@index([agentId, createdAt])
+  @@index([eventId])
+  @@index([companyId, createdAt])
+}
+
+// The claim code of one box-office ticket (stored as a hash; printed once, re-issued on reprint)
+model BoxOfficeClaim {
+  id          String               @id @default(uuid())
+  saleId      String
+  sale        BoxOfficeSale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  ticketId    String               @unique
+  ticket      Ticket               @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  codeHash    String               @unique
+  status      BoxOfficeClaimStatus @default(UNCLAIMED)
+  claimedById String?
+  claimedAt   DateTime?
+  reprints    Int                  @default(0)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([saleId])
+}
+
+// Cash an agent handed in to the organizer
+model CashHandIn {
+  id           String     @id @default(uuid())
+  agentId      String
+  agent        SalesAgent @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  amount       Decimal    @db.Decimal(10, 2)
+  receivedById String
+  note         String?
+  createdAt    DateTime   @default(now())
+
+  @@index([agentId])
 }
