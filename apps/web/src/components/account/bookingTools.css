@@ -1,13 +1,96 @@
-/* Booking tools (My bookings): invoice, gifts and group tickets, seat changes */
-.tl-bt-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid #cfdad1; border-radius: 999px; background: #fff; font-size: 12px; font-weight: 700; color: #0b1a10; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
-.tl-bt-btn:hover, .tl-bt-btn[aria-pressed='true'] { border-color: #15803d; background: #f0fdf4; }
-.tl-bt-btn.is-primary { border-color: transparent; background: #22c55e; color: #052e16; }
-.tl-bt-btn.is-primary:hover { background: #4ade80; }
-.tl-bt-btn:disabled { opacity: 0.55; cursor: default; }
-.tl-bt-link { background: none; border: 0; padding: 0; font-weight: 700; color: #15803d; cursor: pointer; }
-.tl-bt-link:hover { text-decoration: underline; }
-.tl-bt-panel { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid #dbe4dc; border-radius: 16px; background: #f7f8f4; font-size: 13px; }
-.tl-bt-panel input, .tl-bt-panel select { width: 100%; padding: 9px 12px; border: 1px solid #cfdad1; border-radius: 10px; background: #fff; font: inherit; font-size: 14px; }
-.tl-bt-panel input[type='checkbox'] { width: auto; }
-.tl-bt-msg { padding: 9px 12px; border-radius: 10px; background: #f0fdf4; color: #166534; font-size: 13px; }
-.tl-bt-msg.is-bad { background: #fef2f2; color: #991b1b; }
+/* Order actions (My bookings): the small "Manage order" pop-up with radio options, and the gift / group / seat
+   pop-ups. The page's navy with green accents, like the orders list (orders.css). Pop-ups are portalled to <body>. */
+
+/* Buttons */
+.tl-bt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid rgba(243, 247, 244, 0.2); border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: #f3f7f4; font: 700 14px/1 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.tl-bt-btn:hover:not(:disabled) { border-color: rgba(243, 247, 244, 0.4); background: rgba(255, 255, 255, 0.08); }
+.tl-bt-btn.is-primary { border-color: transparent; background: linear-gradient(180deg, #4ade80, #22c55e); color: #052e16; box-shadow: 0 10px 24px -12px rgba(34, 197, 94, 0.8); }
+.tl-bt-btn.is-primary:hover:not(:disabled) { background: linear-gradient(180deg, #6ee7a0, #34d36d); }
+.tl-bt-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.tl-bt-btn:focus-visible { outline: 2px solid #4ade80; outline-offset: 2px; }
+.tl-bt-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: #4ade80; font: 700 13px/1.3 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+.tl-bt-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tl-bt-link.is-bad { color: #fda4af; }
+
+/* ---------- Pop-up ---------- */
+.tl-bt-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: rgba(2, 6, 16, 0.72); backdrop-filter: blur(4px); animation: tl-bt-fade 0.18s ease-out; }
+.tl-bt-modal {
+  position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+  width: min(600px, 100%); max-height: calc(100dvh - 40px); overflow: hidden;
+  border: 1px solid rgba(148, 163, 255, 0.2); border-radius: 18px;
+  background: radial-gradient(80% 40% at 100% 0%, rgba(16, 80, 60, 0.35), transparent 70%), #0a1428;
+  color: #f3f7f4; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  animation: tl-bt-rise 0.22s ease-out;
+}
+.tl-bt-modal.is-sm { width: min(440px, 100%); }
+.tl-bt-close { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px; background: rgba(255, 255, 255, 0.04); color: #f3f7f4; cursor: pointer; }
+.tl-bt-close:hover { background: rgba(255, 255, 255, 0.1); }
+.tl-bt-close:focus-visible { outline: 2px solid #4ade80; outline-offset: 2px; }
+.tl-bt-mhead { display: flex; gap: 12px; align-items: flex-start; padding: 20px 60px 14px 20px; border-bottom: 1px solid rgba(148, 163, 255, 0.14); }
+.tl-bt-micon { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 12px; background: rgba(34, 197, 94, 0.14); color: #4ade80; }
+.tl-bt-mhead h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.01em; }
+.tl-bt-mhead p { margin: 3px 0 0; color: rgba(243, 247, 244, 0.66); font-size: 13px; line-height: 1.5; }
+.tl-bt-mbody { display: grid; gap: 14px; padding: 16px 20px; overflow-y: auto; }
+.tl-bt-mfoot { display: flex; justify-content: space-between; gap: 10px; padding: 12px 20px 16px; border-top: 1px solid rgba(148, 163, 255, 0.12); }
+.tl-bt-merr { margin: 0 20px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(251, 113, 133, 0.4); background: rgba(244, 63, 94, 0.1); color: #fecdd3; font-size: 13.5px; }
+
+/* Radio options (Manage order) */
+.tl-bt-radios { display: grid; gap: 8px; }
+.tl-bt-radio { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid rgba(148, 163, 255, 0.16); border-radius: 12px; background: rgba(255, 255, 255, 0.03); cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.tl-bt-radio:hover { border-color: rgba(74, 222, 128, 0.45); }
+.tl-bt-radio.is-on { border-color: #34d36d; background: rgba(34, 197, 94, 0.1); }
+.tl-bt-radio.is-off { opacity: 0.45; cursor: not-allowed; }
+.tl-bt-radio input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tl-bt-radio-dot { flex: 0 0 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(243, 247, 244, 0.45); display: grid; place-items: center; }
+.tl-bt-radio.is-on .tl-bt-radio-dot { border-color: #34d36d; }
+.tl-bt-radio.is-on .tl-bt-radio-dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #34d36d; box-shadow: 0 0 8px rgba(52, 211, 109, 0.8); }
+.tl-bt-radio input:focus-visible + .tl-bt-radio-dot { outline: 2px solid #4ade80; outline-offset: 3px; }
+.tl-bt-radio-icon { color: #4ade80; flex-shrink: 0; }
+.tl-bt-radio-text { display: grid; gap: 1px; min-width: 0; }
+.tl-bt-radio-text b { font-size: 14px; }
+.tl-bt-radio-text small { color: rgba(243, 247, 244, 0.6); font-size: 12px; }
+
+.tl-bt-holders { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.tl-bt-holders li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px dashed rgba(251, 191, 36, 0.45); border-radius: 10px; background: rgba(251, 191, 36, 0.06); }
+
+/* Form parts */
+.tl-bt-field { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.tl-bt-field legend, .tl-bt-legend { padding: 0; margin-bottom: 2px; font-size: 13.5px; font-weight: 800; color: #fff; }
+.tl-bt-modal input:not([type='checkbox']):not([type='radio']), .tl-bt-modal select, .tl-bt-modal textarea {
+  width: 100%; min-height: 46px; padding: 10px 14px; box-sizing: border-box;
+  border: 1px solid rgba(243, 247, 244, 0.2); border-radius: 12px;
+  background: rgba(5, 13, 28, 0.6); color: #f3f7f4; font: 500 15px/1.4 'Plus Jakarta Sans', system-ui, sans-serif;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.tl-bt-modal textarea { resize: vertical; min-height: 64px; }
+.tl-bt-modal :is(input, select, textarea)::placeholder { color: rgba(243, 247, 244, 0.4); }
+.tl-bt-modal :is(input, select, textarea):hover { border-color: rgba(243, 247, 244, 0.35); }
+/* One focus line only (no site-wide outline on top of the field's own ring) */
+.tl-bt-modal :is(input, select, textarea):focus, .tl-bt-modal :is(input, select, textarea):focus-visible { outline: none; border-color: #34d36d; box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.14); }
+.tl-bt-modal input.is-bad { border-color: rgba(251, 113, 133, 0.75); }
+.tl-bt-modal select option { background: #0a1428; color: #f3f7f4; }
+.tl-bt-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tl-bt-pair label { display: grid; gap: 6px; }
+.tl-bt-pair label > span { font-size: 12.5px; color: rgba(243, 247, 244, 0.7); font-weight: 600; }
+.tl-bt-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; }
+.tl-bt-pick { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid rgba(148, 163, 255, 0.16); border-radius: 12px; background: rgba(255, 255, 255, 0.03); cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.tl-bt-pick:hover { border-color: rgba(74, 222, 128, 0.5); }
+.tl-bt-pick.is-on { border-color: #34d36d; background: rgba(34, 197, 94, 0.1); }
+.tl-bt-pick input { width: 18px; height: 18px; accent-color: #22c55e; flex-shrink: 0; margin: 0; }
+.tl-bt-pick span, .tl-bt-gseat { display: grid; gap: 1px; min-width: 0; }
+.tl-bt-pick b, .tl-bt-gseat b { font-size: 13.5px; }
+.tl-bt-pick small, .tl-bt-gseat small { color: rgba(243, 247, 244, 0.6); font-size: 12px; }
+.tl-bt-group { display: grid; gap: 10px; }
+.tl-bt-grow { display: grid; grid-template-columns: minmax(120px, 0.9fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px; align-items: center; padding: 10px; border: 1px solid rgba(148, 163, 255, 0.12); border-radius: 12px; background: rgba(255, 255, 255, 0.02); }
+.tl-bt-note { margin: 0; color: rgba(243, 247, 244, 0.6); font-size: 12.5px; line-height: 1.5; }
+
+@keyframes tl-bt-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tl-bt-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tl-bt-backdrop, .tl-bt-modal { animation: none; } }
+@media (max-width: 600px) {
+  .tl-bt-backdrop { place-items: end center; padding: 0; }
+  .tl-bt-modal, .tl-bt-modal.is-sm { width: 100%; border-radius: 18px 18px 0 0; max-height: 92dvh; }
+  .tl-bt-pair, .tl-bt-grow { grid-template-columns: minmax(0, 1fr); }
+  .tl-bt-mfoot .tl-bt-btn { flex: 1; }
+}

@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle, ArrowRight, Calendar, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, Lock,
-  MapPin, QrCode, RotateCcw, Search, ShoppingBag, SlidersHorizontal, XCircle,
+  AlertCircle, ArrowRight, Calendar, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Eye,
+  MapPin, MoreHorizontal, RotateCcw, Search, ShoppingBag, SlidersHorizontal, X, XCircle,
 } from 'lucide-react';
-import BookingTools from './BookingTools';
+import OrderActions, { canManage } from './BookingTools';
 import { getEventVisual } from '../../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import { haystack, matchesQuery } from './AccountSearch';
@@ -12,8 +12,8 @@ import './orders.css';
 
 /*
  * Orders list (My bookings): Purchases / Upcoming / Past events tabs, search, a status filter, compact rows
- * (photo, event, status, amount, action) and numbered pages. Each row's "Manage" opens its seats and the existing
- * booking tools (gift, split, seat change) below it.
+ * (photo, event, status, amount, actions) and numbered pages. Each row has View (the order's page) and a round actions
+ * button that opens a small pop-up: send as a gift, give to my group, change seat, download the invoice.
  */
 const PER_PAGE = 8;
 // When an event's own photo does not load
@@ -81,9 +81,10 @@ export default function OrderList({ orders, user, gifts, onChanged }) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('ALL');
   const [page, setPage] = useState(0);
-  const [open, setOpen] = useState(null);
+  const [acting, setActing] = useState(null); // the order whose actions pop-up is open
+  const [notice, setNotice] = useState('');
   const top = useRef(null);
-  useEffect(() => { setPage(0); setOpen(null); }, [tab, query, status]);
+  useEffect(() => { setPage(0); }, [tab, query, status]);
 
   const counts = useMemo(() => ({ all: orders.length, upcoming: orders.filter((o) => !isPast(o)).length, past: orders.filter(isPast).length }), [orders]);
   const shown = useMemo(() => orders.filter((o) => {
@@ -97,7 +98,7 @@ export default function OrderList({ orders, user, gifts, onChanged }) {
   const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE));
   const now = Math.min(page, pages - 1);
   const rows = shown.slice(now * PER_PAGE, (now + 1) * PER_PAGE);
-  const go = (p) => { setPage(p); setOpen(null); top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  const go = (p) => { setPage(p); top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
 
   return (
     <div className="tl-ol" ref={top}>
@@ -119,6 +120,11 @@ export default function OrderList({ orders, user, gifts, onChanged }) {
         </div>
       </div>
 
+      {notice && (
+        <p className="tl-ol-notice" role="status"><CheckCircle2 className="w-4 h-4" aria-hidden="true" /> <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label="Dismiss"><X className="w-4 h-4" aria-hidden="true" /></button></p>
+      )}
+
       {shown.length === 0 ? (
         <p className="tl-ol-empty">
           No orders match these filters.
@@ -133,9 +139,8 @@ export default function OrderList({ orders, user, gifts, onChanged }) {
             const Icon = ICON[st.tone] || AlertCircle;
             const time = formatEventTime(ev.time);
             const pending = order.status === 'PENDING';
-            const expanded = open === order.id;
             return (
-              <li key={order.id} className={`tl-ol-row${expanded ? ' is-open' : ''}`}>
+              <li key={order.id} className="tl-ol-row">
                 <div className="tl-ol-main">
                   <img className="tl-ol-thumb" src={getEventVisual(ev).imageUrl} alt="" loading="lazy" onError={(e) => { const img = e.currentTarget; if (img.dataset.fallback) img.style.visibility = 'hidden'; else { img.dataset.fallback = '1'; img.src = FALLBACK_IMG; } }} />
                   <div className="tl-ol-event">
@@ -153,34 +158,22 @@ export default function OrderList({ orders, user, gifts, onChanged }) {
                   </div>
                   <div className="tl-ol-actions">
                     <Link to={`/bookings/${order.id}/confirmation`} className={`tl-ol-btn${pending ? ' is-track' : ''}`}>
-                      {pending ? 'Track order' : 'View details'} <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      {pending ? <>Track order <ArrowRight className="w-4 h-4" aria-hidden="true" /></> : <><Eye className="w-4 h-4" aria-hidden="true" /> View</>}
                     </Link>
-                    <button type="button" className="tl-ol-more" aria-expanded={expanded} aria-controls={`ol-${order.id}`} onClick={() => setOpen(expanded ? null : order.id)}>
-                      Manage <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                    {canManage(order) && (
+                      <button type="button" className="tl-ol-act" onClick={() => setActing(order)} aria-haspopup="dialog" aria-label={`Actions for ${ev.name || 'this order'}`} title="Gift, group, change seat, invoice">
+                        <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
-                {expanded && (
-                  <div className="tl-ol-extra" id={`ol-${order.id}`}>
-                    <p className="tl-ol-extra-h">Seats in this order ({order.tickets?.length || 0})</p>
-                    <ul className="tl-ol-seats">
-                      {(order.tickets || []).map((t) => (
-                        <li key={t.id}>
-                          <span><b>{t.seat?.tier?.name || 'Pass'}</b> · Section {t.seat?.section} · Row {t.seat?.row}, Seat {t.seat?.seatNumber}</span>
-                          {order.status === 'SUCCESSFUL'
-                            ? <QrCode className="w-4 h-4" aria-label="QR pass in your wallet" />
-                            : <span className="tl-ol-lock" title="The entry QR is issued once the payment is confirmed"><Lock className="w-3.5 h-3.5" aria-hidden="true" /> QR after payment</span>}
-                        </li>
-                      ))}
-                    </ul>
-                    <BookingTools order={order} userId={user?.id} gifts={gifts} onChanged={onChanged} />
-                  </div>
-                )}
               </li>
             );
           })}
         </ul>
       )}
+
+      {acting && <OrderActions order={acting} userId={user?.id} gifts={gifts} onClose={() => setActing(null)} onDone={(text) => { setNotice(text); onChanged?.(); }} />}
 
       {shown.length > 0 && (
         <nav className="tl-ol-pager" aria-label="Order pages">

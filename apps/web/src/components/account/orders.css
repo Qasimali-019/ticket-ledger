@@ -1,8 +1,8 @@
-/* Orders list (OrderList): tabs, search and filter on top, compact rows, numbered pages. Dark green, like the wallet. */
+/* Orders list (OrderList): tabs, search and filter on top, compact rows, numbered pages. The page's navy, green accents. */
 .tl-ol {
-  --ol-bg: #0b1a12;
-  --ol-row: #0f2117;
-  --ol-line: rgba(74, 222, 128, 0.2);
+  --ol-bg: #0a1428;
+  --ol-row: #0d1a33;
+  --ol-line: rgba(148, 163, 255, 0.16);
   --ol-text: #f3f7f4;
   --ol-muted: rgba(243, 247, 244, 0.62);
   --ol-green: #22c55e;
@@ -29,7 +29,7 @@
   transition: background 0.18s, border-color 0.18s, color 0.18s;
 }
 .tl-ol-tabs button span { color: var(--ol-muted); font-weight: 600; }
-.tl-ol-tabs button:hover { border-color: rgba(74, 222, 128, 0.5); }
+.tl-ol-tabs button:hover { border-color: rgba(148, 163, 255, 0.35); }
 .tl-ol-tabs button.is-on { border-color: var(--ol-green); background: rgba(34, 197, 94, 0.16); color: var(--ol-green-hi); box-shadow: 0 0 18px rgba(34, 197, 94, 0.18); }
 .tl-ol-tabs button.is-on span { color: inherit; }
 
@@ -54,7 +54,7 @@
 .tl-ol-filter-btn.is-on { border-color: var(--ol-green); color: var(--ol-green-hi); }
 .tl-ol-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 190px; padding: 6px;
-  border: 1px solid var(--ol-line); border-radius: 12px; background: #102619; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--ol-line); border-radius: 12px; background: #0d1a33; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
 }
 .tl-ol-menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 12px;
@@ -65,7 +65,7 @@
 /* ---------- Rows ---------- */
 .tl-ol-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .tl-ol-row { border: 1px solid var(--ol-line); border-radius: 16px; background: var(--ol-row); transition: border-color 0.18s, box-shadow 0.18s; }
-.tl-ol-row:hover, .tl-ol-row.is-open { border-color: rgba(74, 222, 128, 0.45); box-shadow: 0 0 22px rgba(34, 197, 94, 0.1); }
+.tl-ol-row:hover { border-color: rgba(148, 163, 255, 0.32); box-shadow: 0 0 22px rgba(30, 64, 175, 0.18); }
 .tl-ol-main {
   display: grid;
   grid-template-columns: 128px minmax(0, 1.6fr) minmax(170px, 1fr) minmax(140px, 0.8fr) auto;
@@ -165,3 +165,17 @@
   .tl-ol-tabs button { min-height: 38px; padding: 0 12px; font-size: 13px; }
   .tl-ol-search { min-width: 0; }
 }
+
+/* Row actions: View + the round actions button (opens the pop-up in BookingTools.jsx) */
+.tl-ol-actions { display: flex; align-items: center; gap: 8px; }
+.tl-ol-act {
+  display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px;
+  border: 1px solid var(--ol-line); border-radius: 50%; background: rgba(255, 255, 255, 0.04);
+  color: var(--ol-text); cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.tl-ol-act:hover { border-color: var(--ol-green); background: rgba(34, 197, 94, 0.1); color: var(--ol-green-hi); }
+.tl-ol-act:focus-visible { outline: 2px solid var(--ol-green-hi); outline-offset: 2px; }
+.tl-ol-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(74, 222, 128, 0.35); background: rgba(34, 197, 94, 0.1); color: #bbf7d0; font-size: 14px; }
+.tl-ol-notice span { flex: 1; }
+.tl-ol-notice button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.tl-ol-notice button:hover { background: rgba(255, 255, 255, 0.08); }
