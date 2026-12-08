@@ -931,3 +931,11 @@
     background: linear-gradient(180deg, rgba(6, 20, 12, 0.72) 0%, rgba(6, 20, 12, 0.9) 45%, rgba(6, 20, 12, 0.97) 100%);
   }
 }
+
+/* Download: full-strength text and icon (never dimmed unless it is really disabled) */
+.tl-pass .tl-pass-download .tl-pass-btn--primary:not(:disabled),
+.tl-pass-download .tl-pass-btn--primary:not(:disabled) { color: #052e16; opacity: 1; }
+.tl-pass-download .tl-pass-btn--primary:not(:disabled) svg { color: #052e16; opacity: 1; }
+/* Transfer: its own colour on hover (blue), so it never looks like the green Download button */
+.tl-pass-btn--outline:hover:not(:disabled) { border-color: #60a5fa; background: rgba(59, 130, 246, 0.16); color: #dbeafe; }
+.tl-pass-btn--outline:hover:not(:disabled) svg { color: #93c5fd; }

@@ -10,6 +10,7 @@ import AccountSearch, { haystack, matchesQuery } from '../components/account/Acc
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
 import ResaleFeeLine from '../components/account/ResaleFeeLine';
+import WalletDialog, { WdRows, WdSection } from '../components/account/WalletDialog';
 import {
   Sparkles,
   ExternalLink,
@@ -265,305 +266,100 @@ export default function MyNFTTickets() {
 
       <AccountPortal>
       {/* Built-in TicketLedger On-Chain Explorer Modal */}
-      {selectedTicketForExplorer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-6 animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    TicketLedger Explorer • Polygon Amoy
-                  </h3>
-                  <div className="text-[10px] text-[#16a34a] font-mono flex items-center gap-1 font-bold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#16a34a]"></span> Verified On-Chain Record
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedTicketForExplorer(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {selectedTicketForExplorer && (() => {
+        const b = selectedTicketForExplorer.blockchain || {};
+        const s = selectedTicketForExplorer.seat || {};
+        return (
+          <WalletDialog
+            kicker="TicketLedger Explorer · Polygon Amoy"
+            title={selectedTicketForExplorer.event?.name || 'On-chain record'}
+            subtitle={b.mintStatus === 'VERIFIED' ? 'Verified on-chain record: ownership was read back from the contract.' : 'On-chain record of this ticket.'}
+            onClose={() => setSelectedTicketForExplorer(null)}
+            footer={<button type="button" className="tl-wd-btn is-cancel" onClick={() => setSelectedTicketForExplorer(null)}>Close receipt</button>}
+          >
+            <WdSection title="NFT">
+              <WdRows rows={[
+                { label: 'NFT status', value: b.mintLabel, tone: b.mintStatus === 'VERIFIED' ? 'green' : undefined },
+                { label: 'Token ID', value: b.tokenId != null ? `#${b.tokenId}` : null },
+                { label: 'Ticket', value: selectedTicketForExplorer.states?.entry?.label },
+                { label: 'Seat', value: [s.section && `Section ${s.section}`, s.row && `Row ${s.row}`, s.seatNumber && `Seat ${s.seatNumber}`].filter(Boolean).join(' · ') },
+                { label: 'Resale cap', value: selectedTicketForExplorer.resalePriceCap != null ? `Rs. ${Number(selectedTicketForExplorer.resalePriceCap).toLocaleString()} (max 110%)` : null, tone: 'green' },
+              ]} />
+            </WdSection>
+            <WdSection title="On-chain references">
+              <WdRows rows={[
+                { label: 'Transaction', value: b.txHash, tone: 'mono' },
+                { label: 'Contract', value: b.contractAddress, tone: 'mono' },
+                { label: 'Owner wallet', value: b.ownerWallet, tone: 'mono' },
+              ]} />
+            </WdSection>
+            <WdSection title="Smart contract">
+              <p>Contract <strong>TicketLedgerNFT.sol</strong> compiled with Solidity 0.8.24 (Cancun EVM). Passed all 6/6 Hardhat automated test cases with cryptographic seat uniqueness and anti-scalping ceiling enforcement.</p>
+            </WdSection>
+          </WalletDialog>
+        );
+      })()}
 
-            {/* Transaction Details Box */}
-            <div className="space-y-3 font-mono text-xs">
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">NFT status</span>
-                  {/* Shown as confirmed only when ownership was read back from the chain */}
-                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${selectedTicketForExplorer.blockchain?.mintStatus === 'VERIFIED' ? 'bg-emerald-100 text-[#16a34a] border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
-                    {selectedTicketForExplorer.blockchain?.mintStatus === 'VERIFIED' && <CheckCircle2 className="w-3 h-3" />} {selectedTicketForExplorer.blockchain?.mintLabel}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Transaction Hash</span>
-                  <span className="text-slate-800 font-semibold truncate max-w-[240px]">
-                    {selectedTicketForExplorer.blockchain?.txHash}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Ticket</span>
-                  <span className="text-slate-900 font-bold">{selectedTicketForExplorer.states?.entry.label}</span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Contract Address</span>
-                  <span className="text-slate-700 truncate max-w-[240px]">
-                    {selectedTicketForExplorer.blockchain?.contractAddress}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">ERC721 Token ID</span>
-                  <span className="text-purple-700 font-bold">
-                    #{selectedTicketForExplorer.blockchain?.tokenId}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Owner Wallet</span>
-                  <span className="text-slate-700 truncate max-w-[240px]">
-                    {selectedTicketForExplorer.blockchain?.ownerWallet}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Physical Seat</span>
-                  <span className="text-slate-900 font-bold">
-                    Section {selectedTicketForExplorer.seat?.section} • Row {selectedTicketForExplorer.seat?.row}, Seat {selectedTicketForExplorer.seat?.seatNumber}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 text-[11px]">Anti-Scalping Resale Cap</span>
-                  <span className="text-[#16a34a] font-bold">
-                    Rs. {Number(selectedTicketForExplorer.resalePriceCap).toLocaleString()} (Max 110%)
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Smart Contract Audit Notice */}
-            <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 text-xs text-slate-700 space-y-1">
-              <div className="font-semibold text-emerald-950 flex items-center gap-1.5">
-                <FileCode className="w-4 h-4 text-[#16a34a]" /> Solidity Smart Contract Verified
-              </div>
-              <p className="text-[11px] text-emerald-900/80 leading-relaxed">
-                Contract <code className="text-emerald-900 font-bold">TicketLedgerNFT.sol</code> compiled on Solidity 0.8.24 (Cancun EVM). Passed all 6/6 Hardhat automated test cases with cryptographic seat uniqueness and anti-scalping ceiling enforcement.
-              </p>
-            </div>
-
-            {/* Close */}
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setSelectedTicketForExplorer(null)}
-                className="btn-eventfrog text-xs px-6 py-2.5 shadow-sm"
-              >
-                Close Receipt
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* List Ticket for Resale Modal */}
-      {selectedTicketForResale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-6 animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-[#16a34a] flex items-center justify-center font-bold">
-                  <Tag className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    List on Secondary Marketplace
-                  </h3>
-                  <div className="text-[10px] text-[#16a34a] font-semibold flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-[#16a34a]" /> Anti-Scalping Regulated (Max 110%)
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedTicketForResale(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {resaleSuccessMsg ? (
-              <div className="space-y-4 text-center py-4">
-                <div className="w-14 h-14 rounded-full bg-emerald-100 border border-emerald-200 text-[#16a34a] flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7" />
-                </div>
-                <h4 className="text-base font-bold text-slate-900">{resaleSuccessMsg}</h4>
-                <p className="text-xs text-slate-500">
-                  Your ticket is now live on the public P2P Fan Exchange. When purchased, funds transfer to you and your gate access QR will be safely revoked.
-                </p>
-                <div className="pt-2 flex justify-center gap-3">
-                  <Link
-                    to="/resale"
-                    className="btn-eventfrog text-xs px-5 py-2.5 shadow-sm"
-                  >
-                    View in Resale Marketplace
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTicketForResale(null)}
-                    className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleListTicket} className="space-y-5">
-                {/* Event & Seat Overview */}
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                  <div className="font-bold text-slate-900 text-sm">
-                    {selectedTicketForResale.event?.name}
-                  </div>
-                  <div className="text-slate-500 flex items-center gap-1 text-[11px]">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{selectedTicketForResale.event?.venue}, {selectedTicketForResale.event?.city}</span>
-                  </div>
-                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-slate-700">
-                    <span>Seat Coordinates:</span>
-                    <span className="font-bold text-[#16a34a] font-mono">
-                      {selectedTicketForResale.seat?.tierName} • Row {selectedTicketForResale.seat?.row} • #{selectedTicketForResale.seat?.seatNumber}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Anti-Scalping Price Rule Guide */}
-                <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Primary Face Value:</span>
-                    <span className="text-slate-900 font-mono font-bold">
-                      Rs. {Number(selectedTicketForResale.price).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-emerald-950 font-semibold flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#16a34a]" /> Anti-Scalp Ceiling (110%):
-                    </span>
-                    <span className="text-[#16a34a] font-mono font-black text-sm">
-                      Rs. {Number(selectedTicketForResale.resalePriceCap).toLocaleString()}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-emerald-800 pt-1 border-t border-emerald-200">
-                    Solidity smart contract strictly rejects any resale listing above 110% of face value to protect sports & concert fans from scalpers.
-                  </p>
-                </div>
-
-                {/* Price Input */}
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
-                    <span>Set Resale Price (PKR)</span>
-                    {Number(resalePriceInput) > 0 && (
-                      <span className={`text-[11px] font-bold ${Number(resalePriceInput) > selectedTicketForResale.resalePriceCap
-                        ? 'text-rose-600'
-                        : 'text-[#16a34a]'
-                        }`}>
-                        {Number(resalePriceInput) > selectedTicketForResale.resalePriceCap
-                          ? '❌ Exceeds 110% Cap'
-                          : `✓ Compliant (+${Math.round(((Number(resalePriceInput) - Number(selectedTicketForResale.price)) / Number(selectedTicketForResale.price)) * 100)}% markup)`}
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={selectedTicketForResale.resalePriceCap}
-                    value={resalePriceInput}
-                    onChange={(e) => setResalePriceInput(e.target.value)}
-                    placeholder={`Max Rs. ${selectedTicketForResale.resalePriceCap}`}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-sm focus:outline-none focus:border-[#22c55e]"
-                    required
-                  />
-                  <ResaleFeeLine price={resalePriceInput} />
-                </div>
-
-                {/* Quick Presets */}
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-slate-500 font-medium">Quick set:</span>
-                  <button
-                    type="button"
-                    onClick={() => setResalePriceInput(selectedTicketForResale.price)}
-                    className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold"
-                  >
-                    Face Value (0%)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResalePriceInput(Math.floor(Number(selectedTicketForResale.price) * 1.05))}
-                    className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold"
-                  >
-                    +5% Markup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResalePriceInput(selectedTicketForResale.resalePriceCap)}
-                    className="px-2.5 py-1 rounded-xl bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 text-emerald-900 text-[10px] font-bold"
-                  >
-                    Max Allowed (+10%)
-                  </button>
-                </div>
-
-                {resaleErrorMsg && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
-                    <span>{resaleErrorMsg}</span>
-                  </div>
-                )}
-
-                {/* Submit */}
-                <div className="flex justify-end gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTicketForResale(null)}
-                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={
-                      resaleLoading ||
-                      !Number(resalePriceInput) ||
-                      Number(resalePriceInput) > selectedTicketForResale.resalePriceCap
-                    }
-                    className="btn-eventfrog text-xs px-6 py-2.5 shadow-sm disabled:opacity-40"
-                  >
-                    {resaleLoading ? (
-                      <>
-                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>Listing On-Chain...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Tag className="w-3.5 h-3.5" />
-                        <span>Publish Resale Listing</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
+      {/* List for resale (at most 110% of the face value) */}
+      {selectedTicketForResale && (() => {
+        const t = selectedTicketForResale;
+        const price = Number(resalePriceInput);
+        const over = price > Number(t.resalePriceCap);
+        const close = () => setSelectedTicketForResale(null);
+        if (resaleSuccessMsg) {
+          return (
+            <WalletDialog kicker="List for resale" title={resaleSuccessMsg} subtitle="Your ticket is now on Fan Resale. When it sells, the money comes to you and your QR stops working." onClose={close}
+              footer={<><button type="button" className="tl-wd-btn is-cancel" onClick={close}>Close</button><Link to="/resale" className="tl-wd-btn is-primary">View on Fan Resale</Link></>}>
+              <WdSection title="Listing"><WdRows rows={[{ label: 'Ticket', value: t.event?.name }, { label: 'Price', value: price ? `Rs. ${price.toLocaleString()}` : null, tone: 'green' }]} /></WdSection>
+            </WalletDialog>
+          );
+        }
+        return (
+          <WalletDialog
+            kicker="List for resale"
+            title={t.event?.name}
+            subtitle="Sell this ticket to another fan on TicketLedger's fan resale."
+            busy={resaleLoading}
+            onClose={close}
+            onSubmit={() => handleListTicket({ preventDefault() {} })}
+            footer={(
+              <>
+                <button type="button" className="tl-wd-btn is-cancel" onClick={close} disabled={resaleLoading}>Cancel</button>
+                <button type="submit" className="tl-wd-btn is-primary" disabled={resaleLoading || !price || over}>{resaleLoading ? 'Publishing…' : 'Publish listing'}</button>
+              </>
             )}
-          </div>
-        </div>
-      )}
+          >
+            <WdSection title="Ticket">
+              <WdRows rows={[
+                { label: 'Venue', value: [t.event?.venue, t.event?.city].filter(Boolean).join(', ') },
+                { label: 'Seat', value: [t.seat?.tierName, t.seat?.row && `Row ${t.seat.row}`, t.seat?.seatNumber && `Seat ${t.seat.seatNumber}`].filter(Boolean).join(' · ') },
+                { label: 'Face value', value: `Rs. ${Number(t.price).toLocaleString()}` },
+                { label: 'Highest price (110%)', value: `Rs. ${Number(t.resalePriceCap).toLocaleString()}`, tone: 'green' },
+              ]} />
+            </WdSection>
+            <WdSection title="Your price">
+              <label className="tl-wd-field">
+                <span>Listing price (PKR)</span>
+                <input type="number" min="1" max={t.resalePriceCap} required value={resalePriceInput} onChange={(e) => setResalePriceInput(e.target.value)} placeholder={`Up to Rs. ${t.resalePriceCap}`} />
+                <span className="tl-wd-hint">
+                  <small>{price > 0 ? (over ? 'Above the 110% limit' : `+${Math.round(((price - Number(t.price)) / Number(t.price)) * 100)}% on the face value`) : 'Lowest: Rs. 1'}</small>
+                  <small>Highest: Rs. {Number(t.resalePriceCap).toLocaleString()}</small>
+                </span>
+              </label>
+              <div className="tl-wd-quick">
+                <button type="button" onClick={() => setResalePriceInput(t.price)}>Face value</button>
+                <button type="button" onClick={() => setResalePriceInput(Math.floor(Number(t.price) * 1.05))}>+5%</button>
+                <button type="button" onClick={() => setResalePriceInput(t.resalePriceCap)}>Highest (+10%)</button>
+              </div>
+              <ResaleFeeLine price={resalePriceInput} rows />
+            </WdSection>
+            <WdSection title="Good to know">
+              <p>The NFT contract itself rejects any resale above 110% of the face value, to protect fans from scalpers.</p>
+            </WdSection>
+            {resaleErrorMsg && <p className="tl-wd-alert" role="alert">{resaleErrorMsg}</p>}
+          </WalletDialog>
+        );
+      })()}
       </AccountPortal>
     </AccountShell>
   );

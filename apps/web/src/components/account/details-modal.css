@@ -1,4 +1,4 @@
-/* Details pop-up (DetailsModal): landscape, in the wallet's dark green look.
+/* Details pop-up (DetailsModal): landscape, on the orders table's navy (green accents).
    Left: the event photo with the title, status and a note. Right: the details in two columns (the references
    in their own column), sized to fit without scrolling on a laptop screen. Phones: one column, scrolls. */
 .tl-dm-backdrop {
@@ -8,14 +8,14 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(3, 10, 6, 0.72);
+  background: rgba(2, 6, 16, 0.72);
   backdrop-filter: blur(4px);
   animation: tl-dm-fade 0.18s ease-out;
 }
 
 .tl-dm {
-  --dm-bg: #0b1a12;
-  --dm-line: rgba(74, 222, 128, 0.22);
+  --dm-bg: #0a1428;
+  --dm-line: rgba(148, 163, 255, 0.16);
   --dm-text: #f3f7f4;
   --dm-muted: rgba(243, 247, 244, 0.62);
   --dm-green: #4ade80;
@@ -43,8 +43,8 @@
   padding: 28px 24px 22px;
   border-right: 1px solid var(--dm-line);
   background:
-    linear-gradient(180deg, rgba(6, 20, 12, 0.55) 0%, rgba(6, 20, 12, 0.82) 55%, rgba(6, 20, 12, 0.97) 100%),
-    var(--dm-img, linear-gradient(135deg, #123322, #0b1a12)) center / cover;
+    linear-gradient(180deg, rgba(10, 20, 40, 0.55) 0%, rgba(10, 20, 40, 0.82) 55%, rgba(10, 20, 40, 0.97) 100%),
+    var(--dm-img, linear-gradient(135deg, #13254a, #0a1428)) center / cover;
 }
 
 .tl-dm-close {
@@ -62,12 +62,14 @@
   color: var(--dm-text);
   cursor: pointer;
 }
-.tl-dm-close:hover { background: rgba(0, 0, 0, 0.55); }
+/* Close turns red on hover, like every Cancel in the account pop-ups */
+.tl-dm-close { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.tl-dm-close:hover { background: rgba(244, 63, 94, 0.16); border-color: rgba(251, 113, 133, 0.7); color: #fecdd3; }
 .tl-dm-close:focus-visible, .tl-dm-copy:focus-visible { outline: 2px solid var(--dm-green); outline-offset: 2px; }
 
 .tl-dm-kicker {
   margin: 0 0 10px;
-  color: #bfe3c9;
+  color: #bbf7d0;
   font-size: 11.5px;
   font-weight: 800;
   letter-spacing: 0.16em;

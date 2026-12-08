@@ -13,6 +13,7 @@ import AccountSearch, { haystack, matchesQuery } from '../components/account/Acc
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
 import ResaleFeeLine from '../components/account/ResaleFeeLine';
+import WalletDialog, { WdRows, WdSection } from '../components/account/WalletDialog';
 import {
   Wallet,
   QrCode,
@@ -702,292 +703,119 @@ export default function DigitalWallet() {
     <AccountPortal>
       <div>
         <TicketDetails ticket={detailsTicket} onClose={() => setDetailsTicket(null)} />
-        {/* MODAL 1: Direct P2P Ticket Transfer Modal */}
+        {/* Transfer: send the ticket to another registered customer */}
         {transferModalTicket && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-            <div className="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-[#16a34a] flex items-center justify-center">
-                    <Send className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Direct Ticket Transfer</h3>
-                    <p className="text-[10px] text-slate-500">Transfer gate pass to another registered user</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setTransferModalTicket(null)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Ticket Preview Details */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-                <div className="font-bold text-slate-900 text-sm">{transferModalTicket.event?.name}</div>
-                <div className="text-slate-600 text-[11px]">
-                  {transferModalTicket.seat?.tierName} • Section {transferModalTicket.seat?.section} • Row {transferModalTicket.seat?.row} #{transferModalTicket.seat?.seatNumber}
-                </div>
-                <div className="text-purple-700 font-mono text-[10px] pt-1">
-                  {transferModalTicket.nft?.onChain ? `NFT #${transferModalTicket.nft.tokenId} · ${transferModalTicket.nft.mintLabel}` : transferModalTicket.nft?.mintLabel || 'NFT pending'}
-                </div>
-              </div>
-
-              {/* Security Alert */}
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="text-[11px] leading-relaxed">
-                  <strong>How it works:</strong> the recipient is asked to accept. Until they do, the ticket stays yours and you can cancel. When they accept, its NFT moves to their custodial wallet on-chain, your QR stops working and they get a new signed QR and entry code.
-                </div>
-              </div>
-
-              <form onSubmit={handleExecuteTransfer} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Recipient Registered Email Address
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={recipientEmail}
-                    onChange={(e) => setRecipientEmail(e.target.value)}
-                    placeholder="friend@ticketledger.pk"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-xs placeholder-slate-400 focus:outline-none focus:border-[#22c55e] focus:bg-white transition"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    The recipient must have a registered TicketLedger account.
-                  </p>
-                </div>
-
-                {transferError && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-                    {transferError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setTransferModalTicket(null)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={transferSubmitting || !recipientEmail}
-                    className="btn-eventfrog text-xs py-2 px-5 disabled:opacity-50"
-                  >
-                    {transferSubmitting ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>Transferring...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Confirm Transfer</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
+          <WalletDialog
+            kicker="Transfer ticket"
+            title={transferModalTicket.event?.name}
+            subtitle="Send this ticket to another TicketLedger customer."
+            busy={transferSubmitting}
+            onClose={() => setTransferModalTicket(null)}
+            onSubmit={() => handleExecuteTransfer({ preventDefault() {} })}
+            footer={(
+              <>
+                <button type="button" className="tl-wd-btn is-cancel" onClick={() => setTransferModalTicket(null)} disabled={transferSubmitting}>Cancel</button>
+                <button type="submit" className="tl-wd-btn is-primary" disabled={transferSubmitting || !recipientEmail}>{transferSubmitting ? 'Sending…' : 'Send transfer request'}</button>
+              </>
+            )}
+          >
+            <WdSection title="Ticket">
+              <WdRows rows={[
+                { label: 'Ticket type', value: transferModalTicket.seat?.tierName },
+                { label: 'Seat', value: [transferModalTicket.seat?.section && `Section ${transferModalTicket.seat.section}`, transferModalTicket.seat?.row && `Row ${transferModalTicket.seat.row}`, transferModalTicket.seat?.seatNumber && `Seat ${transferModalTicket.seat.seatNumber}`].filter(Boolean).join(' · ') },
+                { label: 'NFT', value: transferModalTicket.nft?.onChain ? `#${transferModalTicket.nft.tokenId} · ${transferModalTicket.nft.mintLabel}` : transferModalTicket.nft?.mintLabel || 'Pending' },
+              ]} />
+            </WdSection>
+            <WdSection title="How it works">
+              <p>They're asked to accept. Until they do, the ticket stays yours and you can cancel. When they accept, the NFT moves to their wallet, <strong>your QR stops working</strong> and they get a new QR and entry code.</p>
+            </WdSection>
+            <WdSection title="Recipient">
+              <label className="tl-wd-field">
+                <span>Their registered email</span>
+                <input type="email" required value={recipientEmail} onChange={(e) => setRecipientEmail(e.target.value)} placeholder="friend@example.com" autoComplete="off" />
+                <small>They need a TicketLedger account with this email.</small>
+              </label>
+            </WdSection>
+            {transferError && <p className="tl-wd-alert" role="alert">{transferError}</p>}
+          </WalletDialog>
         )}
 
-        {/* MODAL 2: Resale Listing Modal with 110% Anti-Scalping Rule */}
+        {/* List for resale (at most 110% of the face value) */}
         {resaleModalTicket && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-            <div className="relative w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-[#16a34a] flex items-center justify-center">
-                    <Tag className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">List for Controlled Resale</h3>
-                    <p className="text-[10px] text-slate-500">Strictly regulated 110% anti-scalping price ceiling</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setResaleModalTicket(null)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Price Ceiling Card */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>Original Face Value:</span>
-                  <span className="font-mono font-bold text-slate-900">PKR {Number(resaleModalTicket.price).toLocaleString()}</span>
-                </div>
-                <div className="flex justify-between items-center text-emerald-800 font-semibold border-t border-slate-200 pt-2">
-                  <span>Maximum Resale Ceiling (110%):</span>
-                  <span className="font-mono font-black text-sm text-slate-900">PKR {Math.floor(Number(resaleModalTicket.price) * 1.10).toLocaleString()}</span>
-                </div>
-              </div>
-
-              {/* Smart Contract / On-Chain Protection Note */}
-              <div className="p-3.5 rounded-2xl bg-purple-50 border border-purple-200 text-purple-900 text-xs flex items-start gap-2.5">
-                <Sparkles className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
-                <div className="text-[11px] leading-relaxed">
-                  The 110% cap is checked here and enforced again by the NFT contract when the ticket moves. <strong>Waitlisted fans get first access</strong>, one at a time; the buyer pays through Safepay.
-                </div>
-              </div>
-
-              <form onSubmit={handleExecuteResaleListing} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Resale Listing Price (PKR)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={Math.floor(Number(resaleModalTicket.price) * 1.10)}
-                    required
-                    value={resalePriceInput}
-                    onChange={(e) => setResalePriceInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-xs font-mono font-bold focus:outline-none focus:border-[#22c55e] focus:bg-white transition"
-                  />
-                  <div className="flex justify-between items-center text-[10px] text-slate-500 mt-1">
-                    <span>Min: PKR 1</span>
-                    <span>Max Allowed: PKR {Math.floor(Number(resaleModalTicket.price) * 1.10).toLocaleString()}</span>
-                  </div>
-                  <ResaleFeeLine price={resalePriceInput} />
-                </div>
-
-                {resaleError && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-                    {resaleError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setResaleModalTicket(null)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={resaleSubmitting || !resalePriceInput}
-                    className="btn-eventfrog text-xs py-2 px-5 disabled:opacity-50"
-                  >
-                    {resaleSubmitting ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>Publishing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Tag className="w-3.5 h-3.5" />
-                        <span>Publish Listing</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
+          <WalletDialog
+            kicker="List for resale"
+            title={resaleModalTicket.event?.name}
+            subtitle="Sell this ticket to another fan on TicketLedger's fan resale."
+            busy={resaleSubmitting}
+            onClose={() => setResaleModalTicket(null)}
+            onSubmit={() => handleExecuteResaleListing({ preventDefault() {} })}
+            footer={(
+              <>
+                <button type="button" className="tl-wd-btn is-cancel" onClick={() => setResaleModalTicket(null)} disabled={resaleSubmitting}>Cancel</button>
+                <button type="submit" className="tl-wd-btn is-primary" disabled={resaleSubmitting || !resalePriceInput}>{resaleSubmitting ? 'Publishing…' : 'Publish listing'}</button>
+              </>
+            )}
+          >
+            <WdSection title="Price limits">
+              <WdRows rows={[
+                { label: 'Face value', value: `PKR ${Number(resaleModalTicket.price).toLocaleString()}` },
+                { label: 'Highest price (110%)', value: `PKR ${Math.floor(Number(resaleModalTicket.price) * 1.1).toLocaleString()}`, tone: 'green' },
+              ]} />
+            </WdSection>
+            <WdSection title="Your price">
+              <label className="tl-wd-field">
+                <span>Listing price (PKR)</span>
+                <input type="number" min="1" max={Math.floor(Number(resaleModalTicket.price) * 1.1)} required value={resalePriceInput} onChange={(e) => setResalePriceInput(e.target.value)} />
+                <span className="tl-wd-hint"><small>Lowest: PKR 1</small><small>Highest: PKR {Math.floor(Number(resaleModalTicket.price) * 1.1).toLocaleString()}</small></span>
+              </label>
+              <ResaleFeeLine price={resalePriceInput} rows />
+            </WdSection>
+            <WdSection title="Good to know">
+              <p>The 110% limit is checked here and again by the NFT contract when the ticket moves. <strong>Fans on the waitlist get first access</strong>, one at a time; the buyer pays through Safepay.</p>
+            </WdSection>
+            {resaleError && <p className="tl-wd-alert" role="alert">{resaleError}</p>}
+          </WalletDialog>
         )}
 
-        {/* MODAL 3: Ticket Provenance & Custody History Modal */}
+        {/* Ownership history: every move of this ticket */}
         {historyModalTicket && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-            <div className="relative w-full max-w-4xl rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5 max-h-[85vh] flex flex-col">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center">
-                    <History className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Ticket Provenance Chain</h3>
-                    <p className="text-[10px] text-slate-500">Verifiable custody and transfer record</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setHistoryModalTicket(null)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
+          <WalletDialog
+            wide
+            kicker="Ownership history"
+            title={historyModalTicket.event?.name}
+            subtitle="Every time this ticket changed hands. Each move gives the new holder a new QR."
+            onClose={() => setHistoryModalTicket(null)}
+            footer={<button type="button" className="tl-wd-btn is-cancel" onClick={() => setHistoryModalTicket(null)}>Close</button>}
+          >
+            <WdSection title="Moves">
               {historyLoading ? (
-                <div className="py-12 text-center space-y-3">
-                  <div className="w-8 h-8 border-2 border-[#22c55e] border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p className="text-xs text-slate-500">Loading custody provenance...</p>
-                </div>
+                <p>Loading the history…</p>
               ) : transferHistoryList.length === 0 ? (
-                <div className="py-10 text-center space-y-2">
-                  <UserCheck className="w-10 h-10 text-slate-400 mx-auto" />
-                  <div className="text-xs font-bold text-slate-900">Original Primary Issuance</div>
-                  <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
-                    This ticket is in the possession of the original purchaser. No secondary transfers have occurred.
-                  </p>
+                <div className="tl-wd-empty">
+                  <b>Still with the first buyer</b>
+                  <p>This ticket hasn't been transferred or resold.</p>
                 </div>
               ) : (
-                <div className="space-y-3 overflow-y-auto pr-1">
+                <ol className="tl-wd-history">
                   {transferHistoryList.map((h, idx) => (
-                    <div
-                      key={h.id || idx}
-                      className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${h.transferType === 'DIRECT_TRANSFER'
-                          ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          }`}>
-                          {h.transferType === 'DIRECT_TRANSFER' ? 'Direct P2P Transfer' : 'Marketplace Resale'}
-                        </span>
-                        <span className="text-[10px] text-slate-500">
-                          {new Date(h.createdAt).toLocaleString('en-PK')}
-                        </span>
+                    <li key={h.id || idx}>
+                      <div className="tl-wd-history-top">
+                        <span className={`tl-wd-pill ${h.transferType === 'DIRECT_TRANSFER' ? 'is-blue' : 'is-green'}`}>{h.transferType === 'DIRECT_TRANSFER' ? 'Transfer' : 'Resale'}</span>
+                        <time dateTime={h.createdAt}>{new Date(h.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
-                        <div>
-                          <span className="text-slate-500">From: </span>
-                          <span className="font-semibold text-slate-800">{h.fromUser?.name || 'Seller'}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">To: </span>
-                          <span className="font-semibold text-slate-800">{h.toUser?.name || 'Buyer'}</span>
-                        </div>
-                      </div>
-
-                      {h.price > 0 && (
-                        <div className="text-[11px] text-emerald-700 font-mono font-bold">
-                          Settled Price: PKR {Number(h.price).toLocaleString()}
-                        </div>
-                      )}
-
-                      <div className="pt-1.5 border-t border-slate-200 flex justify-between items-center text-[10px] font-mono text-slate-500">
-                        <span>Nonce Rotated:</span>
-                        <span className="text-slate-700">{h.newNonce?.slice(0, 12)}...</span>
-                      </div>
-                    </div>
+                      <WdRows rows={[
+                        { label: 'From', value: h.fromUser?.name || 'Seller' },
+                        { label: 'To', value: h.toUser?.name || 'Buyer' },
+                        h.price > 0 && { label: 'Price', value: `PKR ${Number(h.price).toLocaleString()}`, tone: 'green' },
+                        h.txHash && { label: 'Transaction', value: `${h.txHash.slice(0, 18)}…`, tone: 'mono' },
+                        h.newNonce && { label: 'New QR issued', value: `${h.newNonce.slice(0, 12)}…`, tone: 'mono' },
+                      ]} />
+                    </li>
                   ))}
-                </div>
+                </ol>
               )}
-
-              <div className="pt-2 border-t border-slate-100 flex justify-end">
-                <button
-                  onClick={() => setHistoryModalTicket(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
+            </WdSection>
+          </WalletDialog>
         )}
 
         {/* MODAL 4: User's Overall Sent & Received Transfers Log */}

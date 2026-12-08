@@ -94,3 +94,9 @@
   .tl-bt-pair, .tl-bt-grow { grid-template-columns: minmax(0, 1fr); }
   .tl-bt-mfoot .tl-bt-btn { flex: 1; }
 }
+
+/* Cancel / Back turn red on hover (like every Cancel in the account pop-ups) */
+.tl-bt-btn.is-cancel:hover:not(:disabled) { border-color: rgba(251, 113, 133, 0.7); background: rgba(244, 63, 94, 0.14); color: #fecdd3; }
+.tl-bt-close { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.tl-bt-close:hover:not(:disabled) { background: rgba(244, 63, 94, 0.16); border-color: rgba(251, 113, 133, 0.7); color: #fecdd3; }
+.tl-bt-mhead { padding-left: 22px; }

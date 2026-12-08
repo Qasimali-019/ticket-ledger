@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Download, Gift, Send, Settings2, Users, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import api from '../../utils/api';
 
 /*
@@ -30,7 +30,7 @@ export async function downloadInvoice(order) {
 }
 
 /** Pop-up shell in the orders theme: icon, title, short text, body, a left button (Cancel / Back) and the main button. */
-function Modal({ icon: Icon, title, intro, size = 'md', onClose, onBack, onSubmit, submitLabel, submitIcon: SubmitIcon = Send, canSubmit, busy, error, children }) {
+function Modal({ title, intro, size = 'md', onClose, onBack, onSubmit, submitLabel, canSubmit, busy, error, children }) {
   const bodyRef = useRef(null);
   const backTo = useRef(null);
   useEffect(() => {
@@ -50,7 +50,6 @@ function Modal({ icon: Icon, title, intro, size = 'md', onClose, onBack, onSubmi
       <form className={`tl-bt-modal is-${size}`} role="dialog" aria-modal="true" aria-labelledby="tl-bt-title" onSubmit={(e) => { e.preventDefault(); if (canSubmit && !busy) onSubmit(); }}>
         <button type="button" className="tl-bt-close" onClick={onClose} disabled={busy} aria-label="Close"><X className="w-5 h-5" aria-hidden="true" /></button>
         <header className="tl-bt-mhead">
-          <span className="tl-bt-micon" aria-hidden="true"><Icon className="w-5 h-5" /></span>
           <div>
             <h2 id="tl-bt-title">{title}</h2>
             {intro && <p>{intro}</p>}
@@ -60,9 +59,9 @@ function Modal({ icon: Icon, title, intro, size = 'md', onClose, onBack, onSubmi
         {error && <p className="tl-bt-merr" role="alert">{error}</p>}
         <footer className="tl-bt-mfoot">
           {onBack
-            ? <button type="button" className="tl-bt-btn" onClick={onBack} disabled={busy}><ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back</button>
-            : <button type="button" className="tl-bt-btn" onClick={onClose} disabled={busy}>Cancel</button>}
-          <button type="submit" className="tl-bt-btn is-primary" disabled={!canSubmit || busy}>{busy ? 'Please wait…' : submitLabel} {!busy && <SubmitIcon className="w-4 h-4" aria-hidden="true" />}</button>
+            ? <button type="button" className="tl-bt-btn is-cancel" onClick={onBack} disabled={busy}>Back</button>
+            : <button type="button" className="tl-bt-btn is-cancel" onClick={onClose} disabled={busy}>Cancel</button>}
+          <button type="submit" className="tl-bt-btn is-primary" disabled={!canSubmit || busy}>{busy ? 'Please wait…' : submitLabel}</button>
         </footer>
       </form>
     </div>,
@@ -114,10 +113,10 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
   const back = () => { setError(''); setStep('CHOOSE'); };
 
   const OPTIONS = [
-    { key: 'GIFT', icon: Gift, title: 'Send as a gift', text: 'Send tickets to a friend by email', off: !mine.length && 'No tickets left to send' },
-    { key: 'GROUP', icon: Users, title: 'Give to my group', text: 'Each person gets their own ticket', off: mine.length < 2 && 'Needs 2 or more tickets' },
-    { key: 'SEAT', icon: ArrowLeftRight, title: 'Change seat', text: 'Move to another free seat', off: !mine.length && 'No tickets to move' },
-    { key: 'INVOICE', icon: Download, title: 'Download invoice', text: order.invoiceNumber || 'PDF receipt', off: !order.invoiceNumber && 'Not available yet' },
+    { key: 'GIFT', title: 'Send as a gift', text: 'Send tickets to a friend by email', off: !mine.length && 'No tickets left to send' },
+    { key: 'GROUP', title: 'Give to my group', text: 'Each person gets their own ticket', off: mine.length < 2 && 'Needs 2 or more tickets' },
+    { key: 'SEAT', title: 'Change seat', text: 'Move to another free seat', off: !mine.length && 'No tickets to move' },
+    { key: 'INVOICE', title: 'Download invoice', text: order.invoiceNumber || 'PDF receipt', off: !order.invoiceNumber && 'Not available yet' },
   ];
 
   const next = async () => {
@@ -135,9 +134,9 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
 
   if (step === 'CHOOSE') {
     return (
-      <Modal icon={Settings2} size="sm" title="Manage order" intro={`${order.event?.name || 'Your booking'} · ${order.tickets?.length || 0} ticket${order.tickets?.length === 1 ? '' : 's'}`}
+      <Modal size="sm" title="Manage order" intro={`${order.event?.name || 'Your booking'} · ${order.tickets?.length || 0} ticket${order.tickets?.length === 1 ? '' : 's'}`}
         onClose={onClose} onSubmit={next} canSubmit={Boolean(choice)} busy={busy} error={error}
-        submitLabel={choice === 'INVOICE' ? 'Download' : 'Continue'} submitIcon={choice === 'INVOICE' ? Download : ArrowRight}>
+        submitLabel={choice === 'INVOICE' ? 'Download' : 'Continue'}>
         {waiting.length > 0 && (
           <ul className="tl-bt-holders">
             {waiting.map(({ t, g }) => (
@@ -150,7 +149,6 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
             <label key={o.key} className={`tl-bt-radio${choice === o.key ? ' is-on' : ''}${o.off ? ' is-off' : ''}`}>
               <input type="radio" name="order-action" value={o.key} checked={choice === o.key} disabled={Boolean(o.off)} onChange={() => setChoice(o.key)} />
               <span className="tl-bt-radio-dot" aria-hidden="true" />
-              <o.icon className="w-4 h-4 tl-bt-radio-icon" aria-hidden="true" />
               <span className="tl-bt-radio-text"><b>{o.title}</b><small>{o.off || o.text}</small></span>
             </label>
           ))}
@@ -161,7 +159,7 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
 
   if (step === 'GIFT') {
     return (
-      <Modal icon={Gift} title="Send as a gift" intro="The tickets move to their TicketLedger account; without one, they get a claim link by email."
+      <Modal title="Send as a gift" intro="The tickets move to their TicketLedger account; without one, they get a claim link by email."
         onClose={onClose} onBack={back} busy={busy} error={error}
         canSubmit={gift.ticketIds.length > 0 && emailOk(gift.email)}
         submitLabel={gift.ticketIds.length > 1 ? `Send ${gift.ticketIds.length} tickets` : 'Send ticket'}
@@ -196,7 +194,7 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
   if (step === 'GROUP') {
     const rows = Object.entries(group).filter(([, v]) => v?.email);
     return (
-      <Modal icon={Users} title="Give tickets to my group" intro="One person per ticket. Leave a row empty to keep that ticket. Everyone gets their own QR pass."
+      <Modal title="Give tickets to my group" intro="One person per ticket. Leave a row empty to keep that ticket. Everyone gets their own QR pass."
         onClose={onClose} onBack={back} busy={busy} error={error}
         canSubmit={rows.length > 0 && rows.every(([, v]) => emailOk(v.email))}
         submitLabel={rows.length > 1 ? `Send to ${rows.length} people` : 'Send'}
@@ -217,8 +215,8 @@ export default function OrderActions({ order, userId, gifts = [], onClose, onDon
 
   // SEAT
   return (
-    <Modal icon={ArrowLeftRight} title="Change seat" intro="Move a ticket to another free seat of the same type, free of charge."
-      onClose={onClose} onBack={back} busy={busy} error={error} submitIcon={ArrowLeftRight}
+    <Modal title="Change seat" intro="Move a ticket to another free seat of the same type, free of charge."
+      onClose={onClose} onBack={back} busy={busy} error={error}
       canSubmit={Boolean(seatFor && seatId)} submitLabel="Move my seat"
       onSubmit={() => run(() => api.post(`/bookings/tickets/${seatFor}/change-seat`, { seatId }))}>
       {mine.length > 1 && (
