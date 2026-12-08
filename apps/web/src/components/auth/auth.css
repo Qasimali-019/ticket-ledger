@@ -1,5 +1,5 @@
 /*
- * Sign-in / sign-up screens (AuthShell): a green-tinted floodlit stadium behind everything, light streaks,
+ * Sign-in / sign-up screens (AuthShell): the home page's navy night sky behind everything (a faint stadium, light streaks),
  * and a glowing two-panel card: the stadium panel (lock-up, promise, ticket in an orbit ring, three promises)
  * and a dark glass form panel. Motion stops for prefers-reduced-motion.
  */
@@ -9,11 +9,11 @@
   --au-mute: rgba(244, 246, 243, 0.5);
   --au-line: rgba(244, 246, 243, 0.12);
   --au-green: #34d36d;
-  --au-field: rgba(3, 14, 10, 0.55);
+  --au-field: rgba(5, 13, 28, 0.6);
   position: relative;
   isolation: isolate;
   min-height: 100vh;
-  background: #031009;
+  background: #050d1c;
   color: var(--au-ink);
 }
 
@@ -24,16 +24,17 @@
   width: calc(100% + 40px); height: calc(100% + 40px);
   object-fit: cover;
   filter: grayscale(1) contrast(1.15) brightness(0.55) blur(2px);
+  opacity: 0.12; /* only a hint of the stadium: the page is the home page's navy */
 }
-/* Green colour wash, then darkness in the middle so the card stands out */
+/* Same night sky as the home and categories pages: navy, a soft teal glow top right, a faint blue one bottom left */
 .tl-auth-bg-tint {
   position: absolute; inset: 0;
   background:
-    radial-gradient(60% 70% at 50% 50%, rgba(2, 10, 7, 0.92) 0%, rgba(2, 10, 7, 0.72) 55%, rgba(2, 10, 7, 0.35) 100%),
-    linear-gradient(180deg, rgba(2, 10, 7, 0.75) 0%, transparent 30%, transparent 70%, rgba(2, 10, 7, 0.85) 100%);
+    radial-gradient(1100px 620px at 70% 10%, rgba(16, 80, 60, 0.5) 0%, rgba(5, 13, 28, 0) 70%),
+    radial-gradient(900px 520px at 10% 100%, rgba(30, 64, 175, 0.22) 0%, rgba(5, 13, 28, 0) 70%),
+    linear-gradient(180deg, rgba(5, 13, 28, 0.55) 0%, rgba(5, 13, 28, 0.2) 40%, rgba(5, 13, 28, 0.75) 100%);
 }
-.tl-auth-bg-tint::after { content: ''; position: absolute; inset: 0; background: #15803d; mix-blend-mode: color; opacity: 0.8; }
-.tl-auth-streaks { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-auth-streaks { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.45; }
 
 .tl-auth-main {
   display: grid;
@@ -50,15 +51,13 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 5px;
   padding: 0;
-  border: 1.5px solid rgba(74, 222, 128, 0.75);
+  border: 1px solid rgba(148, 163, 255, 0.18);
   border-radius: 28px;
-  background: rgba(2, 12, 8, 0.6);
+  background: rgba(5, 13, 28, 0.6);
   box-shadow:
-    0 0 0 1px rgba(74, 222, 128, 0.12),
-    0 0 26px rgba(34, 197, 94, 0.45),
-    0 0 90px rgba(34, 197, 94, 0.18),
-    0 40px 100px rgba(0, 0, 0, 0.6),
-    inset 0 0 22px rgba(34, 197, 94, 0.15);
+    0 0 0 1px rgba(74, 222, 128, 0.08),
+    0 0 60px rgba(34, 197, 94, 0.1),
+    0 40px 100px rgba(0, 0, 0, 0.6);
 }
 
 /* ---------- Stadium panel ---------- */
@@ -67,7 +66,7 @@
   overflow: hidden;
   border-radius: 26px 20px 20px 26px;
   border-right: 1px solid rgba(244, 246, 243, 0.1);
-  background: #04160d;
+  background: #071426;
 }
 .tl-auth-promo-photo {
   position: absolute; inset: 0;
@@ -80,16 +79,17 @@
 .tl-auth-promo-tint {
   position: absolute; inset: 0;
   background:
-    linear-gradient(180deg, rgba(3, 14, 9, 0.96) 0%, rgba(3, 14, 9, 0.78) 30%, rgba(3, 14, 9, 0.2) 55%, rgba(3, 14, 9, 0.55) 78%, rgba(3, 14, 9, 0.95) 100%);
+    radial-gradient(80% 50% at 70% 0%, rgba(16, 80, 60, 0.45) 0%, transparent 70%),
+    linear-gradient(180deg, rgba(5, 13, 28, 0.96) 0%, rgba(5, 13, 28, 0.78) 30%, rgba(5, 13, 28, 0.25) 55%, rgba(5, 13, 28, 0.6) 78%, rgba(5, 13, 28, 0.96) 100%);
 }
-.tl-auth-promo-tint::before { content: ''; position: absolute; inset: 0; background: #16a34a; mix-blend-mode: color; }
+.tl-auth-promo-tint::before { content: ''; position: absolute; inset: 0; background: #0b1f3a; mix-blend-mode: color; opacity: 0.85; }
 /* Green floor glow at the bottom of the panel */
 .tl-auth-promo-tint::after {
   content: '';
   position: absolute; left: -10%; right: -10%; bottom: -40px; height: 120px;
   border-radius: 50%;
-  border-top: 2px solid rgba(74, 222, 128, 0.85);
-  box-shadow: 0 -8px 40px rgba(34, 197, 94, 0.55), inset 0 12px 40px rgba(34, 197, 94, 0.35);
+  border-top: 2px solid rgba(74, 222, 128, 0.55);
+  box-shadow: 0 -8px 40px rgba(34, 197, 94, 0.3), inset 0 12px 40px rgba(34, 197, 94, 0.18);
 }
 .tl-auth-promo-inner {
   position: relative;
@@ -140,8 +140,8 @@
   border-radius: 20px 26px 26px 20px;
   border-left: 1px solid rgba(244, 246, 243, 0.1);
   background:
-    radial-gradient(70% 50% at 100% 0%, rgba(34, 197, 94, 0.16), transparent 60%),
-    linear-gradient(160deg, rgba(11, 34, 26, 0.92) 0%, rgba(5, 20, 15, 0.94) 60%, rgba(3, 14, 10, 0.96) 100%);
+    radial-gradient(70% 50% at 100% 0%, rgba(34, 197, 94, 0.08), transparent 60%),
+    linear-gradient(160deg, rgba(12, 22, 44, 0.92) 0%, rgba(7, 16, 34, 0.94) 60%, rgba(5, 13, 28, 0.96) 100%);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
@@ -152,8 +152,8 @@
   top: -120px; right: -150px;
   width: 340px; height: 340px;
   border-radius: 50%;
-  border-left: 3px solid rgba(74, 222, 128, 0.85);
-  box-shadow: -10px 0 30px -8px rgba(34, 197, 94, 0.6);
+  border-left: 2px solid rgba(74, 222, 128, 0.45);
+  box-shadow: -10px 0 30px -8px rgba(34, 197, 94, 0.3);
   transform: rotate(-30deg);
   pointer-events: none;
 }
@@ -194,10 +194,13 @@
   transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease, color 0.25s ease;
 }
 .tl-auth-input:hover { border-color: rgba(244, 246, 243, 0.34); }
-.tl-auth-input:focus-within { border-color: #34d36d; background: rgba(3, 14, 10, 0.8); color: #34d36d; box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.14), 0 0 24px rgba(34, 197, 94, 0.2); }
+.tl-auth-input:focus-within { border-color: #34d36d; background: rgba(5, 13, 28, 0.85); color: #34d36d; box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.14), 0 0 24px rgba(34, 197, 94, 0.2); }
 .tl-auth-input.has-error { border-color: rgba(251, 113, 133, 0.75); }
 .tl-auth-input input { flex: 1; min-width: 0; height: 58px; border: 0; outline: none; background: none; font: inherit; font-size: 17px; color: var(--au-ink); }
 .tl-auth-input input::placeholder { color: rgba(244, 246, 243, 0.45); }
+/* One line only: the box above draws the focus ring, so the input itself gets no outline, ring or border */
+.tl-auth-input input:focus, .tl-auth-input input:focus-visible, .tl-auth-input input:hover { outline: none; box-shadow: none; border: 0; }
+.tl-auth-otp:focus-visible { outline: none; }
 .tl-auth-input input:disabled { opacity: 0.7; }
 /* Browser autofill would paint a light box: keep it dark */
 .tl-auth-input input:-webkit-autofill,
@@ -251,7 +254,7 @@
 
 .tl-auth-otp-row { display: flex; justify-content: space-between; gap: 8px; }
 .tl-auth-otp { width: 100%; max-width: 66px; height: 68px; border: 1px solid rgba(244, 246, 243, 0.22); border-radius: 12px; background: var(--au-field); text-align: center; font: 700 26px/1 'JetBrains Mono', monospace; color: var(--au-ink); transition: border-color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease; }
-.tl-auth-otp:focus { outline: none; border-color: #34d36d; background: rgba(3, 14, 10, 0.8); box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.14), 0 0 24px rgba(34, 197, 94, 0.2); }
+.tl-auth-otp:focus { outline: none; border-color: #34d36d; background: rgba(5, 13, 28, 0.85); box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.14), 0 0 24px rgba(34, 197, 94, 0.2); }
 
 .tl-auth-forgot { margin-top: 12px; text-align: right; font-size: 15px; }
 .tl-auth-forgot a:hover { text-decoration: underline; text-underline-offset: 3px; }
