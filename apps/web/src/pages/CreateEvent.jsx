@@ -820,9 +820,10 @@ export default function CreateEvent() {
                   />
                 </Field>
                 <Field id="ev-city" label="City in Pakistan">
-                  <select id="ev-city" className="tl-wz-input" value={eventData.city} onChange={update('city')} disabled={scheduleLocked}>
-                    {(CITIES.includes(eventData.city) ? CITIES : [eventData.city, ...CITIES]).map((city) => <option key={city} value={city}>{city}</option>)}
-                  </select>
+                  <input id="ev-city" className="tl-wz-input" list="ev-city-list" value={eventData.city} maxLength={60} autoComplete="off" onChange={update('city')} disabled={scheduleLocked} placeholder="Type or pick a city" />
+                  <datalist id="ev-city-list">
+                    {CITIES.map((city) => <option key={city} value={city} />)}
+                  </datalist>
                 </Field>
                 <Field id="ev-venue" label={profile.venueLabel} error={err('venue')} wide>
                   <input id="ev-venue" disabled={scheduleLocked} className="tl-wz-input" type="text" value={eventData.venue} onChange={update('venue')} placeholder={profile.venuePlaceholder} aria-invalid={Boolean(err('venue'))} />

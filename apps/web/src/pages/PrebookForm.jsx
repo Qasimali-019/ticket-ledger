@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -18,12 +19,14 @@ import {
 import api from '../utils/api';
 import { StudioHead, Badge } from '../components/dash/Studio';
 import CategoryField from '../components/event-form/CategoryField';
+import SetupStepper from '../components/dash/SetupStepper';
 import { UploadedGalleryField, UploadedImageField } from '../components/prebook/UploadedImageFields';
 import VenuePicker from '../components/prebook/VenuePicker';
 import AvailabilityCalendar, { pktInstant } from '../components/prebook/AvailabilityCalendar';
 import { resolveMediaUrl } from '../utils/eventMedia';
 import { useDialog } from '../components/ui/DialogProvider';
 
+const STEPS = [{ label: 'Event details' }, { label: 'Event images' }, { label: 'Dates' }];
 const CITIES = ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan', 'Peshawar', 'Quetta'];
 
 const newKey = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -60,6 +63,7 @@ const pktTime = (iso) => new Date(iso).toLocaleTimeString('en-PK', { hour: 'nume
 /** Problems with the shared details, same rules as the API (they block every date). */
 function sharedProblems(shared) {
   const errs = {};
+  if ((shared.city || '').trim().length < 2) errs.city = 'Enter the city (at least 2 characters).';
   if (shared.name.trim().length < 3) errs.name = 'Enter the event name (at least 3 characters).';
   if (shared.description.trim().length < 10) errs.description = 'Add a description (at least 10 characters).';
   if (shared.type === 'OTHER' && !shared.customCategoryId) errs.type = 'Choose a category, or add yours.';
@@ -116,6 +120,9 @@ export default function PrebookForm() {
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
   const [busyRow, setBusyRow] = useState('');
+  // Wizard: 0 details, 1 images, 2 dates (one date at a time, dateIdx says which)
+  const [step, setStep] = useState(0);
+  const [dateIdx, setDateIdx] = useState(0);
   const loaded = useRef(false);
   // Set when data comes from the server, so loading a draft doesn't immediately save it back
   const skipSave = useRef(true);
@@ -227,21 +234,57 @@ export default function PrebookForm() {
       rows: d.rows.map((r) => (r.key === key ? { ...r, custom: { ...r.custom, images: { ...(r.custom?.images || {}), [field]: value } } } : r)),
     }));
   const setPlace = (key, place) => setRow(key, place ? { ...place, venue: '' } : { ...NO_PLACE, space: '' });
+  // A new date starts empty; the earlier ones stay in the form (autosaved) and Back returns to them
   const addRow = () => {
-    setData((d) => ({ ...d, rows: [...d.rows, emptyRow(d.rows[d.rows.length - 1])] }));
+    const next = data.rows.length;
+    setData((d) => ({ ...d, rows: [...d.rows, emptyRow()] }));
     setDecision(null);
+    setDateIdx(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const removeRow = async (key, index) => {
     const ok = await dialog.confirm({ title: `Remove date ${index + 1}?`, message: 'Its venue, times and customizations will be removed from this form.', confirmLabel: 'Remove', tone: 'error' });
     if (!ok) return;
     setData((d) => ({ ...d, rows: d.rows.filter((r) => r.key !== key) }));
     setDecision(null);
+    setDateIdx(Math.max(0, index - 1));
+  };
+
+  // ---------- Steps ----------
+  const goTo = (target) => {
+    setError('');
+    if (target > 0) {
+      const errs = sharedProblems(data.shared);
+      setSharedErrors(errs);
+      if (Object.keys(errs).length) {
+        setStep(0);
+        setError('Fill in the event details first.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+    setStep(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const back = () => {
+    setError('');
+    if (step === 2 && dateIdx > 0) setDateIdx((i) => i - 1);
+    else setStep((s) => Math.max(0, s - 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const showDate = (i) => {
+    setDateIdx(i);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const focusRow = (key) => {
-    const el = document.getElementById(`row-${key}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => el?.querySelector('input')?.focus(), 350);
+    setStep(2);
+    setDateIdx(Math.max(0, data.rows.findIndex((r) => r.key === key)));
+    setTimeout(() => {
+      const el = document.getElementById(`row-${key}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => el?.querySelector('input')?.focus(), 350);
+    }, 50);
   };
 
   // ---------- Submit ----------
@@ -283,6 +326,7 @@ export default function PrebookForm() {
     setSharedErrors(errs);
     if (Object.keys(errs).length) {
       setError('Fix the shared details first. They apply to every date.');
+      setStep(0);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -352,6 +396,7 @@ export default function PrebookForm() {
   }
 
   const { shared } = data;
+  const curIdx = Math.min(dateIdx, data.rows.length - 1);
   const sharedArt = resolveMediaUrl(shared.images.bannerUrl || shared.images.cardImageUrl || '') || undefined;
   const saveBadge = {
     saved: { icon: Cloud, text: save.at ? `Saved ${new Date(save.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Saved' },
@@ -372,6 +417,10 @@ export default function PrebookForm() {
           </span>
         }
       />
+
+      <div style={{ display: 'grid', marginTop: 18 }}>
+        <SetupStepper steps={STEPS} current={step} onSelect={goTo} />
+      </div>
 
       {error && <div className="tl-wz-alert" role="alert" style={{ marginTop: 16 }}><AlertCircle className="w-4 h-4" />{error}</div>}
 
@@ -396,7 +445,8 @@ export default function PrebookForm() {
         </section>
       )}
 
-      {/* ---------- Shared details ---------- */}
+      {/* ---------- Step 1: shared details ---------- */}
+      {step === 0 && (
       <section className="tl-wz-card" style={{ marginTop: 16 }}>
         <div className="tl-wz-card-head">
           <div>
@@ -411,10 +461,11 @@ export default function PrebookForm() {
           <Field id="pb-type" label="Event category" error={sharedErrors.type}>
             <CategoryField id="pb-type" value={{ type: shared.type, customCategoryId: shared.customCategoryId }} error={sharedErrors.type} onChange={(v) => setShared({ type: v.type, customCategoryId: v.customCategoryId })} />
           </Field>
-          <Field id="pb-city" label="City in Pakistan" hint="Every date is in this city. Each date picks its own venue.">
-            <select id="pb-city" className="tl-wz-input" value={shared.city} onChange={(e) => setShared({ city: e.target.value })}>
-              {(CITIES.includes(shared.city) ? CITIES : [shared.city, ...CITIES]).map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <Field id="pb-city" label="City in Pakistan" error={sharedErrors.city} hint="Every date is in this city. Each date picks its own venue.">
+            <input id="pb-city" className="tl-wz-input" list="pb-city-list" value={shared.city} maxLength={60} autoComplete="off" onChange={(e) => setShared({ city: e.target.value })} placeholder="Type or pick a city" />
+            <datalist id="pb-city-list">
+              {CITIES.map((c) => <option key={c} value={c} />)}
+            </datalist>
           </Field>
           <Field id="pb-description" label="Description" error={sharedErrors.description} wide>
             <textarea id="pb-description" className="tl-wz-input" rows={3} maxLength={5000} value={shared.description} onChange={(e) => setShared({ description: e.target.value })} placeholder="What attendees can expect at this event…" />
@@ -423,19 +474,64 @@ export default function PrebookForm() {
             <input id="pb-contact" className="tl-wz-input" type="email" value={shared.contactEmail} maxLength={200} onChange={(e) => setShared({ contactEmail: e.target.value })} placeholder="events@yourcompany.pk" />
           </Field>
         </div>
-        <h3 style={{ fontSize: 17, fontWeight: 700, margin: '22px 0 4px' }}>Event images (optional)</h3>
-        <p className="tl-wz-hint" style={{ marginBottom: 10 }}>Upload them once here and every date uses them. You can also add them later; they carry over when you set up tickets.</p>
+        <div className="tl-wz-foot">
+          <button type="button" className="tl-wz-btn" onClick={discard}><Trash2 className="w-4 h-4" /> Discard form</button>
+          <div className="tl-wz-foot-right">
+            <button type="button" className="tl-wz-btn tl-wz-btn--green" onClick={() => goTo(1)}>Next: images <ArrowRight className="w-4 h-4" /></button>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* ---------- Step 2: shared images ---------- */}
+      {step === 1 && (
+      <section className="tl-wz-card" style={{ marginTop: 16 }}>
+        <div className="tl-wz-card-head">
+          <div>
+            <h2>Event images (optional)</h2>
+            <p className="tl-wz-hint">Upload them once here and every date uses them. You can also add them later; they carry over when you set up tickets.</p>
+          </div>
+        </div>
         <div className="tl-wz-grid">
           <div className="tl-wz-field"><UploadedImageField kind="card" url={shared.images.cardImageUrl || null} onChange={(u) => setSharedImage('cardImageUrl', u)} /></div>
           <div className="tl-wz-field"><UploadedImageField kind="banner" url={shared.images.bannerUrl || null} onChange={(u) => setSharedImage('bannerUrl', u)} /></div>
           <div className="tl-wz-field"><UploadedImageField kind="galleryWide" url={shared.images.galleryWideUrl || null} onChange={(u) => setSharedImage('galleryWideUrl', u)} /></div>
           <div className="tl-wz-field is-wide"><UploadedGalleryField urls={shared.images.gallery || []} onChange={(urls) => setSharedImage('gallery', urls)} /></div>
         </div>
+        <div className="tl-wz-foot">
+          <button type="button" className="tl-wz-btn" onClick={back}><ArrowLeft className="w-4 h-4" /> Back</button>
+          <div className="tl-wz-foot-right">
+            <button type="button" className="tl-wz-btn tl-wz-btn--green" onClick={() => goTo(2)}>Next: dates <ArrowRight className="w-4 h-4" /></button>
+          </div>
+        </div>
       </section>
+      )}
 
-      {/* ---------- Dates ---------- */}
+      {/* ---------- Step 3: dates, one at a time ---------- */}
+      {step === 2 && (
+      <>
+      {data.rows.length > 1 && (
+        <nav aria-label="Dates in this form" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+          {data.rows.map((r, i) => {
+            const bad = !rowEvents[r.key] && checks[r.key] && !checks[r.key].ok && !checks[r.key].incomplete;
+            return (
+              <button
+                key={r.key}
+                type="button"
+                className={`tl-wz-btn${i === curIdx ? ' tl-wz-btn--green' : ''}`}
+                style={{ minHeight: 36, padding: '0 14px', ...(bad && i !== curIdx ? { borderColor: 'var(--st-rose, #e11d48)' } : null) }}
+                aria-current={i === curIdx ? 'step' : undefined}
+                onClick={() => showDate(i)}
+              >
+                Date {i + 1}{r.date ? ` · ${r.date}` : ''}{rowEvents[r.key] ? ' · sent' : ''}
+              </button>
+            );
+          })}
+        </nav>
+      )}
       <section style={{ marginTop: 16, display: 'grid', gap: 14 }}>
         {data.rows.map((row, index) => {
+          if (index !== curIdx) return null;
           const ev = rowEvents[row.key];
           const state = eventState(ev);
           const check = checks[row.key];
@@ -596,12 +692,12 @@ export default function PrebookForm() {
                         <input type="checkbox" checked={row.customize} onChange={(e) => setRow(row.key, { customize: e.target.checked })} />
                         Use a different name or images for {label.toLowerCase()}
                       </label>
-                      {!row.customize && <p className="tl-wz-hint">Optional. Leave it off and this date uses the event name and images above.</p>}
+                      {!row.customize && <p className="tl-wz-hint">Optional. Leave it off and this date uses the event name and images from steps 1 and 2.</p>}
                     </>
                   )}
                   {row.customize && (
                     <div style={{ marginTop: 12, paddingTop: 14, borderTop: '1px solid var(--st-line-soft)' }}>
-                      <p className="tl-wz-hint" style={{ marginBottom: 12 }}>All optional. Only fill in what should differ for {label}; anything left empty uses the event name and images above, so there’s no need to upload them again.</p>
+                      <p className="tl-wz-hint" style={{ marginBottom: 12 }}>All optional. Only fill in what should differ for {label}; anything left empty uses the event name and images from steps 1 and 2, so there’s no need to upload them again.</p>
                       <div className="tl-wz-grid">
                         <Field id={`n-${row.key}`} label="Name for this date (optional)" wide>
                           <input id={`n-${row.key}`} className="tl-wz-input" maxLength={150} value={row.custom?.name || ''} onChange={(e) => setCustom(row.key, { name: e.target.value })} placeholder={shared.name || 'Uses the event name'} />
@@ -634,10 +730,20 @@ export default function PrebookForm() {
         })}
       </section>
 
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
-        <button type="button" className="tl-wz-btn" onClick={addRow} disabled={data.rows.length >= 30}>
-          <Plus className="w-4 h-4" /> Add another date
+      <div className="tl-wz-foot" style={{ marginTop: 14, borderTop: 0, paddingTop: 0 }}>
+        <button type="button" className="tl-wz-btn" onClick={back}>
+          <ArrowLeft className="w-4 h-4" /> {curIdx > 0 ? `Back to date ${curIdx}` : 'Back'}
         </button>
+        <div className="tl-wz-foot-right">
+          {curIdx < data.rows.length - 1 && (
+            <button type="button" className="tl-wz-btn" onClick={() => showDate(curIdx + 1)}>
+              Next: date {curIdx + 2} <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+          <button type="button" className="tl-wz-btn" onClick={addRow} disabled={data.rows.length >= 30}>
+            <Plus className="w-4 h-4" /> Add another date
+          </button>
+        </div>
       </div>
 
       {/* ---------- Conflict decision: never drop a date, never restart ---------- */}
@@ -681,6 +787,8 @@ export default function PrebookForm() {
           </button>
         </div>
       </footer>
+      </>
+      )}
     </div>
   );
 }
