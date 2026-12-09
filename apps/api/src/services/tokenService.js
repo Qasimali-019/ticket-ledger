@@ -50,6 +50,21 @@ const readCookie = (req, name) => {
 export const readRefreshCookie = (req) => readCookie(req, REFRESH_COOKIE_NAME);
 
 /**
+ * The gate scanner mobile app (mobile/gate-scanner) has no browser cookie jar: it sends `X-TL-Client: gate-mobile`
+ * and gets its refresh token in the response body, kept in the phone's secure storage. In that mode the token is
+ * read ONLY from the request body and the cookie is never read or set, so a web page sending the header can't
+ * turn its httpOnly cookie into a token it can read.
+ */
+export const MOBILE_CLIENT_HEADER = 'x-tl-client';
+export const isMobileClient = (req) => req?.headers?.[MOBILE_CLIENT_HEADER] === 'gate-mobile';
+const bodyRefreshToken = (req) => {
+  const t = req?.body?.refreshToken;
+  return typeof t === 'string' && t.length > 0 && t.length <= 200 ? t : null;
+};
+/** The refresh token this request presents: the cookie (browsers) or the body (mobile app). */
+export const readRefreshToken = (req) => (isMobileClient(req) ? bodyRefreshToken(req) : readRefreshCookie(req));
+
+/**
  * Pending-signup session: identifies the unverified account created (or logged into) from this browser,
  * so the signup can be corrected before email verification. It is a signed, httpOnly cookie; the server
  * never accepts an email, phone or user id from the client as proof of ownership.
@@ -87,7 +102,7 @@ export const clearRefreshCookie = (res) => {
 /**
  * Creates a refresh token row (only its hash is stored) and sets it as an httpOnly cookie.
  */
-export const issueRefreshToken = async (res, userId) => {
+export const issueRefreshToken = async (res, userId, { cookie = true } = {}) => {
   const raw = crypto.randomBytes(48).toString('base64url');
   await prisma.refreshToken.create({
     data: {
@@ -96,7 +111,8 @@ export const issueRefreshToken = async (res, userId) => {
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
     },
   });
-  res.cookie(REFRESH_COOKIE_NAME, raw, { ...cookieOptions(), maxAge: REFRESH_TOKEN_TTL_MS });
+  if (cookie) res.cookie(REFRESH_COOKIE_NAME, raw, { ...cookieOptions(), maxAge: REFRESH_TOKEN_TTL_MS });
+  return raw;
 };
 
 /**
@@ -105,7 +121,8 @@ export const issueRefreshToken = async (res, userId) => {
  * that user, since it means the token was copied.
  */
 export const rotateRefreshToken = async (req, res) => {
-  const raw = readRefreshCookie(req);
+  const mobile = isMobileClient(req);
+  const raw = readRefreshToken(req);
   if (!raw) return null;
 
   const stored = await prisma.refreshToken.findUnique({ where: { tokenHash: sha256(raw) } });
@@ -131,7 +148,8 @@ export const rotateRefreshToken = async (req, res) => {
   });
   if (count === 0) return null;
 
-  await issueRefreshToken(res, stored.userId);
+  const next = await issueRefreshToken(res, stored.userId, { cookie: !mobile });
+  if (mobile) res.locals.refreshToken = next; // returned in the body by the refresh handler
   return stored.userId;
 };
 

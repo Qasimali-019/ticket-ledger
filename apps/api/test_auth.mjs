@@ -254,6 +254,32 @@ test('MODULE 2 - Authentication, sessions & role-based access', async (t) => {
     assert.strictEqual((await allowed.json()).message, 'Super Admin access granted');
   });
 
+  await t.test('17. Gate scanner mobile app: refresh token in the body, never a cookie', async () => {
+    const mobile = { 'Content-Type': 'application/json', 'X-TL-Client': 'gate-mobile' };
+    const login = await fetch(`${baseUrl}/login`, { method: 'POST', headers: mobile, body: JSON.stringify({ email: 'staff@ticketledger.pk', password: 'Password@123' }) });
+    assert.strictEqual(login.status, 200);
+    assert.strictEqual(refreshCookieOf(login), null, 'no refresh cookie for the mobile app');
+    const { refreshToken, token } = (await login.json()).data;
+    assert.ok(token && refreshToken);
+
+    const refresh = await fetch(`${baseUrl}/refresh`, { method: 'POST', headers: mobile, body: JSON.stringify({ refreshToken }) });
+    assert.strictEqual(refresh.status, 200);
+    assert.strictEqual(refreshCookieOf(refresh), null);
+    const next = (await refresh.json()).data.refreshToken;
+    assert.ok(next && next !== refreshToken, 'rotated');
+
+    // Mobile mode never reads the browser cookie: a web page can't turn its cookie into a readable token
+    const web = await fetch(`${baseUrl}/login`, json({ email: 'staff@ticketledger.pk', password: 'Password@123' }));
+    assert.strictEqual((await web.json()).data.refreshToken, undefined, 'browsers never get the token in the body');
+    const viaCookie = await fetch(`${baseUrl}/refresh`, { method: 'POST', headers: { ...mobile, Cookie: refreshCookieOf(web) }, body: '{}' });
+    assert.strictEqual(viaCookie.status, 401);
+
+    const out = await fetch(`${baseUrl}/logout`, { method: 'POST', headers: mobile, body: JSON.stringify({ refreshToken: next }) });
+    assert.strictEqual(out.status, 204);
+    const after = await fetch(`${baseUrl}/refresh`, { method: 'POST', headers: mobile, body: JSON.stringify({ refreshToken: next }) });
+    assert.strictEqual(after.status, 401);
+  });
+
   // Clean up test users
   const emails = [testEmail, organizerEmail];
   await prisma.behaviorEvent.deleteMany({ where: { user: { email: { in: emails } } } });

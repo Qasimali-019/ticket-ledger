@@ -11,7 +11,8 @@ import {
   signAccessToken,
   issueRefreshToken,
   rotateRefreshToken,
-  readRefreshCookie,
+  readRefreshToken,
+  isMobileClient,
   revokeRefreshToken,
   revokeAllRefreshTokens,
   clearRefreshCookie,
@@ -187,10 +188,12 @@ export const buildAuthUser = async (userId) => {
 };
 
 // Issues an access token + rotating refresh cookie and returns the standard session payload
-const startSession = async (res, userId) => {
+// (the gate scanner mobile app gets the refresh token in the payload instead of a cookie: tokenService isMobileClient)
+const startSession = async (res, userId, req = null) => {
   const user = await buildAuthUser(userId);
-  await issueRefreshToken(res, user.id);
-  return { user, token: signAccessToken(user) };
+  const mobile = isMobileClient(req);
+  const refreshToken = await issueRefreshToken(res, user.id, { cookie: !mobile });
+  return { user, token: signAccessToken(user), ...(mobile ? { refreshToken } : {}) };
 };
 
 const trackLogin = (req, userId, method, email) => {
@@ -463,7 +466,7 @@ export const login = async (req, res) => {
     }
 
     trackLogin(req, user.id, 'PASSWORD', user.email);
-    const session = await startSession(res, user.id);
+    const session = await startSession(res, user.id, req);
     return res.status(200).json({ success: true, message: 'Logged in successfully.', data: session });
   } catch (error) {
     return handleError(res, error, 'Login');
@@ -488,7 +491,7 @@ export const refresh = async (req, res) => {
       return user ? suspendedResponse(res) : res.status(401).json({ success: false, message: 'Session expired.' });
     }
 
-    return res.status(200).json({ success: true, data: { user, token: signAccessToken(user) } });
+    return res.status(200).json({ success: true, data: { user, token: signAccessToken(user), ...(res.locals.refreshToken ? { refreshToken: res.locals.refreshToken } : {}) } });
   } catch (error) {
     return handleError(res, error, 'Refresh');
   }
@@ -499,7 +502,7 @@ export const refresh = async (req, res) => {
  */
 export const logout = async (req, res) => {
   try {
-    await revokeRefreshToken(readRefreshCookie(req));
+    await revokeRefreshToken(readRefreshToken(req));
     clearRefreshCookie(res);
     return res.status(204).end();
   } catch (error) {
