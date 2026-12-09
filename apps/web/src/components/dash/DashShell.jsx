@@ -223,7 +223,7 @@ const iconForPath = (pathname) => {
   return key ? PAGE_ICONS[key] : Brain; // the AI pages
 };
 
-/** Stadium heading for the dark admin pages: role badge, icon tile and green title, intro, tools on the right. */
+/** Stadium heading for the dark admin pages: icon tile and green title, intro, tools on the right. */
 export function DarkHero({ title, intro, aside, icon }) {
   const { pathname } = useLocation();
   // `icon={null}` leaves the icon tile out; otherwise the page's own icon

@@ -1,7 +1,5 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { activeOrg } from '../lib/permissions';
 import {
   ArrowRight,
   ArrowUp,
@@ -12,8 +10,8 @@ import {
   ChevronDown,
   Clock,
   CreditCard,
+  LayoutGrid,
   MapPin,
-  ShieldCheck,
   ShoppingBag,
   Star,
   Ticket,
@@ -348,7 +346,7 @@ export default function AdminOverview({ user, metrics, loading, orders, events, 
 
   return (
     <div className="tl-aov tl-aov-sec">
-      {tabs && <SectionTabs tabs={tabs} value="overview" onChange={openTab} />}
+      <SectionHead icon={LayoutGrid} title="Dashboard" tabs={tabs} value="overview" onChange={openTab} />
 
       <div className="tl-ts">
         <StatCard icon={Ticket} tone="green" label="Total tickets sold" value={show(m.ticketing?.totalTickets)} delta={kpis.tickets.delta} />
@@ -495,22 +493,7 @@ export function AovFooter() {
   );
 }
 
-/** The Super Admin role badge. */
-export function RoleBadge({ large = false }) {
-  const { user } = useAuth();
-  // The console's role: super admins, organizers (and their team members with studio access), or gate staff
-  const org = activeOrg(user);
-  const label = user?.role === 'SUPER_ADMIN'
-    ? 'Super Admin'
-    : user?.role === 'ORGANIZER' || org?.permissions?.includes('event.view') || org?.permissions?.includes('staff.view') ? 'Organizer' : 'Gate Staff';
-  return (
-    <span className={`tl-aov-role${large ? ' tl-aov-role--lg' : ''}`}>
-      <ShieldCheck className={large ? 'tl-aov-role-icon' : 'w-4 h-4'} aria-hidden="true" /> {label}
-    </span>
-  );
-}
-
-/** Stadium header of the admin console pages: role badge, white title, intro, and an optional right side. */
+/** Stadium header of the admin console pages: white title, intro, and an optional right side. */
 export function PageHero({ icon: Icon, title, intro, aside }) {
   // Same title as the dashboard sections: icon tile, first word white, the rest green (one word: all green)
   const text = typeof title === 'string' ? title : null;
@@ -519,7 +502,6 @@ export function PageHero({ icon: Icon, title, intro, aside }) {
     <header className="tl-apv-hero">
       <div className="tl-apv-hero-bg" aria-hidden="true" />
       <div className="tl-apv-hero-copy">
-        <RoleBadge />
         <h1 className="tl-aov-sectitle">
           {Icon && <span className="tl-aov-sectile" aria-hidden="true"><Icon /></span>}
           <span>{text == null ? <em>{title}</em> : rest.length ? <>{first} <em>{rest.join(' ')}</em></> : <em>{first}</em>}</span>
@@ -547,7 +529,7 @@ export function SectionTabs({ tabs, value, onChange, label = 'Dashboard sections
 }
 
 /**
- * Heading of an admin section (Users, Events, ...): role badge, icon tile and two-tone title, a short intro and
+ * Heading of an admin section (Users, Events, ...): icon tile and two-tone title, a short intro and
  * actions on the right, then pill tabs for every section of the dashboard.
  */
 export function SectionHead({ icon: Icon, title, intro, actions, tabs, value, onChange }) {
@@ -556,7 +538,6 @@ export function SectionHead({ icon: Icon, title, intro, actions, tabs, value, on
     <header className="tl-aov-sechead">
       <div className="tl-aov-sechead-row">
         <div className="tl-aov-sechead-copy">
-          <RoleBadge />
           <h1 className="tl-aov-sectitle">
             {Icon && <span className="tl-aov-sectile" aria-hidden="true"><Icon /></span>}
             <span>{rest.length ? <>{first} <em>{rest.join(' ')}</em></> : <em>{first}</em>}</span>
