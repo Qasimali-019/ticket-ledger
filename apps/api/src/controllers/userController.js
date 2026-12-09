@@ -10,7 +10,9 @@ import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.j
 const updateProfileSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').optional(),
   phone: z.string().optional(),
-  city: z.string().optional(),
+  // City name only: letters, spaces, . ' - (typed freely or picked from the suggestions)
+  city: z.string().trim().min(2, 'Enter your city').max(60, 'City must be 60 characters or fewer')
+    .regex(/^[A-Za-z][A-Za-z .'-]*$/, "City can only contain letters, spaces and . ' -").optional(),
   salutation: z.enum(['Mr', 'Ms', 'Mx', 'Mrs', 'Dr', 'Prof', '']).optional(),
   organisation: z.string().trim().max(120, 'Organisation must be 120 characters or fewer').optional(),
 });

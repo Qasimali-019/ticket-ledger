@@ -279,9 +279,6 @@ export default function AdminOverview({ user, metrics, loading, orders, events, 
   const m = metrics || {};
   const show = (v) => (loading && !metrics ? '…' : (v ?? 0).toLocaleString());
 
-  const [first, ...rest] = String(user?.name || 'Admin').trim().split(/\s+/);
-  // Accounts named after the role ("Super Admin", "Admin") show the role badge in place of a name
-  const roleOnlyName = !user?.name || /^(super[\s_-]*)?admin(istrator)?$/i.test(user.name.trim());
   const now = Date.now();
 
   const inWindow = (rows, dateOf, from, to) => rows.filter((r) => { const t = new Date(dateOf(r)).getTime(); return t > now - from * DAY && t <= now - to * DAY; });
@@ -351,24 +348,6 @@ export default function AdminOverview({ user, metrics, loading, orders, events, 
 
   return (
     <div className="tl-aov tl-aov-sec">
-      <header className="tl-aov-hero">
-        <div className="tl-aov-hero-copy">
-          <p className="tl-aov-hello">Welcome back,</p>
-          {roleOnlyName ? (
-            <h1 className="tl-aov-name tl-aov-name--badge"><RoleBadge large /></h1>
-          ) : (
-            <>
-              <h1 className="tl-aov-name">
-                {rest.length ? <>{first} <span>{rest.join(' ')}</span></> : <span>{first}</span>}
-              </h1>
-              <RoleBadge />
-            </>
-          )}
-          <p className="tl-aov-sub">Here's what's happening on TicketLedger today.</p>
-          <span className="tl-aov-rule" aria-hidden="true" />
-        </div>
-      </header>
-
       {tabs && <SectionTabs tabs={tabs} value="overview" onChange={openTab} />}
 
       <div className="tl-ts">

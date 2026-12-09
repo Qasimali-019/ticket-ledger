@@ -57,6 +57,8 @@ import {
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 const POLYGON_AMOY_CHAIN_ID = '0x13882'; // 80002 in hex
+// Suggestions for the profile city (any other city can be typed)
+const PROFILE_CITIES = ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan', 'Peshawar', 'Quetta', 'Sialkot', 'Gujranwala', 'Hyderabad', 'Bahawalpur', 'Sargodha', 'Abbottabad', 'Sukkur', 'Gwadar'];
 
 /** Uploaded files are served by the API; Cloudinary URLs are already absolute. */
 const mediaUrl = (url) => (!url ? null : /^https?:|^data:/.test(url) ? url : `${API_URL}${url}`);
@@ -836,19 +838,19 @@ export default function Profile() {
                     <label className="block font-bold text-slate-800">
                       City in Pakistan*
                     </label>
-                    <select
+                    {/* Type any city, or pick one from the list (city names only) */}
+                    <input
+                      type="text"
+                      list="tl-profile-cities"
                       value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
-                    >
-                      <option value="Lahore">Lahore (Gaddafi Stadium / Alhamra)</option>
-                      <option value="Karachi">Karachi (National Stadium / Arts Council)</option>
-                      <option value="Islamabad">Islamabad / Rawalpindi (Pindi Cricket Stadium)</option>
-                      <option value="Peshawar">Peshawar (Arbab Niaz Stadium)</option>
-                      <option value="Multan">Multan (Multan Cricket Stadium)</option>
-                      <option value="Faisalabad">Faisalabad (Iqbal Stadium)</option>
-                      <option value="Quetta">Quetta (Bugti Stadium)</option>
-                    </select>
+                      onChange={(e) => setCity(e.target.value.replace(/[^A-Za-z .'-]/g, '').slice(0, 60))}
+                      placeholder="Type or choose your city"
+                      autoComplete="address-level2"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
+                    />
+                    <datalist id="tl-profile-cities">
+                      {PROFILE_CITIES.map((c) => <option key={c} value={c} />)}
+                    </datalist>
                   </div>
 
                   {/* Save Details Button */}
