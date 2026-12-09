@@ -1,8 +1,9 @@
 # TicketLedger on the shared Dokploy VPS (Docker Swarm), as deployed on 2026-12-09 (public at https://ticketledger.tech).
 #
 # Dokploy: project "TicketLedger" -> service "ticketledger" (Compose, type Stack, provider Raw).
-# The text pasted in Dokploy's General tab is what runs; this file is the reviewed copy of it. Pushing this file
-# does NOT change the server: paste it into Dokploy and Deploy (see deploy/ticketledger/RELEASE.md).
+# The text pasted in Dokploy's General tab is what runs; this file is the reviewed copy of it (editing this file does
+# not change Dokploy's text). Images use the moving tag :deployment: every push to the `deployment` branch builds new
+# images on GitHub and calls Dokploy's deploy webhook, which pulls them (see deploy/ticketledger/RELEASE.md).
 #
 # One environment: database "ticketledger" (role ticketledger), buckets ticketledger-media / ticketledger-private,
 # DEPLOY_ENV=production. Settings live in the SERVICE's Environment tab (env.example lists the names).
@@ -45,7 +46,7 @@ services:
       update_config:  { order: stop-first }
 
   migrate:                               # one-off: never runs on deploy (see RELEASE.md, after a backup)
-    image: ghcr.io/qasimali-019/ticketledger-api:112ef3dbfff2
+    image: ghcr.io/qasimali-019/ticketledger-api:deployment
     env_file: [.env]
     environment: { NODE_ENV: production }
     command: ["npx", "prisma", "migrate", "deploy"]
@@ -58,7 +59,7 @@ services:
         limits: { cpus: "0.30", memory: 384M }
 
   api:
-    image: ghcr.io/qasimali-019/ticketledger-api:112ef3dbfff2
+    image: ghcr.io/qasimali-019/ticketledger-api:deployment
     env_file: [.env]
     environment:
       NODE_ENV: production
@@ -86,7 +87,7 @@ services:
       rollback_config: { order: stop-first }
 
   web:
-    image: ghcr.io/qasimali-019/ticketledger-web:112ef3dbfff2
+    image: ghcr.io/qasimali-019/ticketledger-web:deployment
     environment:
       TRUSTED_PROXY_CIDR: "10.0.1.0/24"  # dokploy-network subnet (Traefik 10.0.1.11), measured 2026-12-09
       NGINX_ENVSUBST_FILTER: "TRUSTED_PROXY_CIDR"

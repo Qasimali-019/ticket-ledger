@@ -1,6 +1,13 @@
 # Releasing a new TicketLedger version
 
-Pushing to the `deployment` branch changes **nothing** on the server. A release is five deliberate steps.
+**Normal case (automatic):** push to the `deployment` branch. GitHub builds the images (tags `<sha>` and
+`:deployment`) and calls Dokploy's deploy webhook for the TicketLedger stack only. Watch GitHub -> Actions and
+Dokploy -> TicketLedger -> ticketledger -> Deployments. Siratal is never involved.
+
+**Exception: the push adds a database migration** (new files under `apps/api/prisma/migrations`). Then the
+workflow builds the images but does NOT deploy; do it by hand with the steps below (backup first).
+
+The manual steps below are also the fallback when the webhook is not set up.
 Stack name: `ticket-ledeger-ticketledger-ahcz1g` (below: `TL`). Siratal is never touched.
 
 ## 1. Build the images (GitHub)

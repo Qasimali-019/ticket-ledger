@@ -1,34 +1,56 @@
-# Builds the TicketLedger images off the production server. Run by hand (Actions -> ticketledger-images).
-# Images go to the private GHCR package and are also kept as downloadable artifacts (for docker load on the VPS).
+# Builds the TicketLedger images on GitHub (never on the shared VPS) and, for pushes to `deployment`, asks Dokploy to
+# redeploy the TicketLedger stack. Siratal is never involved: only the TicketLedger compose webhook is called.
+#
+#   push to deployment  -> build api + web, tag <sha> and :deployment, push to GHCR, then call DOKPLOY_DEPLOY_WEBHOOK
+#                          (repository secret). If the push adds a database migration, NOTHING is deployed: migrations
+#                          stay a manual step after a backup (deploy/ticketledger/RELEASE.md).
+#   tag tl-<n>          -> build and push only (no deploy).
+#   Run workflow        -> build and push only (button offered once this file is also on the default branch).
+#
+# The web image keeps its homepage videos unless the repository variable VITE_MEDIA_BASE_URL is set.
 name: ticketledger-images
 on:
-  # From the deployment branch: git tag tl-<n> && git push origin tl-<n>  (builds both images). The web image takes
-  # its homepage videos from the media domain in the repository variable VITE_MEDIA_BASE_URL (Settings -> Variables);
-  # without that variable the videos stay inside the web image.
   push:
+    branches: [deployment]
     tags: ["tl-*"]
-  # Run-workflow button (only offered once this file is also on the default branch)
   workflow_dispatch:
     inputs:
       build:
         description: "api, web or both"
         default: both
       media_base_url:
-        description: "Empty = videos stay in the web image (preview); https://media.<domain> at step 7"
+        description: "Empty = videos stay in the web image"
         default: ""
 permissions: { contents: read, packages: write }
+concurrency:
+  group: ticketledger-deploy
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+
       - name: Tags (commit SHA; web gets -media when built for the R2 media domain)
         run: |
           echo "TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
           echo "WEB_TAG=${GITHUB_SHA::12}${{ (inputs.media_base_url || vars.VITE_MEDIA_BASE_URL) && '-media' || '' }}" >> "$GITHUB_ENV"
+
+      - name: Does this push add a database migration?
+        id: migrations
+        run: |
+          BEFORE="${{ github.event.before }}"
+          if [ "${{ github.ref }}" != "refs/heads/deployment" ]; then echo "added=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+            echo "added=unknown" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          NEW=$(git diff --name-only --diff-filter=A "$BEFORE" "$GITHUB_SHA" -- apps/api/prisma/migrations | grep -c 'migration.sql' || true)
+          echo "new migration files: $NEW"
+          if [ "$NEW" -gt 0 ]; then echo "added=yes" >> "$GITHUB_OUTPUT"; else echo "added=no" >> "$GITHUB_OUTPUT"; fi
 
       - name: API image
         if: inputs.build != 'web'
@@ -41,11 +63,14 @@ jobs:
           tags: ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,scope=api,mode=max
-      - name: Push and save the API image
+      - name: Push the API image
         if: inputs.build != 'web'
         run: |
           docker push ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }}
-          docker save ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }} | gzip > /tmp/ticketledger-api-${{ env.TAG }}.tar.gz
+          if [ "${{ github.ref }}" = "refs/heads/deployment" ]; then
+            docker tag ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }} ghcr.io/qasimali-019/ticketledger-api:deployment
+            docker push ghcr.io/qasimali-019/ticketledger-api:deployment
+          fi
 
       - name: Web image
         if: inputs.build != 'api'
@@ -63,15 +88,27 @@ jobs:
             VITE_MEDIA_BASE_URL=${{ inputs.media_base_url || vars.VITE_MEDIA_BASE_URL }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
-      - name: Push and save the web image
+      - name: Push the web image
         if: inputs.build != 'api'
         run: |
           docker push ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }}
-          docker save ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }} | gzip > /tmp/ticketledger-web-${{ env.WEB_TAG }}.tar.gz
+          if [ "${{ github.ref }}" = "refs/heads/deployment" ]; then
+            docker tag ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }} ghcr.io/qasimali-019/ticketledger-web:deployment
+            docker push ghcr.io/qasimali-019/ticketledger-web:deployment
+          fi
 
-      - name: Keep the images as artifacts (for docker load on the VPS)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ticketledger-images-${{ env.TAG }}
-          path: /tmp/ticketledger-*.tar.gz
-          retention-days: 7
+      - name: Deploy to Dokploy (TicketLedger stack only)
+        if: github.ref == 'refs/heads/deployment'
+        env:
+          HOOK: ${{ secrets.DOKPLOY_DEPLOY_WEBHOOK }}
+        run: |
+          if [ "${{ steps.migrations.outputs.added }}" != "no" ]; then
+            echo "::warning::Not deployed automatically: this push adds database migrations (or could not be compared). Images are built (tag ${TAG}). Follow deploy/ticketledger/RELEASE.md: backup, migrate, then deploy."
+            exit 0
+          fi
+          if [ -z "$HOOK" ]; then
+            echo "::warning::Not deployed: repository secret DOKPLOY_DEPLOY_WEBHOOK is not set. Images are built (tag ${TAG})."
+            exit 0
+          fi
+          curl -fsS -m 60 -X POST -H "Content-Type: application/json" -d '{}' "$HOOK" -o /dev/null -w "Dokploy answered HTTP %{http_code}\n"
+          echo "Deploy requested for ${TAG}. Watch the deployment in Dokploy -> TicketLedger -> ticketledger -> Deployments."
