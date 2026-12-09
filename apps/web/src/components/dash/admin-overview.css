@@ -2264,7 +2264,8 @@ a.tl-apv-btn { text-decoration: none; }
  * tables, tabs, inputs, dropdowns and date pickers are restyled. Only looks change.
  * ========================================================================================= */
 .tl-aov-page { position: relative; padding: 0 clamp(16px, 2vw, 28px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
-.tl-aov-page > .tl-aov { padding: 0; }
+.tl-aov-page > .tl-aov,
+.tl-aov-page > div:not([class]) > .tl-aov { padding: 0; } /* the admin overview sits in an unclassed wrapper */
 .tl-aov-page > * { min-width: 0; }
 
 .tl-dash.tl-aov-root {
