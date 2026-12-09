@@ -1,20 +1,23 @@
-# TicketLedger on the shared Dokploy VPS (Docker Swarm). Dokploy: Compose app, type "Stack".
-# Siratal is never referenced here. Nothing is published on the host: Traefik reaches `web` only after step 7.
-# Steps add services in order (3: postgres; 4: migrate + api; 5: web; 7: dokploy-network + domain).
+# TicketLedger on the shared Dokploy VPS (Docker Swarm), as deployed on 2026-12-09.
+#
+# Dokploy: project "TicketLedger" -> service "ticketledger" (Compose, type Stack, provider Raw).
+# The text pasted in Dokploy's General tab is what runs; this file is the reviewed copy of it. Pushing this file
+# does NOT change the server: paste it into Dokploy and Deploy (see deploy/ticketledger/RELEASE.md).
+#
+# One environment: database "ticketledger" (role ticketledger), buckets ticketledger-media / ticketledger-private,
+# DEPLOY_ENV=production. Settings live in the SERVICE's Environment tab (env.example lists the names).
+# Siratal is never referenced. Nothing is published on the host; Traefik reaches `web` only after the domain step.
 version: "3.8"
 
 x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "3" }
 
-# Same names whether the image came from GHCR (docker pull) or from docker save/load; Dokploy holds no registry login
-x-api-image: &api_image ghcr.io/qasimali-019/ticketledger-api:${TL_API_TAG}
-
 services:
   postgres:
-    image: postgres:16-alpine            # pin by digest at step 3
+    image: postgres:16-alpine
     environment:
-      POSTGRES_USER: tl_admin            # superuser: maintenance only, never used by the app
+      POSTGRES_USER: tl_admin            # superuser: maintenance and backups only, never used by the app
       POSTGRES_PASSWORD: ${TL_POSTGRES_ADMIN_PASSWORD}
       POSTGRES_DB: tl_admin
     command: >
@@ -40,26 +43,26 @@ services:
       restart_policy: { condition: any, delay: 10s }
       update_config:  { order: stop-first }
 
-  migrate:                               # one-off: never runs on deploy
-    image: *api_image
+  migrate:                               # one-off: never runs on deploy (see RELEASE.md, after a backup)
+    image: ghcr.io/qasimali-019/ticketledger-api:112ef3dbfff2
     env_file: [.env]
     environment: { NODE_ENV: production }
     command: ["npx", "prisma", "migrate", "deploy"]
     networks: [tl_private]
     logging: *logging
     deploy:
-      replicas: 0                        # started by hand only: docker service scale <stack>_migrate=1
+      replicas: 0                        # started by hand: docker service scale -d <stack>_migrate=1
       restart_policy: { condition: none }
       resources:
         limits: { cpus: "0.30", memory: 384M }
 
   api:
-    image: *api_image
-    env_file: [.env]                     # Dokploy Environment tab: secrets, DATABASE_URL, DEPLOY_ENV, R2_*
+    image: ghcr.io/qasimali-019/ticketledger-api:112ef3dbfff2
+    env_file: [.env]
     environment:
       NODE_ENV: production
       PORT: "5000"
-      TRUST_PROXY: "1"                   # nginx only; nginx resolves the client address
+      TRUST_PROXY: "1"                   # nginx only; nginx works out the client address
       STORAGE_DRIVER: r2
       NODE_OPTIONS: --max-old-space-size=448
       ML_SERVICE_URL: http://127.0.0.1:9 # phase 1: no ML service; refused instantly -> built-in rules
@@ -73,7 +76,7 @@ services:
       start_period: 60s
     logging: *logging
     deploy:
-      replicas: 1                        # 0 in the file until the first migration has run (steps 4 and 7)
+      replicas: 1                        # never more than 1 (in-memory seat locks, Socket.IO, timers, mint jobs)
       resources:
         limits:       { cpus: "0.60", memory: 768M }
         reservations: { cpus: "0.15", memory: 384M }
@@ -82,13 +85,11 @@ services:
       rollback_config: { order: stop-first }
 
   web:
-    image: ghcr.io/qasimali-019/ticketledger-web:${TL_WEB_TAG}
+    image: ghcr.io/qasimali-019/ticketledger-web:112ef3dbfff2
     environment:
-      TRUSTED_PROXY_CIDR: "10.0.1.0/24"  # dokploy-network subnet (measured 2026-12-09)
+      TRUSTED_PROXY_CIDR: "10.0.1.0/24"  # dokploy-network subnet (Traefik 10.0.1.11), measured 2026-12-09
       NGINX_ENVSUBST_FILTER: "TRUSTED_PROXY_CIDR"
-    networks:
-      - tl_private
-      # - dokploy-network                # STEP 7 ONLY, together with the Dokploy domain
+    networks: [tl_private]               # domain step: [tl_private, dokploy-network] + the network below
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
       interval: 30s
@@ -106,8 +107,8 @@ services:
 networks:
   tl_private:
     driver: overlay
-    attachable: true                     # only for the loopback preview bridge; only root on the host can attach
-  # dokploy-network:                     # STEP 7 ONLY
+    attachable: true                     # lets the loopback preview bridge (tl-preview) join; only root can attach
+  # dokploy-network:                     # domain step only
   #   external: true
 
 volumes:
