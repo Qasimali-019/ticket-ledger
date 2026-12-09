@@ -2,7 +2,9 @@
 # Images go to the private GHCR package and are also kept as downloadable artifacts (for docker load on the VPS).
 name: ticketledger-images
 on:
-  # From the deployment branch: git tag tl-<n> && git push origin tl-<n>  (builds both images, videos kept in the web image)
+  # From the deployment branch: git tag tl-<n> && git push origin tl-<n>  (builds both images). The web image takes
+  # its homepage videos from the media domain in the repository variable VITE_MEDIA_BASE_URL (Settings -> Variables);
+  # without that variable the videos stay inside the web image.
   push:
     tags: ["tl-*"]
   # Run-workflow button (only offered once this file is also on the default branch)
@@ -26,7 +28,7 @@ jobs:
       - name: Tags (commit SHA; web gets -media when built for the R2 media domain)
         run: |
           echo "TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
-          echo "WEB_TAG=${GITHUB_SHA::12}${{ inputs.media_base_url != '' && '-media' || '' }}" >> "$GITHUB_ENV"
+          echo "WEB_TAG=${GITHUB_SHA::12}${{ (inputs.media_base_url || vars.VITE_MEDIA_BASE_URL) && '-media' || '' }}" >> "$GITHUB_ENV"
 
       - name: API image
         if: inputs.build != 'web'
@@ -58,7 +60,7 @@ jobs:
             VITE_API_URL=same-origin
             VITE_STRIPE_PUBLISHABLE_KEY=${{ vars.VITE_STRIPE_PUBLISHABLE_KEY }}
             VITE_GOOGLE_MAPS_API_KEY=${{ vars.VITE_GOOGLE_MAPS_API_KEY }}
-            VITE_MEDIA_BASE_URL=${{ inputs.media_base_url }}
+            VITE_MEDIA_BASE_URL=${{ inputs.media_base_url || vars.VITE_MEDIA_BASE_URL }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
       - name: Push and save the web image
