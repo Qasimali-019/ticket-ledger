@@ -6,25 +6,12 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import {
-  Lock,
-  Mail,
-  ChevronDown,
-  ChevronUp,
-  UserRound,
-} from 'lucide-react';
+import { Lock, Mail } from 'lucide-react';
 import AuthShell, {
   Alert,
   Field,
   SubmitButton,
 } from '../components/auth/AuthShell';
-
-const DEMO_ACCOUNTS = [
-  { label: 'Customer', email: 'customer@ticketledger.pk' },
-  { label: 'Organizer', email: 'organizer@ticketledger.pk' },
-  { label: 'Gate Staff (Turnstile)', email: 'staff@ticketledger.pk' },
-  { label: 'Super Admin', email: 'admin@ticketledger.pk' },
-];
 
 export default function Login() {
   const navigate = useNavigate();
@@ -33,7 +20,6 @@ export default function Login() {
 
   const [email, setEmail] = useState(location.state?.email || '');
   const [password, setPassword] = useState('');
-  const [showExaminerPreset, setShowExaminerPreset] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -160,49 +146,6 @@ export default function Login() {
           <span>Sign in</span>
         </SubmitButton>
       </form>
-
-      <div className="tl-auth-or" aria-hidden="true"><span>OR</span></div>
-
-      {/* Demo accounts for the project examiners */}
-      <div className="tl-auth-demo is-boxed">
-        <button
-          type="button"
-          onClick={() => setShowExaminerPreset((previous) => !previous)}
-          aria-expanded={showExaminerPreset}
-          className="tl-auth-demo-toggle"
-        >
-          <span>
-            <UserRound className="w-5 h-5" aria-hidden="true" />
-            <span>FYP Examiner Demo Logins</span>
-          </span>
-
-          {showExaminerPreset ? (
-            <ChevronUp className="w-4 h-4" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="w-4 h-4" aria-hidden="true" />
-          )}
-        </button>
-
-        {showExaminerPreset && (
-          <div className="tl-auth-demo-grid">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                onClick={() => {
-                  setEmail(acc.email);
-                  setPassword('Password@123');
-                  setError('');
-                }}
-                className="tl-auth-demo-acc"
-              >
-                <strong>{acc.label}</strong>
-                <small>{acc.email}</small>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
     </AuthShell>
   );
 }
