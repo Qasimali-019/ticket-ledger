@@ -10,6 +10,8 @@ import { pruneSyncBatches } from './services/gateDiagnosticsService.js';
 import { retryRefunds } from './services/refundService.js';
 import nftService, { MINTABLE } from './services/nftService.js';
 import { notifyAdmins } from './services/notificationService.js';
+import { r2 } from './config/objectStorage.js';
+import { getPublicKey } from './services/qrPassService.js';
 import { assertSecrets } from './config/security.js';
 import { paymentStartupProblems } from './services/payments/config.js';
 import prisma from './config/prisma.js';
@@ -55,9 +57,49 @@ io.on('connection', (socket) => {
 });
 
 // Start Server
+const databaseName = () => {
+  try {
+    return new URL(process.env.DATABASE_URL).pathname.slice(1);
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * DEPLOY_ENV keeps staging and production apart: a production API never runs on a *staging* database or the
+ * *-test buckets, and a staging API never runs on anything else. Returns the problem, or null.
+ */
+export function deploymentProblem(env = process.env) {
+  if (env.STORAGE_DRIVER !== 'r2') return 'STORAGE_DRIVER=r2 is required in production';
+  const deployEnv = env.DEPLOY_ENV;
+  if (!['staging', 'production'].includes(deployEnv)) return 'DEPLOY_ENV must be "staging" or "production"';
+  let dbName = '';
+  try { dbName = new URL(env.DATABASE_URL).pathname.slice(1); } catch { /* reported below */ }
+  if (!dbName) return 'DATABASE_URL has no database name';
+  const isTest = (b) => /-test$/.test(b || '');
+  const buckets = [env.R2_PUBLIC_BUCKET, env.R2_PRIVATE_BUCKET];
+  if (deployEnv === 'production' && /staging/i.test(dbName)) return `a production API cannot use the "${dbName}" database`;
+  if (deployEnv === 'production' && buckets.some(isTest)) return 'a production API cannot use the test R2 buckets';
+  if (deployEnv === 'staging' && !/_staging$/.test(dbName)) return `a staging API must use a *_staging database, not "${dbName}"`;
+  if (deployEnv === 'staging' && !buckets.every(isTest)) return 'a staging API must use the *-test R2 buckets';
+  return null;
+}
+
 async function startServer() {
   // Unsafe secrets stop the server here, not on the first login or ticket
   assertSecrets();
+  // Production keeps uploads only in Cloudflare R2 (the stack has no upload volumes), signs gate passes with
+  // QR_SIGNING_PRIVATE_KEY, and never mixes staging with production: stop here instead of failing later
+  if (process.env.NODE_ENV === 'production') {
+    const problem = deploymentProblem();
+    if (problem) {
+      console.error(`❌ ${problem}.`);
+      process.exit(1);
+    }
+    r2();           // throws, naming any missing R2_* variable
+    getPublicKey(); // throws without QR_SIGNING_PRIVATE_KEY
+    console.log(`🧭 Deployment: ${process.env.DEPLOY_ENV}, database "${databaseName()}", buckets ${process.env.R2_PUBLIC_BUCKET} / ${process.env.R2_PRIVATE_BUCKET}`);
+  }
   // Payment configuration: a live/test mix-up, or live mode without everything it needs, stops the server
   const payments = paymentStartupProblems();
   if (payments.fatal.length) {

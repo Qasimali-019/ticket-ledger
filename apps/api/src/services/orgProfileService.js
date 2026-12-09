@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../config/prisma.js';
-import { uploadFile } from '../utils/storage.js';
+import { uploadFile, storeDocument, discardUploads, presentStored } from '../utils/storage.js';
 import { AccessError } from './orgAccess.js';
 import { orgAudit } from './orgService.js';
 import { notifyAdmins } from './notificationService.js';
@@ -125,7 +125,7 @@ export async function listDocuments(ctx, { archived = false } = {}) {
     where: { companyId: ctx.companyId, archivedAt: archived ? { not: null } : null },
     orderBy: [{ createdAt: 'desc' }],
   });
-  return withUploaders(docs);
+  return withUploaders(await Promise.all(docs.map(async (d) => ({ ...d, url: await presentStored(d.url) }))));
 }
 
 export async function uploadDocuments(req, ctx, files, { type = 'OTHER', title, expiresAt, notes }) {
@@ -134,7 +134,13 @@ export async function uploadDocuments(req, ctx, files, { type = 'OTHER', title, 
   const active = await prisma.companyDocument.count({ where: { companyId: ctx.companyId, archivedAt: null } });
   if (active + files.length > MAX_ACTIVE_DOCUMENTS) throw new AccessError(409, `An organization can keep up to ${MAX_ACTIVE_DOCUMENTS} active documents. Archive some first.`);
   const uploaded = [];
-  for (const file of files) uploaded.push({ file, url: (await uploadFile(file, 'company_docs')).url });
+  try {
+    // Company documents are private: with R2 this stores `r2p:` keys, never public URLs
+    for (const file of files) uploaded.push({ file, url: await storeDocument(file, 'company_docs') });
+  } catch (error) {
+    await discardUploads(uploaded.map((u) => u.url));
+    throw error;
+  }
   const created = await prisma.$transaction(async (tx) => {
     const rows = [];
     for (const [i, { file, url }] of uploaded.entries()) {

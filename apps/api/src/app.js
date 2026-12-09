@@ -38,6 +38,11 @@ dotenv.config();
 
 const app = express();
 
+// Behind the production proxy chain only nginx is trusted (TRUST_PROXY=1): nginx works out the client address
+// itself and sends one X-Forwarded-For value. Off unless TRUST_PROXY is set; a hop count, never `true` (spoofable).
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy) app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+
 // Middlewares
 app.use(cors({
   origin: corsOrigin,

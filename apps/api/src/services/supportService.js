@@ -96,7 +96,7 @@ export async function openAttachment(id, { exp, sig }) {
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) throw new SupportError(403, 'This link is not valid.');
   const a = await prisma.supportAttachment.findUnique({ where: { id } });
   if (!a) throw new SupportError(404, 'File not found.');
-  let access = privateFileAccess(a.storageKey);
+  let access = await privateFileAccess(a.storageKey, { fileName: a.fileName });
   // Files from before private storage: read from the (now closed) public folder
   if (!access && a.url?.startsWith('/uploads/support/')) {
     const base = path.resolve('uploads', 'support');

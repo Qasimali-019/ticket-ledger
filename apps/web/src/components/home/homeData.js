@@ -4,11 +4,16 @@
 const unsplash = (id, w, h) =>
   `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}${h ? `&h=${h}` : ''}&q=70`;
 
+// Site videos come from the media domain in production (VITE_MEDIA_BASE_URL: a public URL, no secret);
+// unset = this site's own /public folder (development and the preview build)
+const MEDIA_BASE = String(import.meta.env.VITE_MEDIA_BASE_URL || '').replace(/\/$/, '');
+const SITE_MEDIA = MEDIA_BASE ? `${MEDIA_BASE}/site` : '';
+
 // Hero background film: 1080p H.264 encoded from "public/web visuals/ticket ledger.mp4" (index at the
 // front so it starts streaming at once); the photo below is its poster while it loads
-export const HERO_VIDEO = encodeURI('/web visuals/ticketledger-hero.mp4');
+export const HERO_VIDEO = SITE_MEDIA + encodeURI('/web visuals/ticketledger-hero.mp4');
 // Phones: 9:16 centre crop of the same film at its native 608×1080 (no upscaling)
-export const HERO_VIDEO_MOBILE = encodeURI('/web visuals/ticketledger-hero-mobile.mp4');
+export const HERO_VIDEO_MOBILE = SITE_MEDIA + encodeURI('/web visuals/ticketledger-hero-mobile.mp4');
 
 export const HERO_IMAGE = {
   src: unsplash('1540747913346-19e32dc3e97e', 1920),
@@ -32,7 +37,7 @@ export const COLLAGE_IMAGES = [
 
 // Clips that play over the collage tiles on hover (tap on phones), in COLLAGE_IMAGES order:
 // top row (3), left, right, bottom row (3). `crop` zooms past letterbox bars baked into a clip.
-const clip = (name, crop = 1) => ({ src: `/web visuals/${encodeURIComponent(name)}.mp4`, crop });
+const clip = (name, crop = 1) => ({ src: `${SITE_MEDIA}/web visuals/${encodeURIComponent(name)}.mp4`, crop });
 const INCLUSION_ROCKS = 'LAHORE, THIS WEEKEND. ❤️The final stop of Inclusion Rocks is here.Catch two generations of music';
 export const COLLAGE_VIDEOS = [
   clip('Video Project 6'),

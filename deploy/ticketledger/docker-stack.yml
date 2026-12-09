@@ -1,0 +1,114 @@
+# TicketLedger on the shared Dokploy VPS (Docker Swarm). Dokploy: Compose app, type "Stack".
+# Siratal is never referenced here. Nothing is published on the host: Traefik reaches `web` only after step 7.
+# Steps add services in order (3: postgres; 4: migrate + api; 5: web; 7: dokploy-network + domain).
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+# Same names whether the image came from GHCR (docker pull) or from docker save/load; Dokploy holds no registry login
+x-api-image: &api_image ghcr.io/qasimali-019/ticketledger-api:${TL_API_TAG}
+
+services:
+  postgres:
+    image: postgres:16-alpine            # pin by digest at step 3
+    environment:
+      POSTGRES_USER: tl_admin            # superuser: maintenance only, never used by the app
+      POSTGRES_PASSWORD: ${TL_POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: tl_admin
+    command: >
+      postgres
+      -c shared_buffers=192MB -c effective_cache_size=384MB
+      -c work_mem=4MB -c maintenance_work_mem=64MB
+      -c max_connections=30 -c max_parallel_workers_per_gather=0
+      -c max_worker_processes=4 -c wal_buffers=8MB
+      -c checkpoint_completion_target=0.9 -c log_min_duration_statement=1000
+    volumes: [tl_pgdata:/var/lib/postgresql/data]
+    networks: [tl_private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tl_admin -d tl_admin"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+    deploy:
+      replicas: 1
+      resources:
+        limits:       { cpus: "0.40", memory: 768M }
+        reservations: { cpus: "0.10", memory: 384M }
+      restart_policy: { condition: any, delay: 10s }
+      update_config:  { order: stop-first }
+
+  migrate:                               # one-off: never runs on deploy
+    image: *api_image
+    env_file: [.env]
+    environment: { NODE_ENV: production }
+    command: ["npx", "prisma", "migrate", "deploy"]
+    networks: [tl_private]
+    logging: *logging
+    deploy:
+      replicas: 0                        # started by hand only: docker service scale <stack>_migrate=1
+      restart_policy: { condition: none }
+      resources:
+        limits: { cpus: "0.30", memory: 384M }
+
+  api:
+    image: *api_image
+    env_file: [.env]                     # Dokploy Environment tab: secrets, DATABASE_URL, DEPLOY_ENV, R2_*
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      TRUST_PROXY: "1"                   # nginx only; nginx resolves the client address
+      STORAGE_DRIVER: r2
+      NODE_OPTIONS: --max-old-space-size=448
+      ML_SERVICE_URL: http://127.0.0.1:9 # phase 1: no ML service; refused instantly -> built-in rules
+      ML_SHADOW_ENABLED: "false"
+    networks: [tl_private]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging: *logging
+    deploy:
+      replicas: 1                        # 0 in the file until the first migration has run (steps 4 and 7)
+      resources:
+        limits:       { cpus: "0.60", memory: 768M }
+        reservations: { cpus: "0.15", memory: 384M }
+      restart_policy: { condition: on-failure, delay: 15s, max_attempts: 10, window: 120s }
+      update_config:   { order: stop-first, failure_action: rollback, monitor: 60s }
+      rollback_config: { order: stop-first }
+
+  web:
+    image: ghcr.io/qasimali-019/ticketledger-web:${TL_WEB_TAG}
+    environment:
+      TRUSTED_PROXY_CIDR: "10.0.1.0/24"  # dokploy-network subnet (measured 2026-12-09)
+      NGINX_ENVSUBST_FILTER: "TRUSTED_PROXY_CIDR"
+    networks:
+      - tl_private
+      # - dokploy-network                # STEP 7 ONLY, together with the Dokploy domain
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+    deploy:
+      replicas: 1
+      resources:
+        limits:       { cpus: "0.10", memory: 64M }
+        reservations: { cpus: "0.02", memory: 32M }
+      restart_policy: { condition: on-failure, delay: 10s, max_attempts: 10, window: 120s }
+      update_config:   { order: start-first, failure_action: rollback }
+
+networks:
+  tl_private:
+    driver: overlay
+    attachable: true                     # only for the loopback preview bridge; only root on the host can attach
+  # dokploy-network:                     # STEP 7 ONLY
+  #   external: true
+
+volumes:
+  tl_pgdata:                             # never removed without the owner's explicit approval

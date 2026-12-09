@@ -1,6 +1,6 @@
 import { HERO_VIDEO_SPECS, RATIO_TOLERANCE } from '../config/eventMedia.js';
 import { MediaValidationError } from './eventMediaService.js';
-import { uploadFile } from '../utils/storage.js';
+import { uploadFile, discardUploads } from '../utils/storage.js';
 
 const MB = 1024 * 1024;
 
@@ -92,8 +92,13 @@ export async function uploadHeroVideos({ desktop, mobile }) {
   const entries = [['desktop', desktop], ['mobile', mobile]].filter(([, file]) => file);
   const checked = entries.map(([kind, file]) => ({ kind, file, info: validateHeroVideo(file, kind) }));
   const urls = {};
-  for (const { kind, file, info } of checked) {
-    urls[kind] = (await uploadFile(file, 'event_media', { extension: info.ext })).url;
+  try {
+    for (const { kind, file, info } of checked) {
+      urls[kind] = (await uploadFile(file, 'event_media', { extension: info.ext })).url;
+    }
+  } catch (error) {
+    await discardUploads(Object.values(urls));
+    throw error;
   }
   return urls;
 }

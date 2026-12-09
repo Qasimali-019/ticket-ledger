@@ -2,6 +2,14 @@ import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { r2Enabled, putObject, newKey, publicUrlFor, publicKeyOf, presignGet, deleteKeys } from '../config/objectStorage.js';
+import { inspectImage } from './imageInspect.js';
+
+const PUBLIC_CACHE = 'public, max-age=31536000, immutable';
+const VIDEO_TYPES = { '.mp4': 'video/mp4', '.webm': 'video/webm' };
+const PRIVATE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
+const bytesOf = (file) => file.buffer ?? fs.readFileSync(file.path);
+const badUpload = (message) => Object.assign(new Error(message), { status: 400 });
 
 // Configure Cloudinary if credentials are provided in .env
 const isCloudinaryConfigured = 
@@ -32,6 +40,19 @@ if (isCloudinaryConfigured) {
 export const uploadFile = async (file, folder = 'company_docs', options = {}) => {
   if (!file) {
     throw new Error('No file provided for upload.');
+  }
+
+  // 0. Cloudflare R2 (production). Images are typed by their real bytes; videos were checked by the caller
+  //    (promoVideoService). Any other type is refused. No local fallback: production has no upload volume.
+  if (r2Enabled()) {
+    const body = bytesOf(file);
+    const ext = (options.extension || path.extname(file.originalname || '')).toLowerCase();
+    const image = VIDEO_TYPES[ext] ? null : inspectImage(body);
+    const contentType = VIDEO_TYPES[ext] || image?.mime;
+    if (!contentType) throw badUpload('Only JPEG, PNG or WebP images and MP4 or WebM videos can be stored.');
+    const key = newKey(folder, image ? image.ext : ext);
+    await putObject(process.env.R2_PUBLIC_BUCKET, key, body, contentType, PUBLIC_CACHE);
+    return { url: publicUrlFor(key), publicId: key, provider: 'r2' };
   }
 
   // 1. If Cloudinary is actively configured with valid keys, upload to Cloudinary
@@ -99,6 +120,13 @@ export const uploadFile = async (file, folder = 'company_docs', options = {}) =>
  */
 export const uploadPrivateFile = async (file, folder = 'private') => {
   if (!file?.buffer && !file?.path) throw new Error('No file provided for upload.');
+  if (r2Enabled()) {
+    const ext = (path.extname(file.originalname || '') || '').toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 8);
+    const key = newKey(folder, ext);
+    const contentType = PRIVATE_TYPES.has(file.mimetype) ? file.mimetype : 'application/octet-stream';
+    await putObject(process.env.R2_PRIVATE_BUCKET, key, bytesOf(file), contentType, 'private, no-store');
+    return { key: `r2p:${key}`, provider: 'r2' };
+  }
   if (isCloudinaryConfigured) {
     try {
       const result = await new Promise((resolve, reject) => {
@@ -122,8 +150,9 @@ export const uploadPrivateFile = async (file, folder = 'private') => {
 };
 
 /** Where to read a private file: { path } (local) or { url } (signed, valid 5 minutes). Null when unknown. */
-export const privateFileAccess = (key) => {
+export const privateFileAccess = async (key, { fileName } = {}) => {
   if (!key) return null;
+  if (key.startsWith('r2p:') && r2Enabled()) return { url: await presignGet(key.slice(4), { seconds: 300, fileName }) };
   if (key.startsWith('local:')) {
     const rel = key.slice(6);
     const base = path.resolve('private_uploads');
@@ -138,3 +167,36 @@ export const privateFileAccess = (key) => {
   }
   return null;
 };
+
+/**
+ * Sensitive documents (company verification: NTN, FBR, CNIC scans), checked by their bytes: PDF, JPEG, PNG or WebP.
+ * With R2 they go to the private bucket and the stored value is `r2p:<key>`; responses turn it into a short link
+ * (presentStored). Without R2 (development) the previous behaviour stays.
+ */
+export async function storeDocument(file, folder) {
+  const body = bytesOf(file);
+  const isPdf = body.subarray(0, 5).toString('latin1') === '%PDF-';
+  const image = isPdf ? null : inspectImage(body);
+  if (!isPdf && !image) throw badUpload('Upload a PDF, JPG, PNG or WebP file.');
+  if (!r2Enabled()) return (await uploadFile(file, folder)).url;
+  const key = newKey(folder, isPdf ? '.pdf' : image.ext);
+  await putObject(process.env.R2_PRIVATE_BUCKET, key, body, isPdf ? 'application/pdf' : image.mime, 'private, no-store');
+  return `r2p:${key}`;
+}
+
+/** For API responses: a stored private key becomes a short-lived link; URLs and old local paths pass through. */
+export const presentStored = async (value, seconds = 900) =>
+  (typeof value === 'string' && value.startsWith('r2p:') && r2Enabled() ? presignGet(value.slice(4), { seconds }) : value);
+
+/** A company row for a response, with its verification documents as 15-minute links. */
+export const withDocumentLinks = async (c) => (c && Array.isArray(c.documentUrls)
+  ? { ...c, documentUrl: await presentStored(c.documentUrl), documentUrls: await Promise.all(c.documentUrls.map((v) => presentStored(v))) }
+  : c);
+
+/** Removes what a failed request already uploaded (public URLs and r2p: keys). Best effort; the sweep catches the rest. */
+export async function discardUploads(refs) {
+  if (!r2Enabled()) return;
+  const list = refs.filter((r) => typeof r === 'string' && r);
+  await deleteKeys(process.env.R2_PUBLIC_BUCKET, list.map(publicKeyOf));
+  await deleteKeys(process.env.R2_PRIVATE_BUCKET, list.filter((r) => r.startsWith('r2p:')).map((r) => r.slice(4)));
+}

@@ -1,0 +1,75 @@
+# Builds the TicketLedger images off the production server. Run by hand (Actions -> ticketledger-images).
+# Images go to the private GHCR package and are also kept as downloadable artifacts (for docker load on the VPS).
+name: ticketledger-images
+on:
+  # From the deployment branch: git tag tl-<n> && git push origin tl-<n>  (builds both images, videos kept in the web image)
+  push:
+    tags: ["tl-*"]
+  # Run-workflow button (only offered once this file is also on the default branch)
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "api, web or both"
+        default: both
+      media_base_url:
+        description: "Empty = videos stay in the web image (preview); https://media.<domain> at step 7"
+        default: ""
+permissions: { contents: read, packages: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Tags (commit SHA; web gets -media when built for the R2 media domain)
+        run: |
+          echo "TAG=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "WEB_TAG=${GITHUB_SHA::12}${{ inputs.media_base_url != '' && '-media' || '' }}" >> "$GITHUB_ENV"
+
+      - name: API image
+        if: inputs.build != 'web'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Push and save the API image
+        if: inputs.build != 'web'
+        run: |
+          docker push ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }}
+          docker save ghcr.io/qasimali-019/ticketledger-api:${{ env.TAG }} | gzip > /tmp/ticketledger-api-${{ env.TAG }}.tar.gz
+
+      - name: Web image
+        if: inputs.build != 'api'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }}
+          build-args: |
+            VITE_API_URL=same-origin
+            VITE_STRIPE_PUBLISHABLE_KEY=${{ vars.VITE_STRIPE_PUBLISHABLE_KEY }}
+            VITE_GOOGLE_MAPS_API_KEY=${{ vars.VITE_GOOGLE_MAPS_API_KEY }}
+            VITE_MEDIA_BASE_URL=${{ inputs.media_base_url }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+      - name: Push and save the web image
+        if: inputs.build != 'api'
+        run: |
+          docker push ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }}
+          docker save ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }} | gzip > /tmp/ticketledger-web-${{ env.WEB_TAG }}.tar.gz
+
+      - name: Keep the images as artifacts (for docker load on the VPS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ticketledger-images-${{ env.TAG }}
+          path: /tmp/ticketledger-*.tar.gz
+          retention-days: 7

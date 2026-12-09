@@ -34,7 +34,9 @@ PY=${ML_PYTHON:-"$ROOT/apps/ml-service/.venv/Scripts/python.exe"}
 OUT="${TMPDIR:-${TEMP:-/tmp}}/server_suites_$LABEL"
 rm -rf "$OUT"; mkdir -p "$OUT"
 cd "$HERE"
-url=$(grep '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"'); U="${url%/*}"
+# TEST_PG_BASE (e.g. postgresql://postgres@localhost:5434) runs the copy on another PostgreSQL server, such as a
+# throwaway cluster on another drive; default: the server in apps/api/.env
+url=$(grep '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"'); U="${TEST_PG_BASE:-${url%/*}}"
 DB="ticketledger_${LABEL}_verify"
 case "$DB" in *_verify) ;; *) echo "refusing: database name must end in _verify"; exit 2 ;; esac
 for port in $API_PORT 8000; do

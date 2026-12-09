@@ -1,6 +1,6 @@
 import { EVENT_IMAGE_SPECS, MAX_DIMENSION, MAX_PIXELS, RATIO_TOLERANCE } from '../config/eventMedia.js';
 import { inspectImage } from '../utils/imageInspect.js';
-import { uploadFile } from '../utils/storage.js';
+import { uploadFile, discardUploads } from '../utils/storage.js';
 
 export class MediaValidationError extends Error {
   constructor(message) {
@@ -45,9 +45,14 @@ export function validateEventImage(file, kind) {
 export async function uploadEventImages(entries) {
   const checked = entries.map(({ file, kind }) => ({ file, kind, info: validateEventImage(file, kind) }));
   const results = [];
-  for (const { file, info } of checked) {
-    const res = await uploadFile(file, 'event_media', { extension: info.ext });
-    results.push(res.url);
+  try {
+    for (const { file, info } of checked) {
+      const res = await uploadFile(file, 'event_media', { extension: info.ext });
+      results.push(res.url);
+    }
+  } catch (error) {
+    await discardUploads(results); // a failure part-way leaves nothing behind
+    throw error;
   }
   return results;
 }

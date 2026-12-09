@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import prisma from '../config/prisma.js';
 import { requireApprovedCompany } from '../middlewares/auth.js';
-import { uploadFile } from '../utils/storage.js';
+import { storeDocument, discardUploads, withDocumentLinks } from '../utils/storage.js';
 import { notifyAdmins } from '../services/notificationService.js';
 import { assertConfirmed, recordAdminAction } from '../services/adminActions.js';
 import { getSetting } from '../services/systemConfig.js';
@@ -69,7 +69,13 @@ export const registerCompany = async (req, res) => {
     let documentUrls;
     if (files.length) {
       documentUrls = [];
-      for (const file of files) documentUrls.push((await uploadFile(file, 'company_docs')).url);
+      try {
+        // Verification documents are private: with R2 this stores `r2p:` keys, never public URLs
+        for (const file of files) documentUrls.push(await storeDocument(file, 'company_docs'));
+      } catch (error) {
+        await discardUploads(documentUrls);
+        throw error;
+      }
     } else if (existingCompany) {
       documentUrls = existingCompany.documentUrls?.length ? existingCompany.documentUrls : [existingCompany.documentUrl].filter(Boolean);
     } else if (validated.documentUrl) {
@@ -212,6 +218,7 @@ export const getMyCompany = async (req, res) => {
       const { ntnCnic, documentUrl, documentUrls, rejectionReason, ...rest } = company;
       company = rest;
     }
+    company = await withDocumentLinks(company);
 
     return res.status(200).json({
       success: true,
@@ -270,7 +277,7 @@ export const getAllCompanies = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        companies,
+        companies: await Promise.all(companies.map(withDocumentLinks)),
         counts,
       },
     });
