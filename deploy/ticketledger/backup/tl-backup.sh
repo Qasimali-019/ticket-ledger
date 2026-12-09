@@ -1,32 +1,35 @@
 #!/usr/bin/env bash
-# TicketLedger backup: pg_dump -> age (only the PUBLIC key is on the server) -> R2 bucket ticketledger-backups.
+# TicketLedger nightly backup: pg_dump -> age (only the PUBLIC key is on this server) -> Google Drive.
 # Touches only the TicketLedger Postgres container; Siratal is never involved.
 #
-# Install (owner's approval): /root/tl-backup/{tl-backup.sh, backup.pub, rclone.env}, chmod 700 the folder,
-# chmod 600 rclone.env. Requires: apt package `age`; the rclone container image (pinned below).
-# Usage: tl-backup.sh <database>        e.g. tl-backup.sh ticketledger_staging
+# Install: /root/tl-backup/{tl-backup.sh, tl-restore-test.sh, backup.pub}, the rclone remote
+# "gdrive" (scope drive.file: rclone sees only the files it created), packages `age` and `rclone`.
+# Run: TL_STACK=<stack name> /root/tl-backup/tl-backup.sh
 set -euo pipefail
 umask 077
 STACK="${TL_STACK:?set TL_STACK to the stack name (docker stack ls)}"
-DB="${1:?database name}"
+DB=ticketledger
 OUT=/root/tl-backups
-RCLONE_IMAGE="rclone/rclone:1.68.2"     # pin; update deliberately
+REMOTE="gdrive:TicketLedger-backups"
+KEEP_DAYS=30
 TS=$(date -u +%Y%m%dT%H%MZ)
 
-case "$DB" in ticketledger_staging|ticketledger_prod) ;; *) echo "refusing: unknown database $DB" >&2; exit 2 ;; esac
 C=$(docker ps -q -f "name=${STACK}_postgres" | head -n1)
-[ -n "$C" ] || { echo "TicketLedger postgres is not running" >&2; exit 1; }
+[ -n "$C" ] || { echo "$(date -u +%FT%TZ) FAIL TicketLedger postgres is not running" >&2; exit 1; }
 
 mkdir -p "$OUT"
 F="$OUT/tl-${DB}-${TS}.dump.age"
 docker exec "$C" pg_dump -U tl_admin -d "$DB" -Fc | age -R /root/tl-backup/backup.pub > "$F.part"
-[ -s "$F.part" ] || { rm -f "$F.part"; echo "empty backup" >&2; exit 1; }
+[ -s "$F.part" ] || { rm -f "$F.part"; echo "$(date -u +%FT%TZ) FAIL empty backup" >&2; exit 1; }
 mv "$F.part" "$F"
-sha256sum "$F" > "$F.sha256"
 
-docker run --rm --env-file /root/tl-backup/rclone.env -v "$OUT":/data:ro "$RCLONE_IMAGE" \
-  copy /data "r2:ticketledger-backups/postgres/${DB}" --include "tl-${DB}-${TS}.*"
+rclone copy "$F" "$REMOTE" --retries 3
+# Proof the upload is there with the same size, otherwise fail loudly
+REMOTE_SIZE=$(rclone size "$REMOTE/$(basename "$F")" --json | sed -E 's/.*"bytes":([0-9]+).*/\1/')
+LOCAL_SIZE=$(stat -c %s "$F")
+[ "$REMOTE_SIZE" = "$LOCAL_SIZE" ] || { echo "$(date -u +%FT%TZ) FAIL upload size $REMOTE_SIZE != $LOCAL_SIZE" >&2; exit 1; }
 
-# Local copies are a convenience only: R2 and the owner's PC hold the real backups
-find "$OUT" -name "tl-${DB}-*.dump.age*" -mtime +7 -delete
-echo "OK $F $(stat -c %s "$F") bytes, uploaded to r2:ticketledger-backups/postgres/${DB}"
+# Retention: 30 days on Drive, 7 days of local copies (Drive is the real backup)
+rclone delete "$REMOTE" --min-age "${KEEP_DAYS}d" --include "tl-${DB}-*.dump.age"
+find "$OUT" -name "tl-${DB}-*.dump.age" -mtime +7 -delete
+echo "$(date -u +%FT%TZ) OK $(basename "$F") ${LOCAL_SIZE} bytes -> $REMOTE"

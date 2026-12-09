@@ -64,3 +64,5 @@
 
 # Step 6: the v0 model artifacts are binary (exact bytes = registry fingerprints); never convert line endings
 apps/ml-service/models/v0/*.joblib binary
+# Shell scripts run on Linux servers: always LF
+*.sh text eol=lf
