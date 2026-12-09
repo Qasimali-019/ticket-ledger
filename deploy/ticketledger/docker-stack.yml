@@ -1,4 +1,4 @@
-# TicketLedger on the shared Dokploy VPS (Docker Swarm), as deployed on 2026-12-09.
+# TicketLedger on the shared Dokploy VPS (Docker Swarm), as deployed on 2026-12-09 (public at https://ticketledger.tech).
 #
 # Dokploy: project "TicketLedger" -> service "ticketledger" (Compose, type Stack, provider Raw).
 # The text pasted in Dokploy's General tab is what runs; this file is the reviewed copy of it. Pushing this file
@@ -6,7 +6,8 @@
 #
 # One environment: database "ticketledger" (role ticketledger), buckets ticketledger-media / ticketledger-private,
 # DEPLOY_ENV=production. Settings live in the SERVICE's Environment tab (env.example lists the names).
-# Siratal is never referenced. Nothing is published on the host; Traefik reaches `web` only after the domain step.
+# Siratal is never referenced. Nothing is published on the host: only `web` joins dokploy-network, and Traefik
+# routes ticketledger.tech / www to it through the labels below (Let's Encrypt, HTTP -> HTTPS like Siratal).
 version: "3.8"
 
 x-logging: &logging
@@ -89,7 +90,7 @@ services:
     environment:
       TRUSTED_PROXY_CIDR: "10.0.1.0/24"  # dokploy-network subnet (Traefik 10.0.1.11), measured 2026-12-09
       NGINX_ENVSUBST_FILTER: "TRUSTED_PROXY_CIDR"
-    networks: [tl_private]               # domain step: [tl_private, dokploy-network] + the network below
+    networks: [tl_private, dokploy-network]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
       interval: 30s
@@ -98,6 +99,18 @@ services:
     logging: *logging
     deploy:
       replicas: 1
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=dokploy-network
+        - traefik.http.services.ticketledger-web.loadbalancer.server.port=80
+        - traefik.http.routers.ticketledger-web.rule=Host(`ticketledger.tech`) || Host(`www.ticketledger.tech`)
+        - traefik.http.routers.ticketledger-web.entrypoints=web
+        - traefik.http.routers.ticketledger-web.middlewares=redirect-to-https@file
+        - traefik.http.routers.ticketledger-web.service=ticketledger-web
+        - traefik.http.routers.ticketledger-web-secure.rule=Host(`ticketledger.tech`) || Host(`www.ticketledger.tech`)
+        - traefik.http.routers.ticketledger-web-secure.entrypoints=websecure
+        - traefik.http.routers.ticketledger-web-secure.tls.certresolver=letsencrypt
+        - traefik.http.routers.ticketledger-web-secure.service=ticketledger-web
       resources:
         limits:       { cpus: "0.10", memory: 64M }
         reservations: { cpus: "0.02", memory: 32M }
@@ -108,8 +121,8 @@ networks:
   tl_private:
     driver: overlay
     attachable: true                     # lets the loopback preview bridge (tl-preview) join; only root can attach
-  # dokploy-network:                     # domain step only
-  #   external: true
+  dokploy-network:
+    external: true
 
 volumes:
   tl_pgdata:                             # never removed without the owner's explicit approval
