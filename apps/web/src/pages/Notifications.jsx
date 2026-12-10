@@ -185,7 +185,6 @@ export default function Notifications() {
 
   return (
     <BasicShell
-      theme="dark"
       eyebrow="Your account"
       title="Notifications"
       intro={loading ? 'Loading your notification feed…' : `${unreadCount} unread of ${allTotal}. Delivered in-app, by email, by push and in real time.`}

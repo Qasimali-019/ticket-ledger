@@ -1,14 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorHostContext } from '../error/errorHost';
-import { Link, NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, ChevronDown, TrendingDown, TrendingUp } from 'lucide-react';
+import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, TrendingDown, TrendingUp } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getEventVisual } from '../../utils/eventMedia';
 import api from '../../utils/api';
 import { activeOrg, can, ORG_PAGE_PERMISSIONS } from '../../lib/permissions';
 import markUrl from '../../assets/ticketledger-mark.svg';
 import HomeHeader from '../home/HomeHeader';
-import SiteFooter from '../home/SiteFooter';
 import '../home/home.css';
 import '../events/events.css';
 import './dash.css';
@@ -125,49 +124,6 @@ export function consoleFor(user) {
 // Neutral addresses of the shared insight pages, highlighted as the admin or organizer menu item
 const aliasesFor = (role) => ({ '/demand-forecast': insightPath(role, 'demand'), '/analytics/intent': insightPath(role, 'intent') });
 
-/**
- * A nav entry that opens a small menu of links (the AI pages). Active when the current page is one of its links.
- * Closes on a link click, Escape, a click outside or a page change; the menu is a plain list of links.
- */
-function NavGroup({ group, current }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  const links = group.children.filter((c) => c.to);
-  const active = links.find((c) => current.startsWith(c.to));
-  useEffect(() => { setOpen(false); }, [current]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); ref.current?.querySelector('button')?.focus(); } };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [open]);
-  const id = `tl-nav-menu-${group.key}`;
-  return (
-    <span ref={ref} className={`tl-dash-nav-link tl-dash-nav-group${active ? ' is-active' : ''}`}>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        {group.label}{active ? `: ${active.label}` : ''}
-        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
-      </button>
-      {open && (
-        <ul id={id} className="tl-dash-nav-menu">
-          {group.children.map((c) => (c.divider
-            ? <li key={`d-${c.label}`} className="tl-dash-nav-menu-label" aria-hidden="true">{c.label}</li>
-            : (
-              <li key={c.to}>
-                <Link to={c.to} aria-current={current.startsWith(c.to) ? 'page' : undefined} className={current.startsWith(c.to) ? 'is-active' : undefined}>{c.label}</Link>
-              </li>
-            )))}
-        </ul>
-      )}
-    </span>
-  );
-}
-
-// Screens on the organizer studio theme. The rest of the consoles follow once it is signed off.
-const STUDIO_ROUTES = ['/admin/finance', '/admin/platform', '/admin/investigations', '/organizer/checkout-settings', '/admin/payouts', '/organizer/support', '/support/desk', '/organizer/gates', '/scanner', '/organizer/team', '/organizer/organization', '/organizer/discounts', '/organizer/box-office', '/box-office/sell', '/admin/dashboard', '/admin/companies', '/admin/organizer-approvals', '/admin/event-approvals', '/admin/fraud-watchlist', '/admin/fraud-review', '/admin/behavior-profile', '/organizer/dashboard', '/admin/purchase-intent', '/analytics/intent', '/admin/demand-forecast', '/demand-forecast', '/admin/abandoned-intents', '/admin/ai-monitor', '/admin/ai-models', '/admin/ai-readiness', '/organizer/purchase-intent', '/organizer/demand-forecast', '/organizer/abandoned-intents'];
-
 // Admin nav badges (like unread counts): what is waiting for a decision. Re-read on every page change, every
 // 30 seconds, and when a review page fires `tl:pending-changed` after a decision.
 export const notifyPendingChanged = () => window.dispatchEvent(new Event('tl:pending-changed'));
@@ -195,14 +151,7 @@ function usePendingCounts(enabled, pathname) {
   return counts;
 }
 
-// Admin console pages shown on the dark layout (super admins only; organizers keep the studio look)
-const ADMIN_DARK = /^\/(admin\/|organizer\/(team|gates|dashboard)\/?$|support\/desk|scanner\/?$)/;
-/** True inside an admin console page on the dark layout: page headings render the stadium hero. */
-// Organizer pages that are the same screens admins or gate staff use: shown on the same dark design
-const ORG_SHARED = /^\/(organizer\/(dashboard|team|gates|purchase-intent|demand-forecast|abandoned-intents)|demand-forecast|analytics\/intent|support\/desk|scanner|staff\/events|box-office\/sell)\/?$/;
-// Organizer studio pages on the same dark design: creating and editing events (and every step of their setup),
-// prebookings and the organization profile. Admins open the same screens on the same look.
-const STUDIO_DARK = /^\/organizer\/(organization|discounts|box-office|checkout-settings|support(\/[^/]+)?|events\/new|create-event|prebook(\/[^/]+)?|events\/[^/]+\/(edit|submit|manage|changes|venue))\/?$/;
+/** True inside a console page: headings render the stadium hero. */
 export const AdminDarkContext = createContext(false);
 export const useAdminDark = () => useContext(AdminDarkContext);
 
@@ -231,9 +180,10 @@ export function DarkHero({ title, intro, aside, icon }) {
 }
 
 /**
- * Static console layout for organizers, super admins and gate staff: the site header and footer around the
- * paper background, a slash-separated nav of the role's console areas, then the page. `.tl-dash-skin`
- * restyles the existing Tailwind markup of the sub-modules into the same theme.
+ * The console layout for everyone who has one (admins, organizations, gate staff, sales and support agents): the
+ * site header, the sidebar with the person's areas, then the page on the dark background. Every console route gets
+ * it. There is deliberately no second look and no list of addresses to keep up to date: a page that was missing
+ * from such a list used to fall back to the old light console.
  */
 export default function DashShell({ children }) {
   const navigate = useNavigate();
@@ -248,46 +198,20 @@ export default function DashShell({ children }) {
   const hasConsole = Boolean(console_);
   const errorHost = useMemo(() => ({ console: hasConsole, take: setErrorShown }), [hasConsole]);
   const current = Object.entries(aliasesFor(user?.role)).find(([from]) => pathname.startsWith(from))?.[1] || pathname;
-  // Admin console pages on the dark layout (sidebar instead of the console nav), see ADMIN_DARK
-  // ...the gate team's console (My events, Scanner), and for organizers the pages they share with admins or
-  // gate staff (Team, Gates, Scanner, My events, Support desk, the insight pages)
-  const orgConsole = Boolean(console_) && user?.role !== 'SUPER_ADMIN' && console_ !== CONSOLES.GATE_STAFF;
-  const bare = (errorShown && hasConsole) || (user?.role === 'SUPER_ADMIN' && (ADMIN_DARK.test(pathname) || STUDIO_DARK.test(pathname)))
-    || (console_ === CONSOLES.GATE_STAFF && /^\/(staff\/events|scanner)\/?$/.test(pathname))
-    || (orgConsole && (ORG_SHARED.test(pathname) || STUDIO_DARK.test(pathname)));
-  const studio = STUDIO_ROUTES.some((r) => pathname.startsWith(r)) || /^\/organizer\/(create-event|prebook(\/.*)?|events\/(new|[^/]+\/(edit|submit|manage)))\/?$/.test(pathname);
 
   useEffect(() => {
     if (navigationType !== 'POP') window.scrollTo({ top: 0, behavior: 'instant' });
   }, [pathname]);
 
-  // The header logo steps aside once the dark footer (with its own wordmark) reaches it, as on the homepage
-  useEffect(() => {
-    const header = document.querySelector('[data-home-header]');
-    const footer = document.querySelector('.tl-dash .tl-footer');
-    if (!header || !footer) return undefined;
-    const update = () => {
-      header.dataset.atFooter = String(footer.getBoundingClientRect().top <= 80);
-    };
-    update();
-    window.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('resize', update);
-    return () => {
-      window.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-      delete header.dataset.atFooter;
-    };
-  }, [bare]);
-
   if (errorShown && !hasConsole) return <ErrorHostContext.Provider value={errorHost}>{children}</ErrorHostContext.Provider>;
 
-  if (bare) {
-    return (
-      <ErrorHostContext.Provider value={errorHost}>
+  return (
+    <ErrorHostContext.Provider value={errorHost}>
       <div className="tl-home tl-dash tl-aov-root">
         <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone="dark" />
-        <div ref={pageRef} className="tl-aov-shell">
-          <AdminSidebar console={console_} pending={pending} isAdmin={user?.role === 'SUPER_ADMIN'} />
+        {/* No sidebar until the signed-in person is known, or when they have no console */}
+        <div ref={pageRef} className={`tl-aov-shell${console_ ? '' : ' is-plain'}`}>
+          {console_ && <AdminSidebar console={console_} current={current} pending={pending} isAdmin={user?.role === 'SUPER_ADMIN'} />}
           <ThemedSelectLayer />
           <ThemedDateLayer />
           <main className="tl-aov-main">
@@ -300,43 +224,6 @@ export default function DashShell({ children }) {
           </main>
         </div>
       </div>
-      </ErrorHostContext.Provider>
-    );
-  }
-
-  return (
-    <ErrorHostContext.Provider value={errorHost}>
-    <div className={`tl-home tl-dash${studio ? ' tl-dash--studio' : ''}`}>
-      <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone="light" />
-      <div ref={pageRef}>
-        <main className="tl-dash-main">
-          {console_ && (
-            <nav className="tl-dash-nav" aria-label={console_.label}>
-              <span className="tl-dash-nav-label">{console_.label}</span>
-              <div className="tl-dash-nav-links">
-                {console_.links.map((l) => (l.children ? <NavGroup key={l.key} group={l} current={current} /> : (
-                  <NavLink
-                    key={l.to}
-                    to={l.to}
-                    className={() => `tl-dash-nav-link${current.startsWith(l.to) ? ' is-active' : ''}`}
-                    aria-current={current.startsWith(l.to) ? 'page' : undefined}
-                  >
-                    {l.label}
-                    {l.badge && pending[l.badge] > 0 && (
-                      <span className="tl-dash-nav-badge" aria-label={`${pending[l.badge]} waiting`}>
-                        {pending[l.badge] > 99 ? '99+' : pending[l.badge]}
-                      </span>
-                    )}
-                  </NavLink>
-                )))}
-              </div>
-            </nav>
-          )}
-          <div className="tl-dash-skin">{children}</div>
-        </main>
-        <SiteFooter />
-      </div>
-    </div>
     </ErrorHostContext.Provider>
   );
 }

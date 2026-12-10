@@ -5,6 +5,7 @@ import api from '../../utils/api';
 import DetailsModal, { ticketRef, when } from './DetailsModal';
 import { getEventVisual } from '../../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
+import { refundStateLabel } from '../../utils/refundState';
 import './payments.css';
 import Pager, { pageOf } from '../dash/Pager';
 import ResaleEarnings from './ResaleEarnings';
@@ -25,6 +26,7 @@ const METHOD = {
   EASYPAISA: { label: 'EasyPaisa', Icon: Smartphone, note: 'EasyPaisa refunds go back to the EasyPaisa account you paid from.' },
   MOCK: { label: 'Test payment', Icon: Banknote, note: 'Test payments are not real money; their refunds are marked done straight away.' },
 };
+const isDelayed = (r) => refundStateLabel(r) === 'Refund delayed';
 const REFUND_STATUS = {
   PENDING: { label: 'Requested', tone: 'wait' },
   PROCESSING: { label: 'On its way', tone: 'wait' },
@@ -93,7 +95,7 @@ function ActivityDetails({ row: r, onClose }) {
           { label: 'Refund of', value: [seatText(rf.ticket?.seat), ev.name].filter(Boolean).join(' · ') },
           { label: 'Reason', value: REASON[rf.reason] || rf.reason },
           { label: 'Amount', value: rs(r.amount) },
-          { label: 'Problem', value: rf.status === 'FAILED' ? rf.failureReason : '' },
+          { label: 'Problem', value: rf.status === 'FAILED' && isDelayed(rf) ? rf.failureReason : '' },
         ] },
         { title: 'Timeline', icon: <Clock aria-hidden="true" />, rows: r.kind === 'payment' ? [
           { label: 'Paid', value: when(o.createdAt) },
@@ -173,11 +175,12 @@ export default function PaymentsRefunds() {
         amount: Number(r.amount),
         title: r.event?.name || 'Refund',
         sub: [REASON[r.reason] || 'Refund', seatText(r.ticket?.seat)].filter(Boolean).join(' · '),
-        status: REFUND_STATUS[r.status] || { label: r.status, tone: 'muted' },
+        // Not sent yet (by hand) is not a delay: see refundStateLabel
+        status: r.status === 'FAILED' && !isDelayed(r) ? REFUND_STATUS.PROCESSING : REFUND_STATUS[r.status] || { label: r.status, tone: 'muted' },
         method: r.method || orderById[r.orderId]?.paymentMethod,
         reference: r.providerRef,
         orderId: r.orderId,
-        failed: r.status === 'FAILED',
+        failed: isDelayed(r),
         failureReason: r.failureReason,
         paidBack: r.status === 'SUCCEEDED' ? r.processedAt : null,
         refund: r,

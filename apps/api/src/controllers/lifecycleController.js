@@ -41,7 +41,7 @@ async function managedEvent(req, res, permissions = ['event.lifecycle']) {
   return event;
 }
 
-const LIFECYCLE_FIELDS = ['id', 'name', 'status', 'date', 'time', 'startsAt', 'endsAt', 'city', 'venue', 'latitude', 'longitude', 'locationAddress', 'cancelledAt', 'cancelReason', 'postponedAt', 'postponeReason', 'rescheduledAt', 'refundWindowEndsAt'];
+const LIFECYCLE_FIELDS = ['id', 'name', 'status', 'date', 'time', 'startsAt', 'endsAt', 'city', 'venue', 'latitude', 'longitude', 'locationAddress', 'cancelledAt', 'cancelReason', 'postponedAt', 'postponeReason', 'rescheduledAt', 'refundWindowEndsAt', 'type', 'bannerUrl', 'cardImageUrl'];
 const pick = (event) => Object.fromEntries(LIFECYCLE_FIELDS.map((k) => [k, event[k]]));
 
 // ---------------- Organizer (or Super Admin) ----------------

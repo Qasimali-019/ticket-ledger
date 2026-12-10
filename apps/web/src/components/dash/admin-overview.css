@@ -23,6 +23,8 @@
   min-height: 100vh;
 }
 
+.tl-aov-shell.is-plain { grid-template-columns: minmax(0, 1fr); }
+
 /* ---------- Sidebar ---------- */
 .tl-aov-side {
   position: sticky;

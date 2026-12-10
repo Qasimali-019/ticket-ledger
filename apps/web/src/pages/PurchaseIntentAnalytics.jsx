@@ -32,7 +32,7 @@ const actionLabel = (code = '') => {
 };
 
 export default function PurchaseIntentAnalytics() {
-  const { eventId: paramEventId } = useParams();
+  const { id: paramEventId } = useParams();
   const navigate = useNavigate();
   const { token } = useAuth();
 
@@ -96,6 +96,10 @@ export default function PurchaseIntentAnalytics() {
   useEffect(() => {
     if (selectedEventId) fetchAnalytics(selectedEventId);
   }, [selectedEventId]);
+  // The browser's Back and Forward change the event in the address
+  useEffect(() => {
+    if (paramEventId) setSelectedEventId(paramEventId);
+  }, [paramEventId]);
 
   const handleSelectEvent = (e) => {
     const newId = e.target.value;

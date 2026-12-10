@@ -1,0 +1,80 @@
+/* Event update page (EventRefund.jsx): keep the tickets or give some back after a date change or postponement.
+   The navy page comes from BasicShell; cards match the Tickets pages. */
+.tl-er { --er-line: rgba(74, 222, 128, 0.32); --er-card: linear-gradient(125deg, #06202c 0%, #04121c 60%, #062019 100%); --er-green: #4ade80; --er-dim: rgba(255, 255, 255, 0.74); display: grid; gap: 22px; color: #fff; }
+.tl-er h2 { font: 800 20px/1.3 'Plus Jakarta Sans', system-ui, sans-serif; letter-spacing: -0.02em; color: #fff; }
+.tl-er-state { display: flex; align-items: center; gap: 10px; padding: 22px; border: 1px solid var(--er-line); border-radius: 16px; background: var(--er-card); color: var(--er-dim); font-size: 15px; }
+.tl-er-state.is-bad { border-color: rgba(251, 113, 133, 0.45); color: #fecdd3; }
+
+/* What changed: event photo, then the old and the new date side by side */
+.tl-er-news { --tone: #fbbf24; display: grid; grid-template-columns: minmax(0, 0.42fr) minmax(0, 1fr); overflow: hidden; border: 1px solid color-mix(in srgb, var(--tone) 42%, transparent); border-radius: 18px; background: var(--er-card); }
+.tl-er-news.is-bad { --tone: #fb7185; }
+.tl-er-news.is-ok { --tone: #4ade80; }
+.tl-er-photo { position: relative; min-height: 230px; background: #071a26; }
+.tl-er-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tl-er-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 18, 28, 0) 55%, #05171f 100%); }
+.tl-er-news-body { display: grid; align-content: center; gap: 16px; min-width: 0; padding: 26px 28px; }
+.tl-er-news-body > .tl-er-tag { display: inline-flex; align-items: center; gap: 9px; width: fit-content; padding: 7px 14px; border: 1px solid currentColor; border-radius: 999px; background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tone); font-size: 13px; font-weight: 700; line-height: 1.2; }
+.tl-er-tag svg { width: 17px; height: 17px; }
+.tl-er-news-body > p { max-width: 62ch; font-size: 15.5px; line-height: 1.6; color: var(--er-dim); }
+.tl-er-news-body > p b { color: #fff; }
+.tl-er-dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 12px; }
+.tl-er-dates > svg { align-self: center; width: 24px; height: 24px; color: var(--er-green); }
+.tl-er-date { min-width: 0; padding: 14px 16px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.tl-er-date dt { font-size: 13px; color: var(--er-dim); }
+.tl-er-date dd { margin: 4px 0 0; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.tl-er-date dd + dd { margin-top: 2px; font-size: 14px; font-weight: 500; color: var(--er-dim); }
+.tl-er-date.is-old dd { color: rgba(255, 255, 255, 0.6); text-decoration: line-through; }
+.tl-er-date.is-new { border-color: rgba(74, 222, 128, 0.6); background: rgba(34, 197, 94, 0.12); }
+.tl-er-date.is-new dt { color: #86efac; }
+
+/* Tickets on the left, the decision on the right */
+.tl-er-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); align-items: start; gap: 22px; }
+.tl-er-cols.is-single { grid-template-columns: minmax(0, 1fr); }
+.tl-er-card { min-width: 0; padding: 22px; border: 1px solid var(--er-line); border-radius: 18px; background: var(--er-card); }
+.tl-er-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.tl-er-all { min-height: 40px; padding: 0 6px; border: 0; background: none; color: var(--er-green); font: 700 14.5px/1 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; }
+.tl-er-all:hover { text-decoration: underline; text-underline-offset: 4px; }
+.tl-er-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.tl-er-ticket { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 14px 16px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; background: rgba(255, 255, 255, 0.04); transition: border-color 0.2s ease, background-color 0.2s ease; }
+label.tl-er-ticket { cursor: pointer; }
+label.tl-er-ticket:hover { border-color: rgba(74, 222, 128, 0.6); }
+.tl-er-ticket.is-on { border-color: var(--er-green); background: rgba(34, 197, 94, 0.14); }
+.tl-er-ticket:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: 2px; }
+.tl-er-ticket input { position: absolute; opacity: 0; pointer-events: none; }
+.tl-er-check { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border: 2px solid rgba(255, 255, 255, 0.5); border-radius: 8px; color: transparent; }
+.tl-er-check svg { width: 17px; height: 17px; stroke-width: 3; }
+.tl-er-ticket.is-on .tl-er-check { border-color: var(--er-green); background: var(--er-green); color: #04210f; }
+.tl-er-ticket > svg { flex: none; width: 22px; height: 22px; color: var(--er-green); }
+.tl-er-ticket > svg.is-wait { color: #fcd34d; }
+.tl-er-ticket > span:not(.tl-er-check) { flex: 1; min-width: 0; }
+.tl-er-ticket strong { display: block; font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.tl-er-ticket small { display: block; margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--er-dim); overflow-wrap: anywhere; }
+.tl-er-ticket > b { flex: none; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.tl-er-side { position: sticky; top: calc(var(--tl-header-h, 76px) + 16px); }
+.tl-er-until { display: flex; gap: 12px; margin-top: 12px; padding: 14px; border-radius: 12px; background: rgba(34, 197, 94, 0.1); font-size: 14.5px; line-height: 1.5; color: rgba(255, 255, 255, 0.84); }
+.tl-er-until svg { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--er-green); }
+.tl-er-until b { color: #fff; }
+.tl-er-keep { margin-top: 14px; font-size: 14.5px; line-height: 1.6; color: var(--er-dim); }
+.tl-er-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.16); font-size: 14.5px; color: var(--er-dim); }
+.tl-er-sum b { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-er-go { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; margin-top: 16px; padding: 12px 18px; border: 0; border-radius: 12px; background: linear-gradient(180deg, #34e583 0%, #16c766 100%); color: #04210f; font: 800 15.5px/1.3 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; transition: box-shadow 0.2s ease; }
+.tl-er-go:hover:not(:disabled) { box-shadow: 0 0 26px rgba(34, 197, 94, 0.55); }
+.tl-er-go:disabled { background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.62); cursor: not-allowed; }
+.tl-er button:focus-visible, .tl-er a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.tl-er-back { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 22px; border: 1.5px solid var(--bs-green); border-radius: 12px; background: rgba(4, 20, 14, 0.5); color: #fff; font: 700 15px/1 'Plus Jakarta Sans', system-ui, sans-serif; }
+.tl-er-back:hover { background: rgba(34, 197, 94, 0.18); }
+
+@media (max-width: 959px) {
+  .tl-er-cols { grid-template-columns: minmax(0, 1fr); }
+  .tl-er-side { position: static; }
+}
+@media (max-width: 699px) {
+  .tl-er-news { grid-template-columns: minmax(0, 1fr); }
+  .tl-er-photo { min-height: 170px; }
+  .tl-er-photo::after { background: linear-gradient(180deg, rgba(4, 18, 28, 0) 50%, #05171f 100%); }
+  .tl-er-news-body { padding: 20px 18px 22px; }
+  .tl-er-dates { grid-template-columns: minmax(0, 1fr); }
+  .tl-er-dates > svg { justify-self: center; transform: rotate(90deg); }
+  .tl-er-card { padding: 18px 16px; }
+}

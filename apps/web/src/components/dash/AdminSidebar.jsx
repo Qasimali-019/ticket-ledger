@@ -118,8 +118,10 @@ function Crowd() {
 const KEY = 'tl-admin-side-collapsed';
 const readCollapsed = () => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
 
-export default function AdminSidebar({ console: consoleNav, pending = {}, isAdmin = true }) {
+/** `current`: the address to highlight, when the page was opened under another one (see aliasesFor in DashShell). */
+export default function AdminSidebar({ console: consoleNav, current, pending = {}, isAdmin = true }) {
   const { pathname, search } = useLocation();
+  const here = current || pathname;
   // Collapsed = slim icon rail; the choice is kept for next time
   const [collapsed, setCollapsed] = useState(readCollapsed);
   useEffect(() => {
@@ -152,7 +154,7 @@ export default function AdminSidebar({ console: consoleNav, pending = {}, isAdmi
   // page is also listed (then it is active on its own tab only, and the plain link on the rest)
   const isActive = (to) => {
     const [path, query] = to.split('?');
-    if (!pathname.startsWith(path)) return false;
+    if (!here.startsWith(path)) return false;
     if (!query) return !flat.some((l) => l.to !== to && l.to.startsWith(`${path}?`) && isActive(l.to));
     if (!flat.some((l) => l.to === path)) return true;
     const params = new URLSearchParams(search);
@@ -231,7 +233,7 @@ export default function AdminSidebar({ console: consoleNav, pending = {}, isAdmi
         )}
 
         {groups.map((g) => (
-          <details key={g.key} className="tl-aov-side-group" onToggle={(e) => { if (e.currentTarget.open && rail) setCollapsed(false); }}>
+          <details key={g.key} open={!rail && g.children.some((c) => c.to && here.startsWith(c.to))} className="tl-aov-side-group" onToggle={(e) => { if (e.currentTarget.open && rail) setCollapsed(false); }}>
             <summary className="tl-aov-side-link" title={rail ? g.label : undefined}>
               <Brain className="tl-aov-side-icon" aria-hidden="true" />
               <span className="tl-aov-side-text">{g.label}</span>
@@ -240,7 +242,7 @@ export default function AdminSidebar({ console: consoleNav, pending = {}, isAdmi
             <ul className="tl-aov-side-list tl-aov-side-sub">
               {g.children.map((c) => (c.divider
                 ? <li key={`d-${c.label}`} className="tl-aov-side-sublabel" aria-hidden="true">{c.label}</li>
-                : <li key={c.to}><Link to={c.to} className="tl-aov-side-link">{c.label}</Link></li>))}
+                : <li key={c.to}><Link to={c.to} className={`tl-aov-side-link${here.startsWith(c.to) ? ' is-active' : ''}`} aria-current={here.startsWith(c.to) ? 'page' : undefined}>{c.label}</Link></li>))}
             </ul>
           </details>
         ))}

@@ -7,6 +7,7 @@ import { STAGE_IMAGE } from '../components/home/homeData';
 import { HeroWave, NeonTicket } from '../components/account/StageArt';
 import '../components/account/accountStage.css';
 import '../components/lifecycle/lifecycle.css';
+import { refundStateLabel } from '../utils/refundState';
 import '../components/account/bookingTools.css';
 import api from '../utils/api';
 import OrderList from '../components/account/OrderList';
@@ -132,7 +133,7 @@ export default function MyBookings() {
                   {r.providerRef ? ` · Ref ${r.providerRef}` : ''}
                 </span>
                 <span className={r.status === 'SUCCEEDED' ? 'is-done' : 'is-wait'}>
-                  Rs. {Number(r.amount).toLocaleString()} · {r.status === 'SUCCEEDED' ? 'Refunded' : r.status === 'FAILED' ? 'Delayed, retrying' : 'Processing'}
+                  Rs. {Number(r.amount).toLocaleString()} · {refundStateLabel(r)}
                 </span>
               </div>
             ))}

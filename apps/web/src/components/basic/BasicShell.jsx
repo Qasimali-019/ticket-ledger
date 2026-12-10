@@ -6,12 +6,10 @@ import '../home/home.css';
 import './basic.css';
 
 /**
- * Plain (non-animated) page layout for everyday account screens such as Notifications and Profile:
- * the homepage header, menu and footer around the Explore Events paper background and editorial heading.
- * theme="dark": navy page with green glows (Notifications).
+ * Plain (non-animated) page layout for everyday account screens (Notifications, Profile, event refunds): the
+ * homepage header, menu and footer around a navy page with green glows.
  */
-export default function BasicShell({ eyebrow, title, intro, actions, children, theme = 'light' }) {
-  const dark = theme === 'dark';
+export default function BasicShell({ eyebrow, title, intro, actions, children }) {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const pageRef = useRef(null);
@@ -39,8 +37,8 @@ export default function BasicShell({ eyebrow, title, intro, actions, children, t
   }, []);
 
   return (
-    <div className={`tl-home tl-basic${dark ? ' tl-basic--dark' : ''}`}>
-      <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone={dark ? 'dark' : 'light'} />
+    <div className="tl-home tl-basic tl-basic--dark">
+      <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} tone="dark" />
       <div ref={pageRef}>
         <main className="tl-basic-main">
           <header className="tl-basic-head">
