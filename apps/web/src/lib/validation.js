@@ -17,7 +17,8 @@ export const validateName = (name) => {
 export const validateEmail = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? null : 'Enter a valid email address';
 
-// New accounts must use a well-known email provider. Same list as the API (apps/api/src/config/auth.js)
+// Well-known providers: accepted at once. Any other domain (a university, a company) is accepted when it can receive
+// email, which the API checks. This list and the rules below are repeated in apps/api/src/config/auth.js
 export const SIGNUP_EMAIL_DOMAINS = [
   'gmail.com', 'googlemail.com',
   'yahoo.com', 'ymail.com', 'rocketmail.com',
@@ -26,21 +27,26 @@ export const SIGNUP_EMAIL_DOMAINS = [
   'aol.com', 'protonmail.com', 'proton.me', 'zoho.com',
 ];
 const EMAIL_LOCAL_PATTERN = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*$/;
-
-// Edit distance, used to suggest "gmail.com" for typos like "gmial.com"
-const distance = (a, b) => {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    let prev = row[0];
-    row[0] = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const cur = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = cur;
-    }
-  }
-  return row[b.length];
+// Domain names: letters, digits and hyphens, at least one dot, a letters-only ending
+export const EMAIL_DOMAIN_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+// Big providers people mistype, and real domains that only look like a slip
+const TYPO_TARGETS = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'protonmail.com'];
+const NOT_TYPOS = ['mail.com', 'email.com', 'ymail.com', 'cloud.com', 'gmail.de'];
+/** One letter missing, added, changed, or two swapped. */
+const oneSlip = (a, b) => {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  const restA = a.slice(i);
+  const restB = b.slice(i);
+  return restA.slice(1) === restB || restA === restB.slice(1) || restA.slice(1) === restB.slice(1)
+    || (restA[0] === restB[1] && restA[1] === restB[0] && restA.slice(2) === restB.slice(2));
 };
+/** "gmail.com" for "gmial.com"; null when the domain is no obvious slip. */
+export const emailDomainTypo = (domain) => (NOT_TYPOS.includes(domain) ? null : TYPO_TARGETS.find((d) => oneSlip(domain, d)) || null);
+
+/** Whether the API still has to check that this (well-formed) address's domain can receive email. */
+export const needsEmailCheck = (email) => !validateSignupEmail(email) && !SIGNUP_EMAIL_DOMAINS.includes(email.trim().toLowerCase().split('@')[1]);
 
 export const validateSignupEmail = (email) => {
   const v = email.trim().toLowerCase();
@@ -54,10 +60,9 @@ export const validateSignupEmail = (email) => {
   if (local.length > 64) return 'The part before @ is too long';
   if (!domain) return 'Enter the email provider after @, e.g. gmail.com';
   if (!SIGNUP_EMAIL_DOMAINS.includes(domain)) {
-    const suggestion = SIGNUP_EMAIL_DOMAINS.find((d) => distance(domain, d) <= Math.min(2, Math.floor((d.length - 1) / 3)));
-    return suggestion
-      ? `Did you mean ${local}@${suggestion}?`
-      : 'Use an email from a known provider (Gmail, Yahoo, Outlook, Hotmail, iCloud...)';
+    const meant = emailDomainTypo(domain);
+    if (meant) return `Did you mean ${local}@${meant}?`;
+    if (!EMAIL_DOMAIN_PATTERN.test(domain)) return 'Enter a valid email address, like name@gmail.com';
   }
   if (domain === 'gmail.com' || domain === 'googlemail.com') {
     const username = local.split('+')[0];

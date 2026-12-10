@@ -33,6 +33,16 @@ export const codeCheckRateLimiter = rateLimit({
   handler: tooManyRequests,
 });
 
+// Sign-up form's email check (a DNS lookup): 40 per minute per IP. The form works without it
+export const emailCheckRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: process.env.NODE_ENV === 'production' ? 40 : 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: isTestRun,
+  handler: tooManyRequests,
+});
+
 // Contact form: 5 messages per 10 minutes per IP in production
 export const contactRateLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,

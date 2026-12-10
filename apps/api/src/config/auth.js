@@ -47,7 +47,8 @@ export const PASSWORD_RULES = [
   { test: (v) => /\d/.test(v), message: 'Password must contain at least 1 number' },
   { test: (v) => /[^A-Za-z0-9\s]/.test(v), message: 'Password must contain at least 1 special character (e.g. @ # $ % !)' },
 ];
-// New accounts must use a well-known email provider. Same list as the web app (apps/web/src/lib/validation.js)
+// Well-known providers: accepted at once. Every other domain is accepted when it can receive email
+// (services/emailDomainService.js). This list and the rules below are repeated in apps/web/src/lib/validation.js
 export const SIGNUP_EMAIL_DOMAINS = [
   'gmail.com', 'googlemail.com',
   'yahoo.com', 'ymail.com', 'rocketmail.com',
@@ -55,6 +56,23 @@ export const SIGNUP_EMAIL_DOMAINS = [
   'icloud.com', 'me.com',
   'aol.com', 'protonmail.com', 'proton.me', 'zoho.com',
 ];
+// Domain names: letters, digits and hyphens, at least one dot, a letters-only ending
+export const EMAIL_DOMAIN_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+// Big providers people mistype, and real domains that only look like a slip
+const TYPO_TARGETS = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'protonmail.com'];
+const NOT_TYPOS = ['mail.com', 'email.com', 'ymail.com', 'cloud.com', 'gmail.de'];
+/** One letter missing, added, changed, or two swapped. */
+const oneSlip = (a, b) => {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  const restA = a.slice(i);
+  const restB = b.slice(i);
+  return restA.slice(1) === restB || restA === restB.slice(1) || restA.slice(1) === restB.slice(1)
+    || (restA[0] === restB[1] && restA[1] === restB[0] && restA.slice(2) === restB.slice(2));
+};
+/** "gmail.com" for "gmial.com"; null when the domain is no obvious slip. */
+export const emailDomainTypo = (domain) => (NOT_TYPOS.includes(domain) ? null : TYPO_TARGETS.find((d) => oneSlip(domain, d)) || null);
 export const EMAIL_LOCAL_PATTERN = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*$/;
 // Letters with single spaces between words
 export const NAME_PATTERN = /^[A-Za-z]+(?: [A-Za-z]+)*$/;

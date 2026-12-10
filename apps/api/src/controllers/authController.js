@@ -25,11 +25,12 @@ import {
   OTP_RESEND_COOLDOWN_MS,
   MESSAGES,
   withPasswordRules,
-  SIGNUP_EMAIL_DOMAINS,
+  EMAIL_DOMAIN_PATTERN,
   EMAIL_LOCAL_PATTERN,
   NAME_PATTERN,
   PK_MOBILE_PATTERN,
 } from '../config/auth.js';
+import { emailDomainProblem } from '../services/emailDomainService.js';
 
 // The role is never taken from the client. Public signup can only create CUSTOMER or ORGANIZER accounts;
 // GATE_STAFF come from invites and SUPER_ADMIN from the seed script.
@@ -37,13 +38,14 @@ const ACCOUNT_TYPE_TO_ROLE = { customer: 'CUSTOMER', organizer: 'ORGANIZER' };
 
 // Validation Schemas (same rules as the frontend forms)
 const emailSchema = z.string().trim().toLowerCase().email('Invalid email address');
-// New accounts only: a known provider, a clean local part, and Gmail's own 6-30 character username rule
+// New accounts only: a clean local part, a real domain name and Gmail's own 6-30 character username rule. That the
+// domain can receive email is checked after this (emailDomainProblem)
 const signupEmailSchema = emailSchema.superRefine((email, ctx) => {
   const [local, domain] = email.split('@');
   if (!EMAIL_LOCAL_PATTERN.test(local)) {
     ctx.addIssue({ code: 'custom', message: 'Use letters, numbers and . _ + - before @' });
-  } else if (!SIGNUP_EMAIL_DOMAINS.includes(domain)) {
-    ctx.addIssue({ code: 'custom', message: 'Use an email from a known provider (Gmail, Yahoo, Outlook, Hotmail, iCloud...)' });
+  } else if (!EMAIL_DOMAIN_PATTERN.test(domain)) {
+    ctx.addIssue({ code: 'custom', message: 'Enter a valid email address, like name@gmail.com' });
   } else if (['gmail.com', 'googlemail.com'].includes(domain) && !/^[a-z0-9.]{6,30}$/.test(local.split('+')[0])) {
     ctx.addIssue({ code: 'custom', message: 'Gmail usernames are 6 to 30 letters, numbers or dots' });
   }
@@ -209,6 +211,19 @@ const trackLogin = (req, userId, method, email) => {
   });
 };
 
+const unusableEmail = (res, message) => res.status(400).json({ success: false, code: 'EMAIL_NOT_USABLE', message });
+
+/** POST /api/auth/email-check { email }: whether this address could be used to sign up. Never says who has an account. */
+export const checkSignupEmail = async (req, res) => {
+  try {
+    const { email } = z.object({ email: signupEmailSchema }).parse(req.body);
+    const problem = await emailDomainProblem(email);
+    return res.json({ success: true, data: { usable: !problem, message: problem } });
+  } catch (error) {
+    return handleError(res, error, 'Email check');
+  }
+};
+
 /**
  * POST /api/auth/signup
  */
@@ -218,6 +233,8 @@ export const signup = async (req, res) => {
     if (await findPendingSignupUser(req)) return updatePendingSignup(req, res);
 
     const { name, email, password, phone, accountType, walletAddress } = signupSchema.parse(req.body);
+    const problem = await emailDomainProblem(email);
+    if (problem) return unusableEmail(res, problem);
 
     if (walletAddress) {
       const existingWallet = await prisma.user.findFirst({
@@ -326,6 +343,8 @@ export const updatePendingSignup = async (req, res) => {
 
     const emailChanged = email !== user.email;
     if (emailChanged) {
+      const problem = await emailDomainProblem(email);
+      if (problem) return unusableEmail(res, problem);
       const waitSeconds = await otpCooldownRemaining(user.id, 'VERIFY_EMAIL');
       if (waitSeconds > 0) {
         return res.status(429).json({

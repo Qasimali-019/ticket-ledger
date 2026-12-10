@@ -1,5 +1,6 @@
 import express from 'express';
 import {
+  checkSignupEmail,
   signup,
   login,
   verifyOtp,
@@ -16,12 +17,13 @@ import {
   updatePendingSignup,
 } from '../controllers/authController.js';
 import { authenticateJWT, requireRole, optionalAuth } from '../middlewares/auth.js';
-import { authRateLimiter, codeCheckRateLimiter } from '../middlewares/rateLimit.js';
+import { authRateLimiter, codeCheckRateLimiter, emailCheckRateLimiter } from '../middlewares/rateLimit.js';
 
 const router = express.Router();
 
 // Public routes
 router.post('/signup', authRateLimiter, signup);
+router.post('/email-check', emailCheckRateLimiter, checkSignupEmail);
 router.post('/login', authRateLimiter, login);
 router.get('/pending-signup', codeCheckRateLimiter, getPendingSignup);
 router.patch('/pending-signup', authRateLimiter, updatePendingSignup);

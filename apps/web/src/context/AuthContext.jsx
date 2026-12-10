@@ -237,6 +237,8 @@ export function AuthProvider({ children }) {
   };
 
   const signup = async (form) => authRequest('/signup', { body: form });
+  // { usable, message }: whether this address's domain can receive email
+  const checkSignupEmail = async (email) => (await authRequest('/email-check', { body: { email } })).data;
 
   // The unverified signup from this browser (identified by an httpOnly cookie) and its OTP timing
   const getPendingSignup = async () => authRequest('/pending-signup', { method: 'GET' });
@@ -299,6 +301,7 @@ export function AuthProvider({ children }) {
         role: user?.role || null,
         login,
         signup,
+        checkSignupEmail,
         getPendingSignup,
         updatePendingSignup,
         verifyOtp,
