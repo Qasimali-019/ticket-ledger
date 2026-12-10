@@ -33,6 +33,7 @@ import { publicConfig as publicSiteConfig } from './controllers/adminConsoleCont
 import venueRoutes from './routes/venueRoutes.js';
 import wishlistRoutes from './routes/wishlistRoutes.js';
 import prebookRoutes from './routes/prebookRoutes.js';
+import mediaRoutes from './routes/mediaRoutes.js';
 
 dotenv.config();
 
@@ -98,6 +99,8 @@ app.get('/api/health', (req, res) => {
 // Support attachments are private: never served from the public folder (see /api/support/attachments/:id)
 app.use('/uploads/support', (req, res) => res.status(404).end());
 app.use('/uploads', express.static('uploads'));
+// Uploaded pictures and videos kept in R2, served from this address
+app.use('/api/media', mediaRoutes);
 
 // API Routes
 // Which payment methods can take a payment now (the checkout pages show only these as selectable). Public.
