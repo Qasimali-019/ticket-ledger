@@ -67,7 +67,7 @@ export function nftState(ticket) {
     PENDING: 'NFT pending',
     FAILED: 'NFT issuance delayed',
     WAIVED: 'No NFT (ticket still valid)',
-    SIMULATED: 'NFT simulated (not on-chain)',
+    SIMULATED: 'Demo NFT issued (not on-chain)',
     INVALIDATED: 'NFT invalidated on-chain',
     RECORDED: 'NFT recorded, not verified',
     VERIFIED: 'NFT verified',

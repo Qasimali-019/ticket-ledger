@@ -17,7 +17,8 @@ import { walletAddressFor } from './walletService.js';
  *                  4. only then updates PostgreSQL in one transaction: new holder, QR version +1 (the old QR and
  *                     manual code stop working), TicketTransferHistory with the tx hash, open listings closed
  * The database never shows a completed move before the chain transaction succeeded. Without a live chain
- * (development simulation) the move is database-only and recorded as simulated; production never simulates.
+ * (development, or NFT_DEMO_MODE=on) the move is database-only and recorded as simulated. A ticket with only a demo
+ * record keeps moving that way after the chain is live again; one with a real NFT never moves without the chain.
  * A crash between steps 3 and 4 leaves a PROCESSING row: `reconcileTransfers` finishes it from the chain's owner.
  */
 
@@ -58,9 +59,14 @@ async function chainPlan(ticket) {
   if (nftService.isLive) {
     if (nftService.onThisChain(ticket)) return 'chain';
     if (ticket.mintStatus === 'WAIVED') return 'no-nft';
+    if (ticket.mintStatus === 'MINTED' && ticket.mintSimulated === true) return 'simulated'; // demo record: no NFT to move
     return new TransferError(409, 'This ticket\'s NFT is still being issued on the blockchain. Try again in a few minutes.', 'NFT_PENDING');
   }
-  if (nftService.mode === 'simulation') return 'simulated';
+  if (nftService.mode === 'simulation') {
+    // Moving a real NFT's ticket here would leave the chain with the old owner, and the gate would refuse it later
+    if (ticket.mintStatus === 'MINTED' && ticket.mintSimulated === false && ticket.contractAddress) return new TransferError(503, 'This ticket has a real NFT, and the blockchain is paused right now. Try again when it is back.', 'CHAIN_PAUSED');
+    return 'simulated';
+  }
   return new TransferError(503, 'Ticket transfers are unavailable right now (blockchain service not configured).', 'CHAIN_UNAVAILABLE');
 }
 

@@ -6,6 +6,7 @@ import { Elements, CardElement, useStripe, useElements } from '@stripe/react-str
 import { useDialog } from '../components/ui/DialogProvider';
 import api from '../utils/api';
 import usePaymentMethods, { firstAvailable } from '../hooks/usePaymentMethods';
+import SafepayTestCard from '../components/payments/SafepayTestCard';
 import { useAuth } from '../context/AuthContext';
 import BookingShell, { BookingSteps } from '../components/booking/BookingShell';
 import OrderConfirmedModal from '../components/booking/OrderConfirmedModal';
@@ -882,6 +883,7 @@ function CheckoutContent() {
                 </div>
               )}
               {method === 'SAFEPAY' && <p className="tl-co-gateway tl-bk-muted">You’ll be taken to Safepay’s secure page to pay{available?.SAFEPAY?.test ? ' (sandbox: no real money moves)' : ''}. Your tickets are issued after TicketLedger confirms the payment with Safepay.</p>}
+              {method === 'SAFEPAY' && <SafepayTestCard methods={available} />}
               {method === 'MOCK' && <p className="tl-co-gateway tl-bk-muted">Sandbox payment for testing: the order is confirmed immediately without charging anything.</p>}
             </fieldset>
           </div>

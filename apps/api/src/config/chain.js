@@ -16,9 +16,12 @@ import { walletKeyProblems } from '../services/walletService.js';
  *
  * Modes:
  *   live        key + contract + custodian configured and every check passed
- *   simulation  development only, no key configured: fake token IDs, marked simulated, never "verified"
+ *   simulation  development without a key, or anywhere with NFT_DEMO_MODE=on: fake token IDs, marked simulated,
+ *               never "verified"; transfers and resale move the ticket in the database only. Nothing is sent to the chain.
  *   disabled    anything else (bad config, failed checks, production without a key): nothing is minted, tickets
- *               stay "NFT pending" and admins see why. Production never falls back to simulation.
+ *               stay "NFT pending" and admins see why. Production never falls back to simulation by itself: only the
+ *               explicit NFT_DEMO_MODE=on does that (test weeks, so trying the site costs no POL). Remove it and
+ *               restart to go live again; tickets issued meanwhile keep their demo record.
  */
 
 // Hardhat / Anvil default accounts (mnemonic "test test … junk"): their private keys are published
@@ -50,6 +53,9 @@ export const parseAddress = (value) => {
   }
 };
 
+/** Demo mode: tickets get demo NFT records at once and the blockchain is never used, whatever keys are configured. */
+export const demoMode = () => String(process.env.NFT_DEMO_MODE || '').trim().toLowerCase() === 'on';
+
 /** The configuration from the environment, before any network check. Never includes the key itself. */
 export function readChainConfig() {
   const problems = [];
@@ -58,6 +64,8 @@ export function readChainConfig() {
   const rawKey = process.env.NFT_MINTER_PRIVATE_KEY || '';
   const contractAddress = parseAddress(process.env.TICKET_NFT_CONTRACT_ADDRESS);
   const custodian = parseAddress(process.env.PLATFORM_CUSTODIAN_WALLET);
+
+  if (demoMode()) return { mode: 'simulation', demo: true, rpcUrl, chainId, contractAddress, custodian, minterAddress: null, key: null, publicKey: false, problems: [] };
 
   if (process.env.POLYGON_PRIVATE_KEY) {
     problems.push('POLYGON_PRIVATE_KEY is set but no longer read by the API (it was also the deployer key). Use a separate NFT_MINTER_PRIVATE_KEY.');

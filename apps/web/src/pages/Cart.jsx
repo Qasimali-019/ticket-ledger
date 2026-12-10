@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Calendar, Clock, Lock, MapPin, ShoppingBag } from 'lucide-react';
 import api from '../utils/api';
 import usePaymentMethods, { firstAvailable } from '../hooks/usePaymentMethods';
+import SafepayTestCard from '../components/payments/SafepayTestCard';
 import { useAuth } from '../context/AuthContext';
 import BookingShell from '../components/booking/BookingShell';
 import { formatPkr } from '../components/venue/venueTheme';
@@ -184,6 +185,7 @@ export default function Cart() {
                   );
                 })}
               </div>
+              {method === 'SAFEPAY' && <SafepayTestCard methods={available} />}
               {available && !method && <p className="tl-co-gateway" role="alert">Paying for several events at once is not available right now. Pay for each event from its own checkout.</p>}
               {wallet && (
                 <div className="tl-co-gateway">

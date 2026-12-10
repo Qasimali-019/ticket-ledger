@@ -1,0 +1,7 @@
+/* Sandbox test card (SafepayTestCard): checkout, cart and resale purchase */
+.tl-testcard { display: grid; gap: 8px; margin: 14px 0; padding: 14px 16px; border: 1px solid rgba(251, 191, 36, 0.45); border-radius: 12px; background: rgba(245, 158, 11, 0.1); color: #fdf3d7; font: 500 14px/1.45 'Plus Jakarta Sans', system-ui, sans-serif; }
+.tl-testcard strong { color: #fff; }
+.tl-testcard-number { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tl-testcard-number span { font: 700 18px/1.2 'JetBrains Mono', monospace; color: #fff; }
+.tl-testcard-number button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid rgba(251, 191, 36, 0.6); border-radius: 8px; background: none; color: #fcd34d; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.tl-testcard-number svg { width: 14px; height: 14px; }

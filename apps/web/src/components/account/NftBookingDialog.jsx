@@ -23,8 +23,8 @@ function TicketRow({ ticket: t, busy, onList, onCancelListing, onRelist, onRecei
       <div className="tl-nbd-head">
         <strong>{t.seat?.tierName || 'Ticket'} · {seat.general ? `General admission No. ${seat.seat}` : `Row ${seat.row}, Seat ${seat.seat}`}</strong>
         {/* Entry and NFT are separate facts: a valid ticket's NFT may still be pending */}
-        <span className={chain.mintStatus === 'VERIFIED' ? 'is-ok' : undefined}>
-          {chain.mintStatus === 'VERIFIED' && chain.tokenId != null ? `TLT #${chain.tokenId} · verified` : chain.mintLabel}
+        <span className={['VERIFIED', 'SIMULATED'].includes(chain.mintStatus) ? 'is-ok' : undefined}>
+          {chain.mintStatus === 'VERIFIED' && chain.tokenId != null ? `TLT #${chain.tokenId} · verified` : chain.mintStatus === 'SIMULATED' ? `Demo NFT #${chain.tokenId}` : chain.mintLabel}
         </span>
       </div>
       <p>{t.states?.entry?.label} · Paid {pkr(t.price)} · Resale limit {pkr(t.resalePriceCap)} (110%)</p>

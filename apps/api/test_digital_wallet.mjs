@@ -64,7 +64,7 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
     if (nft.simulated) {
       assert.equal(nft.mintStatus, 'SIMULATED');
       assert.equal(nft.contractAddress, null, 'a simulated record names no contract');
-      assert.equal(nft.network, 'Simulated record (not on a blockchain)');
+      assert.equal(nft.network, 'Demo record (not on a blockchain)');
       assert.equal(nft.onChain, null);
       assert.equal(nft.polygonscanUrl, null);
     } else {
@@ -83,7 +83,7 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
     assert.equal(badge.isOwner, nft.mintStatus === 'VERIFIED');
     assert.equal(nft.verified, nft.mintStatus === 'VERIFIED');
     if (nft.simulated) {
-      assert.equal(badge.label, 'NFT simulated (not on-chain)');
+      assert.equal(badge.label, 'Demo NFT issued (not on-chain)');
       assert.equal(badge.isOwner, false);
       assert.equal(badge.network, null);
     } else if (nft.mintStatus === 'VERIFIED') {

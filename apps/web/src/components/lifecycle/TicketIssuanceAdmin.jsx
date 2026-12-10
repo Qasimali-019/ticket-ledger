@@ -108,7 +108,7 @@ export default function TicketIssuanceAdmin({ onCounts }) {
       {minting && minting.mode !== 'live' && (
         <Notice tone={minting.mode === 'disabled' ? 'bad' : 'warn'}>
           Minting is <strong>{minting.mode}</strong>.{' '}
-          {minting.mode === 'simulation' ? 'Tokens are simulated and will never show as verified.' : 'No NFTs are issued; paid tickets stay valid and wait.'}
+          {minting.mode === 'simulation' ? 'Tickets get demo NFT records at once; nothing is sent to the blockchain and they never show as verified.' : 'No NFTs are issued; paid tickets stay valid and wait.'}
           {minting.problems?.length > 0 && <> {minting.problems.join(' ')}</>}
         </Notice>
       )}

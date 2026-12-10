@@ -145,8 +145,8 @@ test('MODULE 8 - NFT Issuance & Anti-Scalping Cap Tests (simulated or on-chain, 
     assert.equal(chain.simulated, simulated);
     if (simulated) {
       assert.equal(chain.mintStatus, 'SIMULATED');
-      assert.equal(chain.mintLabel, 'NFT simulated (not on-chain)');
-      assert.equal(chain.network, 'Simulated record (not on a blockchain)');
+      assert.equal(chain.mintLabel, 'Demo NFT issued (not on-chain)');
+      assert.equal(chain.network, 'Demo record (not on a blockchain)');
       assert.equal(chain.chainId, null);
       assert.equal(chain.contractAddress, null);
       assert.equal(chain.onChain, null);

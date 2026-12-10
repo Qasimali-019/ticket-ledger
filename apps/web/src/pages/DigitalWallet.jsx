@@ -154,7 +154,7 @@ function TicketDetails({ ticket: t, onClose }) {
         { title: 'NFT ownership', icon: <ShieldCheck aria-hidden="true" />, rows: [
           { label: 'NFT status', value: n.mintLabel },
           { label: 'Network', value: n.network },
-          { label: 'Token', value: oc ? `#${n.tokenId}` : n.simulated && n.tokenId ? `#${n.tokenId} (simulated, not on-chain)` : '' },
+          { label: 'Token', value: oc ? `#${n.tokenId}` : n.simulated && n.tokenId ? `#${n.tokenId} (demo, not on-chain)` : '' },
           { label: 'Contract', value: oc?.contractAddress, copy: oc?.contractAddress, mono: true },
           { label: 'Mint transaction', value: oc?.mintTxHash, copy: oc?.mintTxHash, mono: true },
           { label: 'Your wallet', value: oc ? n.ownerWallet : '', copy: oc ? n.ownerWallet : '', mono: true },

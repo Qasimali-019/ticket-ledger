@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import usePaymentMethods from '../hooks/usePaymentMethods';
+import SafepayTestCard from '../components/payments/SafepayTestCard';
 import api from '../utils/api';
 import { Link, useNavigate, useNavigationType } from 'react-router-dom';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -555,6 +556,7 @@ function PurchaseDialog({ listing, purchasing, purchaseSuccess, purchaseError, p
             )}
 
             <p className="tl-bk-muted">You pay on Safepay. The ticket and its NFT move to you once the payment is confirmed, and the seller’s QR stops working.</p>
+            <SafepayTestCard methods={available} />
             {available && !available.SAFEPAY?.available && <p className="tl-bk-muted" role="status">Buying resale tickets is not available right now.</p>}
             <button type="button" disabled={purchasing || !available?.SAFEPAY?.available} onClick={onConfirm} className="tl-btn tl-btn--green tl-rs-confirm" data-autofocus>
               {purchasing ? (

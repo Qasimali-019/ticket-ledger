@@ -179,7 +179,7 @@ export class NFTService {
     void key;
     this.config = rest;
     this.lockKey = BigInt.asIntN(64, BigInt(`0x${crypto.createHash('sha256').update(`ticketledger-mint:${rest.chainId}:${(rest.minterAddress || 'sim').toLowerCase()}`).digest('hex').slice(0, 16)}`));
-    const line = `[NFT] minting mode: ${this.mode}${this.mode === 'live' ? ` (chain ${rest.chainId}, contract ${rest.contractAddress}, minter ${rest.minterAddress})` : ''}`;
+    const line = `[NFT] minting mode: ${this.mode}${rest.demo ? ' (NFT_DEMO_MODE=on: the blockchain is not used)' : ''}${this.mode === 'live' ? ` (chain ${rest.chainId}, contract ${rest.contractAddress}, minter ${rest.minterAddress})` : ''}`;
     if (this.problems.length) console.warn(`${line}\n${this.problems.map((p) => `  - ${p}`).join('\n')}`);
     else console.log(line);
     return this.status();
@@ -198,6 +198,7 @@ export class NFTService {
   status() {
     return {
       mode: this.mode,
+      demo: Boolean(this.config?.demo),
       chainId: this.config?.chainId ?? null,
       contractAddress: this.config?.contractAddress ?? null,
       minterAddress: this.config?.minterAddress ?? null,
@@ -223,7 +224,7 @@ export class NFTService {
 
   serialize(fn) {
     const run = this.queue.then(fn, fn);
-    this.queue = run.catch(() => {});
+    this.queue = run.catch(() => { });
     return run;
   }
 
@@ -403,6 +404,8 @@ export class NFTService {
   /** The unit of work. Live callers must hold the lock (mintTicketNFT / runReissue do). */
   async mintOne(ticketId, { force = false, dueOnly = false } = {}) {
     if (this.mode === 'disabled') return { ticketId, outcome: 'SKIPPED', reason: `Minting is disabled: ${this.problems[0] || 'configuration'}` };
+
+    //Claim the ticket: PENDING → MINTING
     const now = new Date();
     const claimable = force ? ['PENDING', 'FAILED'] : ['PENDING'];
     const claimed = await prisma.ticket.updateMany({
@@ -729,7 +732,7 @@ export class NFTService {
         task.action === 'INVALIDATE' ? this.contract.invalidateTicket(task.tokenId, (task.reason || 'TicketLedger').slice(0, 100)) : this.contract.markUsed(task.tokenId),
         task.action,
       );
-      if (task.id) await prisma.nftSyncTask.update({ where: { id: task.id }, data: { txHash: tx.hash } }).catch(() => {});
+      if (task.id) await prisma.nftSyncTask.update({ where: { id: task.id }, data: { txHash: tx.hash } }).catch(() => { });
       const receipt = await tx.wait(1, TX_WAIT_TIMEOUT_MS);
       if (!receipt || receipt.status !== 1) throw new MintError(`${task.action} reverted on-chain.`);
       this.gateCache?.delete(task.tokenId);

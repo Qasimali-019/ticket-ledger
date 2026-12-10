@@ -144,7 +144,7 @@ export const getMyNFTTickets = async (req, res) => {
             tierName: t.seat.tier.name,
           },
           blockchain: {
-            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            network: mint.onChain?.network || (mint.simulated ? 'Demo record (not on a blockchain)' : null),
             chainId: mint.onChain?.chainId || null,
             simulated: mint.simulated,
             onChain: mint.onChain,
@@ -221,7 +221,7 @@ export const getNFTTicketById = async (req, res) => {
           blockchain: (() => {
             const mint = mintView(ticket);
             return {
-              network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+              network: mint.onChain?.network || (mint.simulated ? 'Demo record (not on a blockchain)' : null),
               chainId: mint.onChain?.chainId || null,
               simulated: mint.simulated,
               onChain: mint.onChain,
@@ -326,7 +326,7 @@ export const getCustomerWallet = async (req, res) => {
             contractAddress: contractAddress || null,
             // The holder's custodial wallet as recorded at the last on-chain move (null until minted)
             ownerWallet: ownerWallet || null,
-            network: mint.onChain?.network || (mint.simulated ? 'Simulated record (not on a blockchain)' : null),
+            network: mint.onChain?.network || (mint.simulated ? 'Demo record (not on a blockchain)' : null),
             chainId: mint.onChain?.chainId || null,
             simulated: mint.simulated,
             onChain: mint.onChain,
