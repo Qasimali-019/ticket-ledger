@@ -105,6 +105,7 @@ import ComingSoon from './pages/ComingSoon';
 import Legal from './pages/Legal';
 import About from './pages/About';
 import Contact from './pages/Contact';
+import Faq from './pages/Faq';
 import WorkflowExplorer from './pages/WorkflowExplorer';
 import './components/ui/selects.css';
 import SelectEnhancer from './components/ui/SelectEnhancer';
@@ -119,12 +120,12 @@ function SiteChrome({ children }) {
   // sign in). The customer pages' access notice for other roles is an error page with its own header.
   const accountSignedOut = /^\/(profile|notifications)\/?$/.test(pathname) && !user;
   // Help & support pages (not the agents' desk) use the site's header and footer too
-  const legal = /^\/(terms|privacy|about|contact)\/?$/.test(pathname) || (/^\/support(\/[^/]+)?\/?$/.test(pathname) && !/^\/support\/desk/.test(pathname)) || /^\/gifts\/[^/]+\/?$/.test(pathname);
+  const legal = /^\/(terms|privacy|about|contact|faq)\/?$/.test(pathname) || (/^\/support(\/[^/]+)?\/?$/.test(pathname) && !/^\/support\/desk/.test(pathname)) || /^\/gifts\/[^/]+\/?$/.test(pathname);
   return pathname === '/suspended' || accountSignedOut || legal ? children : null;
 }
 
-/** Site header for pages without their own: light, except on the dark pages (Help & support, legal, About, Contact). */
-const DARK_CHROME = ['/support', '/terms', '/privacy', '/about', '/contact'];
+/** Site header for pages without their own: light, except on the dark pages (Help & support, legal, About, Contact, FAQs). */
+const DARK_CHROME = ['/support', '/terms', '/privacy', '/about', '/contact', '/faq'];
 function ChromeHeader() {
   const { pathname } = useLocation();
   const dark = DARK_CHROME.includes(pathname.replace(/\/+$/, ''));
@@ -214,6 +215,7 @@ export default function App() {
               <Route path="/privacy" element={<Legal doc="privacy" />} />
               <Route path="/about" element={<About />} />
               <Route path="/contact" element={<Contact />} />
+              <Route path="/faq" element={<Faq />} />
               {/* Workflow explorer: overall flow and every module's flowchart */}
               <Route path="/workflow" element={<WorkflowExplorer />} />
               <Route path="/wishlist" element={<ProtectedRoute><Wishlist /></ProtectedRoute>} />

@@ -72,6 +72,8 @@
 .tl-wd-pill.is-green { color: var(--wd-green); }
 .tl-wd-history time { color: var(--wd-muted); font-size: 12.5px; }
 .tl-wd-empty { padding: 18px 0; text-align: center; }
+.tl-wd-empty-icon { width: 44px; height: 44px; margin: 0 auto 12px; color: var(--wd-green); stroke-width: 1.5; }
+.tl-wd-history-top strong { font-size: 15px; }
 .tl-wd-empty b { display: block; margin-bottom: 4px; font-size: 15px; }
 .tl-wd-empty p { margin: 0 auto; max-width: 340px; color: var(--wd-muted); font-size: 13.5px; }
 

@@ -1,4 +1,4 @@
-// Copy for the resale page. Every statement mirrors behaviour in the API
+// Copy for the resale page (cities) and the FAQs page (steps, questions). Every statement mirrors behaviour in the API
 // (apps/api/src/controllers/resaleController.js) or existing screens; keep them in sync if those rules change.
 
 // Cities offered by the resale filter (unchanged from the previous resale page)
@@ -17,12 +17,12 @@ export const RESALE_STEPS = [
   {
     title: 'Price it',
     // maxResalePrice = Math.floor(originalPrice * 1.10); higher prices are rejected
-    copy: 'Set your price, up to 110% of the face value you paid. Anything above that ceiling is rejected when you submit, so every listing here is within the cap.',
+    copy: 'Set your price, up to 110% of the face value you paid. Anything above that ceiling is rejected when you submit, so every listing on Fan Resale is within the cap.',
   },
   {
     title: 'Get seen',
     // Waitlist users of that event receive a RESALE_TICKET_AVAILABLE notification
-    copy: 'Your listing appears on this page straight away, and fans on that event’s waitlist get a notification that a ticket is available.',
+    copy: 'Your listing appears on Fan Resale straight away, and fans on that event’s waitlist get a notification that a ticket is available.',
   },
   {
     title: 'Buy',
@@ -40,7 +40,7 @@ export const RESALE_STEPS = [
 export const RESALE_FAQS = [
   {
     q: 'How is the resale price capped?',
-    a: 'The highest price you can ask is 110% of the ticket’s original price, rounded down to the nearest rupee. For a Rs. 2,500 ticket that is Rs. 2,750. The ceiling is checked when you list, and each card here shows the face value and the ceiling next to the asking price.',
+    a: 'The highest price you can ask is 110% of the ticket’s original price, rounded down to the nearest rupee. For a Rs. 2,500 ticket that is Rs. 2,750. The ceiling is checked when you list, and each card on Fan Resale shows the face value and the ceiling next to the asking price.',
   },
   {
     q: 'Which tickets can I list?',

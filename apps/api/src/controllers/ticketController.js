@@ -88,6 +88,10 @@ export const getMyNFTTickets = async (req, res) => {
             type: true,
             bannerUrl: true,
             cardImageUrl: true,
+            // For the entry state: cancelled and ended events
+            status: true,
+            startsAt: true,
+            endsAt: true,
           },
         },
         seat: {
@@ -98,7 +102,7 @@ export const getMyNFTTickets = async (req, res) => {
           },
         },
         order: {
-          select: { id: true, paymentMethod: true, status: true, createdAt: true },
+          select: { id: true, userId: true, invoiceNumber: true, paymentMethod: true, status: true, createdAt: true },
         },
         resaleListings: {
           // Paused: the event moved, the seller relists or cancels it
@@ -129,6 +133,8 @@ export const getMyNFTTickets = async (req, res) => {
           resalePriceCap,
           antiScalpingRule: 'Max 110% of primary price enforced on-chain',
           event: t.event,
+          // A ticket received from someone else keeps the buyer's order: its number is not shown to the new holder
+          order: t.order.userId === userId ? { id: t.order.id, invoiceNumber: t.order.invoiceNumber } : null,
           seat: {
             id: t.seat.id,
             section: t.seat.section,
@@ -261,6 +267,10 @@ export const getCustomerWallet = async (req, res) => {
             type: true,
             bannerUrl: true,
             cardImageUrl: true,
+            // For the entry state: cancelled and ended events
+            status: true,
+            startsAt: true,
+            endsAt: true,
           },
         },
         seat: {
@@ -271,7 +281,7 @@ export const getCustomerWallet = async (req, res) => {
           },
         },
         order: {
-          select: { id: true, paymentMethod: true, status: true, createdAt: true, updatedAt: true, totalAmount: true, paymentTxId: true, invoiceNumber: true },
+          select: { id: true, userId: true, paymentMethod: true, status: true, createdAt: true, updatedAt: true, totalAmount: true, paymentTxId: true, invoiceNumber: true },
         },
         resaleListings: {
           // Paused: the event moved, the seller relists or cancels it
@@ -353,6 +363,7 @@ export const getCustomerWallet = async (req, res) => {
           gate: t.gate,
           activeResaleListing: t.resaleListings?.[0] || null,
           createdAt: t.createdAt,
+          received: t.order.userId !== userId, // came by transfer or resale: the order is the first buyer's
           // For the ticket details view: what was paid, when, how and the references to quote
           order: t.order ? {
             id: t.order.id, status: t.order.status, paymentMethod: t.order.paymentMethod, totalAmount: Number(t.order.totalAmount),

@@ -6,9 +6,22 @@ import api from '../../utils/api';
 import BrandLogo from '../brand/BrandLogo';
 import HeaderAccount from './HeaderAccount';
 import { MenuTicketIcon } from './HeaderIcons';
+import MobileMenu from './MobileMenu';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PHONE = '(max-width: 639px)'; // where home.css switches the header to its phone layout
+function useIsPhone() {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE);
+    const update = () => setPhone(mq.matches);
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  return phone;
+}
 
 /**
  * Menu groups for the current visitor. Mirrors the routes and role rules used elsewhere in the app
@@ -137,6 +150,7 @@ export default function HomeHeader({ pageRef, onCategories, tone = 'dark', minim
   }, [onCategories]);
 
   const groups = useMenuGroups(goToCategories);
+  const phone = useIsPhone();
 
   // Build the open/close choreography once (reduced motion: plain fade)
   useLayoutEffect(() => {
@@ -162,7 +176,7 @@ export default function HomeHeader({ pageRef, onCategories, tone = 'dark', minim
       timelineRef.current = tl;
     }, headerRef);
     return () => ctx.revert();
-  }, [groups.length, isAuthenticated]);
+  }, [groups.length, isAuthenticated, phone]);
 
   // Lock background scroll without moving it, and restore the exact position on close.
   // The lock goes on <body>: its overflow propagates to the viewport, so pinned (sticky) scenes stay put.
@@ -283,7 +297,11 @@ export default function HomeHeader({ pageRef, onCategories, tone = 'dark', minim
 
         <div ref={backdropRef} className="tl-menu-backdrop" aria-hidden="true" onClick={() => close(true)} />
 
-        <nav ref={panelRef} id="tl-site-menu" className="tl-menu-panel" aria-label="Site menu">
+        <nav ref={panelRef} id="tl-site-menu" className={`tl-menu-panel${phone ? ' is-mobile' : ''}`} aria-label="Site menu">
+          {phone ? (
+            <MobileMenu work={groups.find((g) => ['Organize', 'Gate', 'Admin'].includes(g.title))?.items} onNavigate={onNavigate} onLogout={onLogout} />
+          ) : (
+          <>
           <div className="tl-menu-grid">
             {groups.map((group) => (
               <section key={group.title} className="tl-menu-group" aria-labelledby={`tl-menu-${group.title}`}>
@@ -315,6 +333,8 @@ export default function HomeHeader({ pageRef, onCategories, tone = 'dark', minim
             <p className="tl-menu-line" data-menu-line style={{ marginTop: 24, fontSize: 13, opacity: 0.75 }}>
               Signed in as {user?.name}
             </p>
+          )}
+          </>
           )}
         </nav>
       </header>

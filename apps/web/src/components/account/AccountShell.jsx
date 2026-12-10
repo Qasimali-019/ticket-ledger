@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink, useNavigate, useNavigationType } from 'react-router-dom';
+import { useNavigate, useNavigationType } from 'react-router-dom';
 import HomeHeader from '../home/HomeHeader';
 import SiteFooter from '../home/SiteFooter';
+import AccountHero from './AccountHero';
 import { initAccountMotion, refreshAccountMotion } from './accountMotion';
 import '../home/home.css';
 import './account.css';
@@ -16,16 +17,6 @@ export function AccountPortal({ children }) {
   return el ? createPortal(<div className="tl-acct-skin">{children}</div>, el) : null;
 }
 
-const hideBroken = (e) => e.currentTarget.classList.add('is-broken');
-
-// Account areas a customer can open (same routes and roles as App.jsx)
-export const ACCOUNT_LINKS = [
-  { to: '/wallet', label: 'Ticket wallet' },
-  { to: '/my-nfts', label: 'NFT tickets' },
-  { to: '/my-bookings', label: 'Orders' },
-  { to: '/resale', label: 'Fan resale' },
-];
-
 /**
  * Shared layout for the customer account pages, in the homepage theme: fixed header and menu, a pinned
  * intro whose photo settles into a frame while scrolling, then content sections that each slide up over
@@ -33,9 +24,10 @@ export const ACCOUNT_LINKS = [
  *
  * `children` should be <AccountSection> elements. `contentKey` changes whenever the page's content changes
  * height (data loaded, filter switched) so the scroll scenes are re-measured and new cards revealed.
- * `nav` replaces the customer account tabs (pass [] for none).
+ * `nav` replaces the customer account links in the top bar (pass [] for none). `className` scopes one page's own
+ * look, `tagline` is a bold line under the title, `heroArt` is decoration over the hero photo, and a stat may carry an `icon`.
  */
-export default function AccountShell({ eyebrow, title, intro, image, stats = [], actions, contentKey, nav = ACCOUNT_LINKS, scrollScenes = true, children }) {
+export default function AccountShell({ eyebrow, title, tagline, intro, image, stats = [], actions, contentKey, nav, className = '', heroArt, scrollScenes = true, children }) {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const rootRef = useRef(null);
@@ -59,58 +51,11 @@ export default function AccountShell({ eyebrow, title, intro, image, stats = [],
 
   return (
     <PortalContext.Provider value={portalEl}>
-    <div ref={rootRef} className="tl-home tl-acct">
+    <div ref={rootRef} className={`tl-home tl-acct ${className}`.trim()}>
       <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} />
 
       <div ref={pageRef}>
-        <section className="tl-acct-hero-track" aria-labelledby="tl-acct-title">
-          <div className="tl-acct-hero-stage">
-            <div className="tl-acct-hero-media" aria-hidden="true">
-              <img src={image} alt="" fetchpriority="high" onError={hideBroken} />
-              <div className="tl-acct-hero-shade" />
-              <div className="tl-acct-hero-dim" />
-            </div>
-
-            <div className="tl-acct-hero-content">
-              <div className="tl-acct-hero-copy">
-                <p className="tl-eyebrow">{eyebrow}</p>
-                <h1 id="tl-acct-title" className="tl-acct-title">
-                  {title.map((line, i) => (
-                    <span key={i} className="tl-acct-title-line">
-                      {line}
-                      {i === title.length - 1 && <span className="tl-acct-accent">.</span>}
-                    </span>
-                  ))}
-                </h1>
-                {intro && <p className="tl-acct-intro">{intro}</p>}
-                {actions && <div className="tl-acct-actions">{actions}</div>}
-              </div>
-
-              {stats.length > 0 && (
-                <dl className="tl-acct-stats">
-                  {stats.map((s) => (
-                    <div key={s.label} className="tl-acct-stat">
-                      <dd>{s.value}</dd>
-                      <dt>{s.label}</dt>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </div>
-
-            {nav.length > 0 && (
-            <nav className="tl-acct-nav" aria-label="Your account">
-              {nav.map((l) => (
-                <NavLink key={l.to} to={l.to} className={({ isActive }) => `tl-acct-nav-link${isActive ? ' is-active' : ''}`}>
-                  {l.label}
-                </NavLink>
-              ))}
-            </nav>
-            )}
-            <div className="tl-acct-hero-progress" aria-hidden="true" />
-            <div className="tl-cover-shade" aria-hidden="true" />
-          </div>
-        </section>
+        <AccountHero eyebrow={eyebrow} title={title} tagline={tagline} intro={intro} image={image} heroArt={heroArt} stats={stats} actions={actions} nav={nav} />
 
         {children}
 

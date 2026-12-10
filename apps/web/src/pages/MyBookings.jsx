@@ -4,11 +4,13 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import AccountShell, { AccountSection } from '../components/account/AccountShell';
 import { STAGE_IMAGE } from '../components/home/homeData';
+import { HeroWave, NeonTicket } from '../components/account/StageArt';
+import '../components/account/accountStage.css';
 import '../components/lifecycle/lifecycle.css';
 import '../components/account/bookingTools.css';
 import api from '../utils/api';
 import OrderList from '../components/account/OrderList';
-import { AlertTriangle, ArrowRight, RefreshCw, Ticket } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CircleX, RefreshCw, Ticket, Tickets } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 const ORDER_STATUS = { SUCCESSFUL: 'Paid', PENDING: 'Pending', FAILED: 'Failed', REFUNDED: 'Refunded', PARTIALLY_REFUNDED: 'Partly refunded' };
@@ -67,22 +69,23 @@ export default function MyBookings() {
   return (
     <AccountShell
       scrollScenes={false}
-      eyebrow="My account · Orders"
-      title={['Your', 'orders']}
+      className="tl-acct--stage"
+      title={['Your orders.', 'On-chain']}
       intro="Every confirmed purchase and the seats issued with it. Open a receipt to see its QR passes."
       image={STAGE_IMAGE}
+      heroArt={<><NeonTicket /><HeroWave /></>}
       stats={loading ? [] : [
-        { value: orders.length, label: orders.length === 1 ? 'Order' : 'Orders' },
-        { value: ticketCount, label: ticketCount === 1 ? 'Seat booked' : 'Seats booked' },
+        { value: orders.length, label: 'Orders', icon: Ticket },
+        { value: ticketCount, label: 'Seats Booked', icon: Tickets },
       ]}
       actions={
-        <Link to="/events" className="tl-btn tl-btn--green">
-          <Ticket className="w-4 h-4" aria-hidden="true" /> Browse more events
+        <Link to="/events" className="tl-stage-btn">
+          <Ticket className="w-5 h-5" aria-hidden="true" /> Browse More Events
         </Link>
       }
       contentKey={`${loading}-${orders.length}-${Boolean(error)}`}
     >
-      <AccountSection id="tl-orders" kicker="Booking history" title="Purchases" aside="Orders are listed newest first, with their payment status and the seats in each booking.">
+      <AccountSection id="tl-orders" kicker="Your purchases" title="Purchases" aside="Orders are listed newest first, with their payment status and the seats in each booking.">
       {loading ? (
         <div className="tl-acct-loading">
           <RefreshCw className="w-10 h-10 text-[#22c55e] animate-spin" />
@@ -151,20 +154,12 @@ export default function MyBookings() {
       )}
 
       {orders.length === 0 ? (
-        <div className="text-center py-16 space-y-4 max-w-md mx-auto bg-white border border-slate-200 rounded-3xl p-8 shadow-sm">
-          <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center mx-auto text-slate-400">
-            <Ticket className="w-7 h-7" />
-          </div>
-          <h2 className="text-lg font-bold text-slate-900">No Bookings Found</h2>
-          <p className="text-xs text-slate-500">
-            You haven't reserved any match or concert tickets yet. Explore upcoming Pakistani events to book your seats.
-          </p>
-          <Link
-            to="/events"
-            className="btn-eventfrog text-xs px-5 py-2.5 shadow-sm"
-          >
-            <span>Explore Events</span>
-            <ArrowRight className="w-4 h-4 font-bold" />
+        <div className="tl-stage-empty">
+          <span className="tl-stage-empty-icon" aria-hidden="true"><Ticket /><CircleX /></span>
+          <h3>No Bookings Found</h3>
+          <p>You haven’t made any match or concert bookings yet. Explore upcoming Pakistani events to book your seats.</p>
+          <Link to="/events" className="tl-stage-btn">
+            Explore Events <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </div>
       ) : (

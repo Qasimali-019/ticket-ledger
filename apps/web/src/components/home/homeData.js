@@ -53,6 +53,9 @@ export const COLLAGE_VIDEOS = [
 // Shared background of the featured-events and closing scenes (kept identical so the handoff is seamless)
 export const STAGE_IMAGE = unsplash('1470229722913-7c0e2dbbafd3', 1920);
 
+// Hands up in front of a lit stage (NFT Tickets hero)
+export const HERO_CROWD_IMAGE = unsplash('1459749411175-04bf5292ceea', 1920);
+
 // Event types that exist in the database (EventType enum), with TicketLedger greens from light to dark
 // `image` shows tinted with the panel colour, and in its original colours when the panel is hovered or focused.
 // There is no kabaddi-specific photo, so Kabaddi uses a generic floodlit sports field.

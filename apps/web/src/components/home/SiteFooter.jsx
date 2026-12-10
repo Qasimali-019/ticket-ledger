@@ -106,6 +106,7 @@ export default function SiteFooter({ onCategories }) {
             <ul>
               <li><Link to="/about">About us</Link></li>
               <li><Link to="/contact">Contact us</Link></li>
+              <li><Link to="/faq">FAQs</Link></li>
             </ul>
           </nav>
         </div>

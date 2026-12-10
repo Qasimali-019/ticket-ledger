@@ -7,7 +7,7 @@ import './wallet-dialog.css';
  * ticket details pop-up (DetailsModal): navy panel, small green uppercase section titles, label / value rows.
  * Escape, the backdrop and the close button close it (not while `busy`). Cancel buttons turn red on hover.
  */
-export default function WalletDialog({ kicker, title, subtitle, wide = false, busy = false, onClose, onSubmit, footer, children }) {
+export default function WalletDialog({ kicker, title, subtitle, wide = false, className = '', busy = false, onClose, onSubmit, footer, children }) {
   const closeRef = useRef(null);
   useEffect(() => {
     const back = document.activeElement;
@@ -22,7 +22,7 @@ export default function WalletDialog({ kicker, title, subtitle, wide = false, bu
   const Body = onSubmit ? 'form' : 'div';
   return (
     <div className="tl-wd-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <Body className={`tl-wd${wide ? ' is-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="tl-wd-title" {...(onSubmit ? { onSubmit: (e) => { e.preventDefault(); onSubmit(); } } : {})}>
+      <Body className={`tl-wd${wide ? ' is-wide' : ''} ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby="tl-wd-title" {...(onSubmit ? { onSubmit: (e) => { e.preventDefault(); onSubmit(); } } : {})}>
         <button ref={closeRef} type="button" className="tl-wd-close" onClick={onClose} disabled={busy} aria-label="Close"><X className="w-5 h-5" aria-hidden="true" /></button>
         <header className="tl-wd-head">
           {kicker && <p className="tl-wd-kicker">{kicker}</p>}

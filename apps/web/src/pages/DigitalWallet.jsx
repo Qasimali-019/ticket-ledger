@@ -1,5 +1,5 @@
 import { connectSocket } from '../lib/socket';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import AccountShell, { AccountSection, AccountPortal } from '../components/account/AccountShell';
@@ -8,41 +8,17 @@ import WalletPass, { seatParts } from '../components/account/WalletPass';
 import DetailsModal, { ticketRef, when } from '../components/account/DetailsModal';
 import { getEventVisual } from '../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../utils/eventTime';
-import Pager, { pageOf } from '../components/dash/Pager';
-import AccountSearch, { haystack, matchesQuery } from '../components/account/AccountSearch';
+import BookingList from '../components/account/BookingList';
+import { eventWhen, eventWhere } from '../components/account/BookingCard';
+import { countUpcoming, groupBookings } from '../components/account/bookings';
+import { HeroWave, NeonBrandTicket } from '../components/account/StageArt';
+import '../components/account/accountStage.css';
 import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
 import ResaleFeeLine from '../components/account/ResaleFeeLine';
 import WalletDialog, { WdRows, WdSection } from '../components/account/WalletDialog';
 import {
-  Wallet,
-  QrCode,
-  Download,
-  ShieldCheck,
-  CheckCircle2,
-  Calendar,
-  MapPin,
-  ExternalLink,
-  Copy,
-  Check,
-  AlertTriangle,
-  Sparkles,
-  Ticket as TicketIcon,
-  RefreshCw,
-  Lock,
-  Layers,
-  FileText,
-  Info,
-  ChevronDown,
-  ChevronUp,
-  Tag,
-  ArrowRightLeft,
-  Send,
-  History,
-  X,
-  UserCheck,
-  DollarSign,
-  Filter
+  AlertTriangle, ArrowRightLeft, Calendar, CalendarDays, CheckCircle2, ExternalLink, FileText, History, MapPin, RefreshCw, Send, ShieldCheck, Ticket as TicketIcon, X,
 } from 'lucide-react';
 
 const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
@@ -193,6 +169,29 @@ function TicketDetails({ ticket: t, onClose }) {
   );
 }
 
+/** One side of the transfer log: the event, the other person and the date of each move. */
+function TransferList({ title, tone, who, rows, person }) {
+  if (!rows.length) return null;
+  return (
+    <WdSection title={`${title} (${rows.length})`}>
+      <ol className="tl-wd-history">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <div className="tl-wd-history-top">
+              <strong>{r.ticket?.event?.name || 'Ticket'}</strong>
+              <span className={`tl-wd-pill is-${tone}`}>{title}</span>
+            </div>
+            <WdRows rows={[
+              { label: who, value: [person(r)?.name, person(r)?.email && `(${person(r).email})`].filter(Boolean).join(' ') },
+              { label: 'Date', value: new Date(r.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) },
+            ]} />
+          </li>
+        ))}
+      </ol>
+    </WdSection>
+  );
+}
+
 export default function DigitalWallet() {
   const dialog = useDialog();
   const { user, token } = useAuth();
@@ -203,15 +202,8 @@ export default function DigitalWallet() {
   const [downloadingId, setDownloadingId] = useState(null);
   const [detailsTicket, setDetailsTicket] = useState(null);
   const [expandedPayloadId, setExpandedPayloadId] = useState(null);
-  const [copiedField, setCopiedField] = useState(null);
   const [qrVerifyResult, setQrVerifyResult] = useState(null);
   const [verifyingId, setVerifyingId] = useState(null);
-
-  // Active Tab Filter (defaults to 'ACTIVE' so users see transferable tickets immediately)
-  const [filterTab, setFilterTab] = useState('ACTIVE');
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
-  useEffect(() => setPage(0), [query, filterTab]);
 
   // Transfer Modal State
   const [transferModalTicket, setTransferModalTicket] = useState(null);
@@ -233,7 +225,6 @@ export default function DigitalWallet() {
   // My Transfers Global Modal State
   const [showMyTransfersModal, setShowMyTransfersModal] = useState(false);
   const [myTransfersData, setMyTransfersData] = useState({ sent: [], received: [] });
-  const [custodialAddress, setCustodialAddress] = useState(null);
   const [myTransfersLoading, setMyTransfersLoading] = useState(false);
 
   // Live check-in: the pass greys out the moment it's scanned at the gate ("Used at 7:42 PM, Gate B")
@@ -266,7 +257,6 @@ export default function DigitalWallet() {
       });
 
       setTickets(loadedTickets);
-      setCustodialAddress(data.data?.walletAddress || null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -280,11 +270,6 @@ export default function DigitalWallet() {
     }
   }, [token]);
 
-  const copyToClipboard = (text, fieldKey) => {
-    navigator.clipboard.writeText(text);
-    setCopiedField(fieldKey);
-    setTimeout(() => setCopiedField(null), 2000);
-  };
 
   // format: 'a4' (full pass) or 'standard' (3.5 × 2 in ticket)
   const handleDownloadPDF = async (ticket, format = 'a4') => {
@@ -477,74 +462,52 @@ export default function DigitalWallet() {
     }
   };
 
-  // Filtered tickets
-  const activeTicketsCount = tickets.filter((t) => t.status === 'ACTIVE').length;
-  const scannedTicketsCount = tickets.filter((t) => t.status === 'SCANNED').length;
-
-  const ticketText = (t) => haystack(t.event?.name, t.event?.venue, t.event?.city, t.event?.type, t.seat?.section, t.seat?.row && `row ${t.seat.row}`, t.seat?.seatNumber && `seat ${t.seat.seatNumber}`, t.seat?.tier?.name, t.id, t.status);
-  const tabTickets = tickets.filter((t) => {
-    if (filterTab === 'ACTIVE') return t.status === 'ACTIVE';
-    if (filterTab === 'SCANNED') return t.status === 'SCANNED' || t.status === 'RESOLD' || t.status === 'TRANSFERRED';
-    return true; // 'ALL'
-  });
-  const displayedTickets = query.trim() ? tabTickets.filter((t) => matchesQuery(ticketText(t), query)) : tabTickets;
-  // Five passes per page
-  const paged = pageOf(displayedTickets, page, 5);
+  // One card per booking; the pop-up holds its gate passes (QR, download, transfer, resale, history)
+  const [openKey, setOpenKey] = useState(null);
+  const [view, setView] = useState('');
+  const bookings = useMemo(() => groupBookings(tickets), [tickets]);
+  const opened = bookings.find((b) => b.key === openKey) || null;
+  const firstLoad = loading && tickets.length === 0;
+  // A pop-up opened from a pass takes the passes' place; closing it comes back to them
+  const passesShown = opened && !detailsTicket && !transferModalTicket && !resaleModalTicket && !historyModalTicket;
 
   return (
     <AccountShell
       scrollScenes={false}
-      eyebrow="My account · Cryptographic gate passes"
+      className="tl-acct--stage is-one-line"
       title={['Your', 'tickets']}
-      intro="Signed gate passes, ready to scan at the turnstile. Transfer a pass to a friend, list it for fan resale, or download it as a PDF."
+      tagline="Scan. Verify. Enjoy."
+      intro="Your gate passes in one place. Open a booking for its QR codes, to download it, or to send a ticket to a friend."
       image={HERO_IMAGE.src}
-      stats={loading ? [] : [
-        { value: activeTicketsCount, label: 'Active passes' },
-        { value: tickets.length, label: 'All tickets' },
-        { value: scannedTicketsCount, label: 'Scanned' },
+      heroArt={<><NeonBrandTicket /><HeroWave /></>}
+      stats={firstLoad ? [] : [
+        { value: tickets.length, label: 'Total Tickets', icon: TicketIcon },
+        { value: countUpcoming(bookings), label: 'Upcoming Events', icon: CalendarDays },
       ]}
       actions={
         <>
-          <button type="button" onClick={handleOpenMyTransfers} className="tl-btn tl-btn--green">
-            <History className="w-4 h-4" aria-hidden="true" />
-            <span>Transfer log ({myTransfersData.sent.length + myTransfersData.received.length})</span>
-          </button>
-          <Link to="/my-nfts" className="tl-btn tl-btn--ghost">
-            <Sparkles className="w-4 h-4" aria-hidden="true" /> On-chain NFTs
-          </Link>
-          <div className="tl-acct-wallet">
-            <Wallet className="w-4 h-4" aria-hidden="true" />
-            <span>
-              <small>{user?.name || 'Customer'}</small>
-              {custodialAddress ? `NFT wallet 0x…${custodialAddress.slice(-6)}` : 'NFT wallet created with your first on-chain ticket'}
-            </span>
-            <button type="button" onClick={fetchWallet} className="tl-acct-wallet-link" title="Refresh Wallet" aria-label="Refresh wallet">
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
+          <Link to="/events" className="tl-stage-btn is-outline">View All Events</Link>
+          <button type="button" onClick={handleOpenMyTransfers} className="tl-stage-btn is-outline">Transfer Log</button>
         </>
       }
-      contentKey={`${loading}-${filterTab}-${query}-${paged.page}-${displayedTickets.length}-${Boolean(error)}-${Boolean(successMessage)}-${expandedPayloadId}-${qrVerifyResult?.ticketId || ''}`}
+      contentKey={`${firstLoad}-${view}-${tickets.length}-${Boolean(error)}-${Boolean(successMessage)}`}
     >
     <AccountSection
       id="tl-passes"
-      kicker="Gate passes"
-      title="Passes"
-      aside="Each QR is signed by TicketLedger. A transfer or resale replaces it, so only the current holder’s pass works."
+      kicker="Your tickets"
+      title="Your Tickets"
+      aside="Manage and view all your booked tickets."
     >
-    <div className="max-w-7xl space-y-8 text-slate-800">
-      <div className="space-y-8">
-
+      <div className="space-y-5 tl-wallet-notes">
         <TransferInbox token={token} onChange={fetchWallet} />
 
-        {/* Global Success / Alert Banner */}
         {successMessage && (
           <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs flex items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-[#16a34a] shrink-0" />
               <div className="font-semibold">{successMessage}</div>
             </div>
-            <button onClick={() => setSuccessMessage('')} className="text-emerald-700 hover:text-emerald-950">
+            <button type="button" onClick={() => setSuccessMessage('')} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-950">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -556,97 +519,38 @@ export default function DigitalWallet() {
             <div>{error}</div>
           </div>
         )}
+      </div>
 
-        <AccountSearch id="wallet-search" value={query} onChange={setQuery} placeholder="Search by event, venue, city, section or seat" shown={displayedTickets.length} total={tabTickets.length} noun="passes" />
-
-        {/* Filter Navigation Tabs */}
-        <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-          <button
-            onClick={() => setFilterTab('ACTIVE')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${filterTab === 'ACTIVE'
-              ? 'bg-[#22c55e] text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50'
-              }`}
-          >
-            <span>Active Passes</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${filterTab === 'ACTIVE' ? 'bg-black/20 text-white' : 'bg-slate-100 text-slate-700'
-              }`}>
-              {activeTicketsCount}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setFilterTab('ALL')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${filterTab === 'ALL'
-              ? 'bg-[#22c55e] text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50'
-              }`}
-          >
-            <span>All Tickets</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${filterTab === 'ALL' ? 'bg-black/20 text-white' : 'bg-slate-100 text-slate-700'
-              }`}>
-              {tickets.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setFilterTab('SCANNED')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${filterTab === 'SCANNED'
-              ? 'bg-slate-800 text-white'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50'
-              }`}
-          >
-            <span>Scanned / Revoked</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${filterTab === 'SCANNED' ? 'bg-black/20 text-white' : 'bg-slate-100 text-slate-700'
-              }`}>
-              {scannedTicketsCount}
-            </span>
-          </button>
+      {firstLoad ? (
+        <div className="tl-acct-loading">
+          <RefreshCw className="w-10 h-10 text-[#22c55e] animate-spin" />
+          <p>Loading your tickets...</p>
         </div>
+      ) : tickets.length === 0 ? (!error && (
+        <div className="tl-stage-empty">
+          <span className="tl-stage-empty-icon" aria-hidden="true"><TicketIcon /></span>
+          <h3>No Tickets Yet</h3>
+          <p>When you book an event, your tickets and their entry QR codes show up here.</p>
+          <Link to="/events" className="tl-stage-btn">Explore Events</Link>
+        </div>
+      )) : (
+        <BookingList bookings={bookings} onOpen={setOpenKey} onView={setView} openLabel="View Ticket" />
+      )}
+    </AccountSection>
 
-        {/* Tickets Grid */}
-        {loading ? (
-          <div className="text-center py-20 space-y-4">
-            <div className="w-10 h-10 border-4 border-[#22c55e] border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-slate-500">Loading your cryptographically signed tickets & NFT passes...</p>
-          </div>
-        ) : displayedTickets.length === 0 ? (
-          <div className="text-center py-16 space-y-4 max-w-md mx-auto bg-white border border-slate-200 rounded-3xl p-8 shadow-sm">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-[#16a34a]">
-              <TicketIcon className="w-7 h-7" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-900">No Tickets Found in this Tab</h2>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              {query.trim() ? `Nothing in this tab matches “${query.trim()}”. Try another word or clear the search.` : filterTab === 'ACTIVE'
-                ? 'You do not have any active unscanned passes. Click "All Tickets" to view previously used passes or browse events to buy new tickets.'
-                : 'No tickets matching the selected filter.'}
-            </p>
-            <div className="pt-2 flex items-center justify-center gap-3">
-              <button
-                onClick={() => setFilterTab('ALL')}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
-              >
-                View All Passes
-              </button>
-              <Link
-                to="/events"
-                className="btn-eventfrog text-xs px-5 py-2 shadow-sm"
-              >
-                Browse Events
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-              <span>Showing <strong className="text-slate-900">{displayedTickets.length}</strong> passes ({filterTab} filter)</span>
-              <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a]" /> Signed passes · old QR stops working after a transfer · 110% resale cap
-              </span>
-            </div>
-
+    <AccountPortal>
+      <div>
+        {passesShown && (
+          <WalletDialog
+            className="is-passes"
+            kicker={opened.status.label}
+            title={opened.event.name}
+            subtitle={`${[eventWhen(opened.event), eventWhere(opened.event)].filter(Boolean).join(' · ')}. Only the current holder’s QR works: a transfer or resale replaces it.`}
+            onClose={() => setOpenKey(null)}
+            footer={<button type="button" className="tl-wd-btn is-cancel" onClick={() => setOpenKey(null)}>Close</button>}
+          >
             <div className="tl-passes">
-              {paged.rows.map((t) => (
+              {opened.tickets.map((t) => (
                 <WalletPass
                   key={t.id}
                   ticket={t}
@@ -672,36 +576,8 @@ export default function DigitalWallet() {
                 />
               ))}
             </div>
-            <Pager page={paged.page} total={displayedTickets.length} onPage={(p) => { setPage(p); document.getElementById('wallet-search')?.scrollIntoView({ block: 'center' }); }} label="Passes" size={5} always />
-          </div>
+          </WalletDialog>
         )}
-
-      </div>
-    </div>
-    </AccountSection>
-
-    <AccountSection id="tl-wallet-howto" tone="light" kicker="Smart pass" title="Transfer, resell or keep">
-      <ol className="tl-acct-rows">
-        <li className="tl-acct-row" data-reveal>
-          <span className="tl-acct-row-num" aria-hidden="true">01</span>
-          <h3>Transfer</h3>
-          <p>Choose <strong>Transfer Pass</strong> on an active ticket and enter your friend’s email. They accept it in their wallet; then the NFT moves to their wallet on-chain, they get a new QR and yours stops working.</p>
-        </li>
-        <li className="tl-acct-row" data-reveal>
-          <span className="tl-acct-row-num" aria-hidden="true">02</span>
-          <h3>Resell</h3>
-          <p>Choose <strong>Resale (≤110%)</strong> to list the ticket on <Link to="/resale" className="underline underline-offset-4 font-semibold">Fan Resale</Link> at up to 110% of its face value.</p>
-        </li>
-        <li className="tl-acct-row" data-reveal>
-          <span className="tl-acct-row-num" aria-hidden="true">03</span>
-          <h3>Keep track</h3>
-          <p><strong>History</strong> shows a ticket’s chain of custody, and the transfer log lists every pass you’ve sent and received.</p>
-        </li>
-      </ol>
-    </AccountSection>
-
-    <AccountPortal>
-      <div>
         <TicketDetails ticket={detailsTicket} onClose={() => setDetailsTicket(null)} />
         {/* Transfer: send the ticket to another registered customer */}
         {transferModalTicket && (
@@ -818,105 +694,31 @@ export default function DigitalWallet() {
           </WalletDialog>
         )}
 
-        {/* MODAL 4: User's Overall Sent & Received Transfers Log */}
+        {/* Transfer log: every ticket sent or received (transfers and resales) */}
         {showMyTransfersModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
-            <div className="relative w-full max-w-4xl rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5 max-h-[85vh] flex flex-col">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-[#16a34a] flex items-center justify-center">
-                    <ArrowRightLeft className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Personal Transfer Activity Log</h3>
-                    <p className="text-[10px] text-slate-500">All passes sent and received by your account</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowMyTransfersModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+          <WalletDialog
+            wide
+            kicker="Transfer log"
+            title="Tickets sent and received"
+            subtitle="Every ticket you sent to someone, or got from someone, by transfer or resale."
+            onClose={() => setShowMyTransfersModal(false)}
+            footer={<button type="button" className="tl-wd-btn is-cancel" onClick={() => setShowMyTransfersModal(false)}>Close</button>}
+          >
+            {myTransfersLoading ? (
+              <div className="tl-wd-empty"><p>Loading your transfers…</p></div>
+            ) : myTransfersData.sent.length + myTransfersData.received.length === 0 ? (
+              <div className="tl-wd-empty">
+                <History className="tl-wd-empty-icon" aria-hidden="true" />
+                <b>No transfers yet</b>
+                <p>Tickets you send to a friend, or receive from one, are listed here.</p>
               </div>
-
-              {myTransfersLoading ? (
-                <div className="py-12 text-center space-y-3">
-                  <div className="w-8 h-8 border-2 border-[#22c55e] border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p className="text-xs text-slate-500">Loading transfer history...</p>
-                </div>
-              ) : myTransfersData.sent.length === 0 && myTransfersData.received.length === 0 ? (
-                <div className="py-12 text-center space-y-2">
-                  <History className="w-10 h-10 text-slate-400 mx-auto" />
-                  <div className="text-xs font-bold text-slate-900">No Transfer Records</div>
-                  <p className="text-[11px] text-slate-500">
-                    You have not sent or received any tickets through peer-to-peer transfer or resale.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4 overflow-y-auto pr-1">
-                  {/* Received Passes */}
-                  {myTransfersData.received.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a]" />
-                        <span>Passes Received ({myTransfersData.received.length})</span>
-                      </div>
-                      <div className="space-y-2">
-                        {myTransfersData.received.map((rec) => (
-                          <div key={rec.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs flex justify-between items-center gap-3">
-                            <div>
-                              <div className="font-bold text-slate-900">{rec.ticket?.event?.name}</div>
-                              <div className="text-[11px] text-slate-500">
-                                Transferred by: <strong className="text-slate-800">{rec.fromUser?.name}</strong> ({rec.fromUser?.email})
-                              </div>
-                            </div>
-                            <div className="text-right text-[10px] text-slate-500">
-                              {new Date(rec.createdAt).toLocaleDateString('en-PK')}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Sent Passes */}
-                  {myTransfersData.sent.length > 0 && (
-                    <div className="space-y-2 pt-2 border-t border-slate-100">
-                      <div className="text-xs font-bold text-sky-800 flex items-center gap-1.5">
-                        <Send className="w-3.5 h-3.5 text-sky-600" />
-                        <span>Passes Sent ({myTransfersData.sent.length})</span>
-                      </div>
-                      <div className="space-y-2">
-                        {myTransfersData.sent.map((sen) => (
-                          <div key={sen.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs flex justify-between items-center gap-3">
-                            <div>
-                              <div className="font-bold text-slate-900">{sen.ticket?.event?.name}</div>
-                              <div className="text-[11px] text-slate-500">
-                                Transferred to: <strong className="text-slate-800">{sen.toUser?.name}</strong> ({sen.toUser?.email})
-                              </div>
-                            </div>
-                            <div className="text-right text-[10px] text-slate-500">
-                              {new Date(sen.createdAt).toLocaleDateString('en-PK')}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-slate-100 flex justify-end">
-                <button
-                  onClick={() => setShowMyTransfersModal(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
+            ) : (
+              <>
+                <TransferList title="Received" tone="green" who="From" rows={myTransfersData.received} person={(r) => r.fromUser} />
+                <TransferList title="Sent" tone="blue" who="To" rows={myTransfersData.sent} person={(r) => r.toUser} />
+              </>
+            )}
+          </WalletDialog>
         )}
 
       </div>

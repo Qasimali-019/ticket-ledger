@@ -1,47 +1,64 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import usePaymentMethods from '../hooks/usePaymentMethods';
 import api from '../utils/api';
-import { Link, NavLink, useNavigate, useNavigationType } from 'react-router-dom';
+import { Link, useNavigate, useNavigationType } from 'react-router-dom';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useAuth } from '../context/AuthContext';
 import {
-  ShieldCheck,
-  Tag,
-  Search,
-  Filter,
-  ArrowDown,
-  ArrowUpRight,
-  CheckCircle2,
-  AlertTriangle,
-  CalendarDays,
-  MapPin,
-  Ticket as TicketIcon,
-  CreditCard,
-  Lock,
-  ShoppingBag,
-  Wallet,
-  Plus,
-  X,
+  ShieldCheck, Tag, Search, Filter, ArrowUpRight, CheckCircle2, AlertTriangle, CalendarDays, MapPin, Ticket as TicketIcon, CreditCard, Lock, Wallet, X,
 } from 'lucide-react';
 import HomeHeader from '../components/home/HomeHeader';
-import { ACCOUNT_LINKS } from '../components/account/AccountShell';
+import AccountHero from '../components/account/AccountHero';
+import { HeroWave, NeonBrandTicket } from '../components/account/StageArt';
 import '../components/account/account.css';
+import '../components/account/accountStage.css';
+import '../components/account/bookings.css';
 import SiteFooter from '../components/home/SiteFooter';
-import { HERO_IMAGE, categoryName } from '../components/home/homeData';
+import { HERO_IMAGE } from '../components/home/homeData';
 import { getEventVisual } from '../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../utils/eventTime';
-import { initResaleMotion } from '../components/resale/resaleMotion';
-import { RESALE_CITIES, RESALE_STEPS, RESALE_FAQS } from '../components/resale/resaleContent';
+import { initAccountMotion } from '../components/account/accountMotion';
+import { RESALE_CITIES } from '../components/resale/resaleContent';
 import '../components/home/home.css';
 import '../components/resale/resale.css';
 
 const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
 const SCROLL_KEY = 'tl-resale-scroll';
-const HEADER_H = 84;
+const PER_LOAD = 4;
 const hideBroken = (e) => e.currentTarget.classList.add('is-broken');
 const rupees = (n) => `Rs. ${Number(n).toLocaleString()}`;
 
 const markupLabel = (pct) => (pct > 0 ? `+${pct}% on face value` : pct < 0 ? `${pct}% below face value` : 'At face value');
+
+/** One listing, in the same card as the Tickets pages: the event, the seat, the price against its face value. */
+function ResaleCard({ item, index, isOwner, onBuy }) {
+  const { event, seat, seller } = item;
+  return (
+    <article className="tl-nb">
+      <div className="tl-nb-photo">
+        <img src={getEventVisual(event, index).image} alt="" loading="lazy" decoding="async" onError={hideBroken} />
+      </div>
+      <div className="tl-nb-body">
+        <p className="tl-nb-tags">
+          <span className="tl-nb-status">Within 110% cap</span>
+          {isOwner && <span className="tl-nb-status is-listed">Your listing</span>}
+        </p>
+        <h3>{event?.name}</h3>
+        <p className="tl-nb-line"><CalendarDays aria-hidden="true" /> {event?.date ? formatEventDate(event.date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be announced'}{event?.time ? ` • ${formatEventTime(event.time)}` : ''}</p>
+        <p className="tl-nb-line"><MapPin aria-hidden="true" /> {[event?.venue, event?.city].filter(Boolean).join(', ')}</p>
+        <dl className="tl-nb-facts">
+          <div><dt>{seat?.tierName || 'Standard'}</dt><dd><TicketIcon aria-hidden="true" /> Row {seat?.row || 'GA'}, Seat {seat?.seatNumber}</dd></div>
+          <div><dt>Resale price</dt><dd>{rupees(item.resalePrice)}</dd></div>
+        </dl>
+        <p className="tl-rs-terms">Face value {rupees(item.originalPrice)} · limit {rupees(item.maxAllowedCeiling)} · {markupLabel(item.markupPercent)}</p>
+        <div className="tl-rs-card-foot">
+          <p>Sold by <strong>{isOwner ? 'you' : seller?.name || 'Verified Fan'}</strong></p>
+          {isOwner ? <Link to="/my-nfts" className="tl-nb-open">Manage</Link> : <button type="button" className="tl-nb-open" onClick={onBuy}>Buy Ticket</button>}
+        </div>
+      </div>
+    </article>
+  );
+}
 
 export default function ResaleMarketplace() {
   const { user, token, isAuthenticated } = useAuth();
@@ -69,7 +86,7 @@ export default function ResaleMarketplace() {
   // Synchronous guard: a double click fires twice before `purchasing` re-renders the button as disabled
   const purchasingRef = useRef(false);
 
-  const [openFaq, setOpenFaq] = useState(0);
+  const [visible, setVisible] = useState(PER_LOAD);
 
   // Fetch listings. `overrides` lets Reset fetch with cleared filters before the state update lands.
   // Only the newest request may update the page, so quick filter changes can't show stale results.
@@ -171,9 +188,9 @@ export default function ResaleMarketplace() {
     setPurchaseError('');
   };
 
-  /* ---------- Scroll scenes (created once per mount, fully reverted on unmount) ---------- */
+  // Header behaviour at the footer, as on the account pages; nothing on this page locks while scrolling
   useLayoutEffect(() => {
-    const mm = initResaleMotion(rootRef.current);
+    const mm = initAccountMotion(rootRef.current, { scenes: false });
     return () => mm.revert();
   }, []);
 
@@ -196,7 +213,7 @@ export default function ResaleMarketplace() {
     };
   }, []);
 
-  // Loaded cards change the page height, so the pinned scenes below them must be re-measured
+  // Loaded cards change the page height: measure again, then go back to the saved position
   useEffect(() => {
     if (loading) return undefined;
     const frame = requestAnimationFrame(() => {
@@ -207,7 +224,7 @@ export default function ResaleMarketplace() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [loading, listings.length, error]);
+  }, [loading, listings.length, visible, error]);
 
   const scrollToListings = useCallback(() => {
     const el = document.getElementById('listings');
@@ -223,85 +240,36 @@ export default function ResaleMarketplace() {
   );
 
   return (
-    <div ref={rootRef} className="tl-home tl-resale">
+    <div ref={rootRef} className="tl-home tl-resale tl-acct tl-acct--stage is-one-line">
       {/* Categories live on Explore Events, so the menu's Categories item goes there */}
       <HomeHeader pageRef={pageRef} onCategories={() => navigate('/events')} />
 
       <div ref={pageRef}>
-        {/* ---------- 1. Hero ---------- */}
-        <section className="tl-rs-hero-track" aria-labelledby="tl-rs-title">
-          <div className="tl-rs-hero-stage">
-            <div className="tl-rs-hero-media" aria-hidden="true">
-              <img src={HERO_IMAGE.src} srcSet={HERO_IMAGE.srcSet} sizes="100vw" alt="" fetchpriority="high" onError={hideBroken} />
-              <div className="tl-rs-hero-shade" />
-              <div className="tl-rs-hero-dim" />
-            </div>
-
-            <span className="tl-rs-cta-ghost" aria-hidden="true">Resell</span>
-
-            {/* Same account menu as Ticket wallet, NFT tickets and Orders (those pages are for customers) */}
-            {['CUSTOMER', 'SUPER_ADMIN'].includes(user?.role) && (
-              <nav className="tl-acct-nav tl-rs-acct-nav" aria-label="Your account">
-                {ACCOUNT_LINKS.map((l) => (
-                  <NavLink key={l.to} to={l.to} className={({ isActive }) => `tl-acct-nav-link${isActive ? ' is-active' : ''}`}>
-                    {l.label}
-                  </NavLink>
-                ))}
-              </nav>
-            )}
-
-            <div className="tl-rs-hero-content">
-              <div className="tl-rs-hero-title">
-                <p className="tl-eyebrow">My account · Can’t make it? Resell at a fair price</p>
-                <h1 id="tl-rs-title" className="tl-rs-cta-title tl-rs-cta-title--green">
-                  <span className="tl-rs-cta-line">Fan resale<span className="tl-rs-accent">.</span></span>
-                </h1>
-                <p className="tl-rs-hero-sub">Fan-to-fan tickets, capped at 110% of face value.</p>
-                <div className="tl-hero-actions tl-rs-hero-actions">
-                  <Link to="/wallet" className="tl-btn tl-btn--green">
-                    List a ticket <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
-                  </Link>
-                  <button type="button" className="tl-btn tl-btn--ghost" onClick={scrollToListings}>
-                    Browse tickets <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <Link to="/my-nfts" className="tl-rs-textlink tl-rs-textlink--light">
-                    Manage my listings <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </Link>
-                </div>
-              </div>
-
-              <div className="tl-rs-hero-stat">
-                {loading && listings.length === 0 ? (
-                  <span className="tl-rs-hero-stat-label">Checking listings…</span>
-                ) : error ? (
-                  <span className="tl-rs-hero-stat-label">Listings unavailable right now</span>
-                ) : (
-                  <>
-                    <strong>{listings.length}</strong>
-                    <span className="tl-rs-hero-stat-label">
-                      {listings.length === 1 ? 'ticket' : 'tickets'} listed{filtersApplied ? ' for your filters' : ' now'}
-                      {lowestPrice != null && <> · from {rupees(lowestPrice)}</>}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="tl-rs-hero-progress" aria-hidden="true" />
-            <div className="tl-cover-shade" aria-hidden="true" />
-          </div>
-        </section>
+        <AccountHero
+          title={['Fan', 'resale']}
+          tagline="Sell safely. Buy fairly."
+          intro="Fan-to-fan tickets, capped at 110% of face value."
+          image={HERO_IMAGE.src}
+          heroArt={<><NeonBrandTicket /><HeroWave /></>}
+          stats={loading && listings.length === 0 ? [] : [
+            { value: error ? '—' : listings.length, label: filtersApplied ? 'Matching Tickets' : 'Tickets Listed', icon: TicketIcon },
+            { value: !error && lowestPrice != null ? rupees(lowestPrice) : '—', label: 'Lowest Price', icon: Tag },
+          ]}
+          actions={
+            <>
+              <Link to="/wallet" className="tl-stage-btn">List a Ticket</Link>
+              <button type="button" className="tl-stage-btn is-outline" onClick={scrollToListings}>Browse Tickets</button>
+              <Link to="/my-nfts" className="tl-stage-btn is-outline">My Listings</Link>
+            </>
+          }
+        />
 
         {/* ---------- 2. Live listings ---------- */}
-        <section id="listings" className="tl-rs-market" tabIndex={-1} aria-labelledby="tl-rs-market-title">
-          <div className="tl-rs-market-head">
-            <div>
-              <p className="tl-eyebrow">On sale now</p>
-              <h2 id="tl-rs-market-title" className="tl-section-title">Tickets from fans</h2>
-            </div>
-            <p className="tl-rs-market-note">
-              Every price is capped at 110% of face value. Listings disappear as soon as they sell or the seller takes them down.
-            </p>
+        <section id="listings" className="tl-acct-section tl-acct-section--dark tl-rs-market" tabIndex={-1} aria-labelledby="tl-rs-market-title">
+          <div className="tl-acct-section-head">
+            <p className="tl-eyebrow">On sale now</p>
+            <h2 id="tl-rs-market-title" className="tl-acct-section-title">Tickets from fans</h2>
+            <p className="tl-acct-section-aside">Every price is capped at 110% of face value. Listings disappear as soon as they sell or the seller takes them down.</p>
           </div>
 
           <form className="tl-filter-bar tl-rs-filters" onSubmit={handleSearchSubmit} role="search" aria-label="Filter resale tickets">
@@ -368,192 +336,31 @@ export default function ResaleMarketplace() {
           )}
 
           {loading && listings.length === 0 ? (
-            <div className="tl-rs-grid" aria-busy="true" aria-label="Loading resale tickets">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="tl-card" aria-hidden="true">
-                  <div className="tl-card-media tl-skeleton" />
-                  <div className="tl-card-body"><div className="tl-skeleton" style={{ height: 180, borderRadius: 6 }} /></div>
-                </div>
-              ))}
+            <div className="tl-nb-grid" aria-busy="true" aria-label="Loading resale tickets">
+              {[0, 1].map((i) => <div key={i} className="tl-nb tl-skeleton tl-rs-loading-card" aria-hidden="true" />)}
             </div>
           ) : !error && listings.length === 0 ? (
-            <div className="tl-rs-empty">
-              <Tag className="w-7 h-7" aria-hidden="true" />
-              <h3>No resale tickets {filtersApplied ? 'match these filters' : 'available right now'}</h3>
+            <div className="tl-stage-empty">
+              <span className="tl-stage-empty-icon" aria-hidden="true"><TicketIcon /></span>
+              <h3>No resale tickets {filtersApplied ? 'match these filters' : 'right now'}</h3>
               <p>Check back later, or find tickets from the box office.</p>
-              <div className="tl-rs-empty-actions">
-                <Link to="/events" className="tl-btn tl-btn--green">Browse all events</Link>
-                <Link to="/wallet" className="tl-btn tl-btn--ghost">List a ticket</Link>
-              </div>
+              <Link to="/events" className="tl-stage-btn">Browse All Events</Link>
             </div>
           ) : listings.length > 0 ? (
-            <div className={`tl-rs-grid${loading ? ' is-refreshing' : ''}`} aria-busy={loading}>
-              {listings.map((item, i) => {
-                const { event, seat, seller } = item;
-                const isOwner = user?.id === seller?.id;
-                const visual = getEventVisual(event, i);
-
-                return (
-                  <article key={item.id} className="tl-card tl-rs-card">
-                    <div className="tl-card-media">
-                      <img src={visual.image} alt="" loading="lazy" decoding="async" onError={hideBroken} />
-                      <span className="tl-card-type">{categoryName(event?.type, event?.categoryLabel)}</span>
-                      <span className="tl-rs-badge tl-rs-badge--cap">
-                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Within 110% cap
-                      </span>
-                    </div>
-
-                    <div className="tl-card-body">
-                      <h3 className="tl-card-title">{event?.name}</h3>
-                      <p className="tl-card-meta">
-                        <CalendarDays className="w-4 h-4" aria-hidden="true" />
-                        <span>{event?.date ? formatEventDate(event.date) : 'Date TBA'}{event?.time ? ` · ${formatEventTime(event.time)}` : ''}</span>
-                      </p>
-                      <p className="tl-card-meta">
-                        <MapPin className="w-4 h-4" aria-hidden="true" />
-                        <span>{[event?.venue, event?.city].filter(Boolean).join(', ')}</span>
-                      </p>
-
-                      <div className="tl-rs-card-details">
-                      <dl className="tl-rs-seat">
-                        <div><dt>Tier</dt><dd>{seat?.tierName || 'Standard'}</dd></div>
-                        <div><dt>Row</dt><dd>{seat?.row || 'GA'}</dd></div>
-                        <div><dt>Seat</dt><dd>#{seat?.seatNumber}</dd></div>
-                      </dl>
-
-                      <dl className="tl-rs-price">
-                        <div className="tl-rs-price-main">
-                          <dt>Resale price</dt>
-                          <dd>{rupees(item.resalePrice)}</dd>
-                        </div>
-                        <div><dt>Face value</dt><dd>{rupees(item.originalPrice)}</dd></div>
-                        <div><dt>110% ceiling</dt><dd>{rupees(item.maxAllowedCeiling)}</dd></div>
-                        <div><dt>Markup</dt><dd>{markupLabel(item.markupPercent)}</dd></div>
-                      </dl>
-                      </div>
-
-                      <div className="tl-card-foot tl-rs-card-foot">
-                        <p className="tl-rs-seller">
-                          Sold by <strong>{seller?.name || 'Verified Fan'}</strong>
-                        </p>
-                        {isOwner ? (
-                          <div className="tl-rs-own">
-                            <span>Your active listing</span>
-                            <Link to="/my-nfts" className="tl-rs-textlink">Manage <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>
-                          </div>
-                        ) : (
-                          <button type="button" className="tl-btn tl-btn--green tl-rs-buy" onClick={() => openPurchase(item)}>
-                            <ShoppingBag className="w-4 h-4" aria-hidden="true" /> Buy for {rupees(item.resalePrice)}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : null}
-          <div className="tl-cover-shade" aria-hidden="true" />
-        </section>
-
-        {/* ---------- 3. How resale works (pinned on large screens) ---------- */}
-        <section className="tl-rs-steps-track" aria-labelledby="tl-rs-steps-title" data-header-light>
-          <div className="tl-rs-steps">
-            <header className="tl-rs-steps-head">
-              <p className="tl-eyebrow tl-rs-kicker">How resale works</p>
-              <h2 id="tl-rs-steps-title" className="tl-rs-display">
-                <span>List it fairly,</span>
-                <span>buy it safely,</span>
-                <span>walk in with a new QR.</span>
-              </h2>
-              <div className="tl-rs-steps-rail" aria-hidden="true"><span className="tl-rs-steps-fill" /></div>
-            </header>
-
-            <ol className="tl-rs-steps-list">
-              {RESALE_STEPS.map((step, i) => (
-                <li key={step.title} className="tl-rs-step">
-                  <span className="tl-rs-step-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-                  <div className="tl-rs-step-title">
-                    <p className="tl-rs-kicker">Step {i + 1}</p>
-                    <h3>{step.title}</h3>
-                  </div>
-                  <div className="tl-rs-step-copy">
-                    <p>{step.copy}</p>
-                    {step.link && (
-                      <Link to={step.link.to} className="tl-rs-textlink">
-                        {step.link.label} <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <div className="tl-cover-shade" aria-hidden="true" />
-          </div>
-        </section>
-
-        {/* ---------- 4. FAQs ---------- */}
-        <section className="tl-rs-faq" aria-labelledby="tl-rs-faq-title" data-header-light>
-          <div className="tl-rs-faq-head">
-            <p className="tl-rs-kicker">Resale rules</p>
-            <h2 id="tl-rs-faq-title" className="tl-rs-display"><span>Resale</span><span>FAQs</span></h2>
-          </div>
-          <div className="tl-rs-faq-list">
-            {RESALE_FAQS.map((item, i) => {
-              const open = openFaq === i;
-              return (
-                <div key={item.q} className={`tl-rs-faq-item${open ? ' is-open' : ''}`}>
-                  <h3>
-                    <button
-                      type="button"
-                      id={`tl-rs-faq-q${i}`}
-                      aria-expanded={open}
-                      aria-controls={`tl-rs-faq-a${i}`}
-                      onClick={() => setOpenFaq(open ? -1 : i)}
-                    >
-                      <span className="tl-rs-faq-num">{String(i + 1).padStart(2, '0')}</span>
-                      <span className="tl-rs-faq-q">{item.q}</span>
-                      <Plus className="tl-rs-faq-icon w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </h3>
-                  <div id={`tl-rs-faq-a${i}`} role="region" aria-labelledby={`tl-rs-faq-q${i}`} className="tl-rs-faq-a" inert={open ? undefined : ''}>
-                    <div><p>{item.a}</p></div>
-                  </div>
+            <>
+              <div className={`tl-nb-grid tl-rs-grid${loading ? ' is-refreshing' : ''}`} aria-busy={loading}>
+                {listings.slice(0, visible).map((item, i) => (
+                  <ResaleCard key={item.id} item={item} index={i} isOwner={user?.id === item.seller?.id} onBuy={() => openPurchase(item)} />
+                ))}
+              </div>
+              {listings.length > visible && (
+                <div className="tl-nb-more">
+                  <button type="button" className="tl-stage-btn is-outline" onClick={() => setVisible((n) => n + PER_LOAD)}>Load More</button>
+                  <p role="status">Showing {visible} of {listings.length}</p>
                 </div>
-              );
-            })}
-          </div>
-          <div className="tl-cover-shade" aria-hidden="true" />
-        </section>
-
-        {/* ---------- 5. Waitlist band ---------- */}
-        <section className="tl-rs-band" aria-labelledby="tl-rs-band-title" data-header-light>
-          <div className="tl-rs-band-inner">
-            <div>
-              <p className="tl-rs-kicker tl-rs-kicker--ink">Sold out?</p>
-              <h2 id="tl-rs-band-title" className="tl-rs-band-title">
-                <span>Be first</span>
-                <span>to know.</span>
-              </h2>
-              <p className="tl-rs-band-text">
-                Join the waitlist on a sold-out event’s page. When a fan lists a ticket for that event, you get a notification.
-              </p>
-            </div>
-            <div className="tl-rs-band-card">
-              <TicketIcon className="w-6 h-6" aria-hidden="true" />
-              <p><strong>Waitlist alerts.</strong> Delivered to your TicketLedger notifications.</p>
-              <Link to="/events" className="tl-btn tl-btn--dark">
-                Find an event <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-          <ul className="tl-rs-band-ticker" aria-label="How resale alerts work">
-            <li>Join a waitlist</li>
-            <li>Fan lists a ticket</li>
-            <li>You get notified</li>
-            <li>Buy within the cap</li>
-          </ul>
-          <div className="tl-cover-shade" aria-hidden="true" />
+              )}
+            </>
+          ) : null}
         </section>
 
         <SiteFooter />

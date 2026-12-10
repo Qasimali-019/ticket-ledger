@@ -1,0 +1,46 @@
+/* Phone menu (MobileMenu), shown by HomeHeader below 640px in place of the desktop columns */
+.tl-menu-panel.is-mobile {
+  left: 8px; right: 8px; padding: 0;
+  max-height: calc(100vh - var(--tl-header-h) - 8px);
+  max-height: calc(100dvh - var(--tl-header-h) - 8px);
+  overscroll-behavior: contain;
+  border: 1px solid rgba(74, 222, 128, 0.28); border-radius: 22px;
+  background:
+    radial-gradient(90% 40% at 0% 100%, rgba(22, 163, 74, 0.28) 0%, transparent 70%),
+    radial-gradient(80% 50% at 100% 45%, rgba(13, 80, 110, 0.35) 0%, transparent 70%),
+    #030e1a;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.tl-mm { padding: 0 12px 16px; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #fff; }
+
+/* Profile card over the stadium, tinted green */
+.tl-mm-user {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; align-items: center; gap: 16px;
+  margin: 0 -12px; padding: 22px 20px 20px;
+  border-radius: 21px 21px 0 0;
+}
+.tl-mm-user::before, .tl-mm-user::after { content: ''; position: absolute; inset: 0; z-index: -1; }
+.tl-mm-user::before { left: 35%; background: url('/hero/festival.jpg') center 78% / cover; filter: grayscale(1) contrast(1.15); opacity: 0.75; }
+.tl-mm-user::after { background: linear-gradient(90deg, #030e1a 34%, rgba(4, 60, 38, 0.72) 75%, rgba(16, 120, 66, 0.6) 100%), linear-gradient(180deg, transparent 55%, #030e1a 100%); }
+.tl-mm-user > svg { flex-shrink: 0; width: 22px; height: 22px; }
+.tl-mm-avatar { display: grid; place-items: center; flex-shrink: 0; width: 62px; height: 62px; border: 1.5px solid rgba(74, 222, 128, 0.55); border-radius: 50%; background: radial-gradient(circle, rgba(22, 163, 74, 0.35) 0%, #04150f 75%); color: #34e583; box-shadow: 0 0 20px rgba(34, 197, 94, 0.3); }
+.tl-mm-avatar svg { width: 32px; height: 32px; transform: rotate(-18deg); filter: drop-shadow(0 0 6px rgba(34, 197, 94, 0.7)); }
+.tl-mm-who { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.tl-mm-who strong { font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+.tl-mm-who small { font-size: 14px; color: rgba(255, 255, 255, 0.78); }
+.tl-mm-who strong, .tl-mm-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tl-mm-group { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid rgba(94, 234, 160, 0.3); }
+.tl-mm-link { display: flex; align-items: center; gap: 20px; min-height: 52px; padding: 0 12px; border: 1px solid transparent; border-radius: 16px; font-size: 17px; font-weight: 500; }
+.tl-mm-link svg { flex-shrink: 0; width: 25px; height: 25px; color: #34e583; stroke-width: 1.8; }
+.tl-mm-link span { flex: 1; }
+.tl-mm-link .tl-mm-go { width: 20px; height: 20px; color: rgba(255, 255, 255, 0.85); }
+.tl-mm-link:active { background: rgba(34, 197, 94, 0.12); }
+.tl-mm-link.is-active { border-color: rgba(74, 222, 128, 0.5); background: linear-gradient(90deg, rgba(22, 120, 66, 0.5), rgba(8, 48, 34, 0.5)); }
+
+.tl-mm-actions { display: flex; gap: 12px; padding-top: 8px; }
+.tl-mm-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 54px; border: 1px solid rgba(74, 222, 128, 0.45); border-radius: 18px; background: rgba(4, 24, 22, 0.8); color: #fff; font: 700 16px/1 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; }
+.tl-mm-btn svg { width: 21px; height: 21px; }
+.tl-mm-btn.is-green { border-color: transparent; background: linear-gradient(180deg, #34e583 0%, #16d06a 100%); color: #04210f; box-shadow: 0 0 24px rgba(34, 197, 94, 0.35); }
+.tl-mm a:focus-visible, .tl-mm button:focus-visible { outline: 2px solid #4ade80; outline-offset: -2px; }
