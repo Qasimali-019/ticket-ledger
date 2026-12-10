@@ -676,3 +676,8 @@
 /* Transfer: its own colour on hover (blue), so it never looks like the green Download button */
 .tl-pass-btn--outline:hover:not(:disabled) { border-color: #60a5fa; background: rgba(59, 130, 246, 0.16); color: #dbeafe; }
 .tl-pass-btn--outline:hover:not(:disabled) svg { color: #93c5fd; }
+
+/* History: what happened to the ticket in place of its QR */
+.tl-pass-over { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: min(220px, 100%); min-height: 200px; padding: 18px 14px; border: 1px dashed rgba(255, 255, 255, 0.24); border-radius: 14px; text-align: center; font-size: 13px; line-height: 1.45; color: rgba(243, 247, 244, 0.72); }
+.tl-pass-over svg { width: 34px; height: 34px; color: rgba(243, 247, 244, 0.8); }
+.tl-pass-over strong { font-size: 18px; color: #f3f7f4; }

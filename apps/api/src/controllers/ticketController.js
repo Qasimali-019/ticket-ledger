@@ -1,6 +1,6 @@
 import prisma from '../config/prisma.js';
 import nftService, { mintView } from '../services/nftService.js';
-import { ticketStates } from '../services/ticketStatus.js';
+import { refundView, ticketStates } from '../services/ticketStatus.js';
 
 // Explorer links only for tokens on Amoy itself (never for simulated tokens or other chains)
 import {
@@ -72,9 +72,9 @@ export const getMyNFTTickets = async (req, res) => {
     const tickets = await prisma.ticket.findMany({
       where: {
         userId,
-        status: { not: 'CANCELLED' },
-        // Paid tickets only: an unfinished checkout's placeholder tickets are never minted
-        order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED'] } },
+        // Paid tickets only: an unfinished checkout's placeholder tickets are never minted. Refunded and cancelled
+        // ones are kept for the History tab (states.stage)
+        order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED', 'REFUNDED'] } },
       },
       include: {
         event: {
@@ -92,8 +92,11 @@ export const getMyNFTTickets = async (req, res) => {
             status: true,
             startsAt: true,
             endsAt: true,
+            postponedAt: true,
+            reentryPolicy: true,
           },
         },
+        refund: { select: { status: true, amount: true, method: true, userId: true, processedAt: true, providerRef: true } },
         seat: {
           include: {
             tier: {
@@ -113,7 +116,7 @@ export const getMyNFTTickets = async (req, res) => {
     });
 
     // Tickets still waiting for their NFT are minted by the background job; nudge it for this customer
-    if (tickets.some((t) => mintView(t).status === 'PENDING')) nftService.retryDueMintsLater({ userId });
+    if (tickets.some((t) => t.status !== 'CANCELLED' && mintView(t).status === 'PENDING')) nftService.retryDueMintsLater({ userId });
 
     const formattedNFTs = await Promise.all(
       tickets.map(async (t) => {
@@ -163,6 +166,7 @@ export const getMyNFTTickets = async (req, res) => {
           states: ticketStates(t),
           qrNonce: t.qrNonce,
           activeResaleListing: t.resaleListings?.[0] || null,
+          refund: refundView(t),
           createdAt: t.createdAt,
         };
       })
@@ -253,7 +257,7 @@ export const getCustomerWallet = async (req, res) => {
       where: {
         userId,
         // Paid tickets only (an unfinished checkout's placeholder tickets have no valid pass)
-        order: { status: 'SUCCESSFUL' },
+        order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED', 'REFUNDED'] } },
       },
       include: {
         event: {
@@ -271,8 +275,11 @@ export const getCustomerWallet = async (req, res) => {
             status: true,
             startsAt: true,
             endsAt: true,
+            postponedAt: true,
+            reentryPolicy: true,
           },
         },
+        refund: { select: { status: true, amount: true, method: true, userId: true, processedAt: true, providerRef: true } },
         seat: {
           include: {
             tier: {
@@ -300,9 +307,11 @@ export const getCustomerWallet = async (req, res) => {
         const ownerWallet = t.ownerWallet || null;
         const mint = mintView(t);
 
-        // Signed gate pass (TL1…) and its manual code; generated on demand, never stored
-        const pass = await passFor(t);
-        const qrCodeDataUrl = await generateQRDataUrl(pass.code);
+        const states = ticketStates(t);
+        // Signed gate pass (TL1…) and its manual code; generated on demand, never stored. A ticket in History has no
+        // further use at a gate: no pass is sent for it
+        const pass = states.stage.tab === 'history' ? null : await passFor(t);
+        const qrCodeDataUrl = pass && await generateQRDataUrl(pass.code);
         const originalPrice = Number(t.price);
         const resalePriceCap = Math.floor((originalPrice * 110) / 100);
 
@@ -343,8 +352,8 @@ export const getCustomerWallet = async (req, res) => {
             },
             polygonscanUrl: mint.onChain?.explorerUrl || null,
           },
-          states: ticketStates(t),
-          qr: {
+          states,
+          qr: pass && {
             tokenRef: pass.tokenRef,
             code: pass.code,
             manualCode: pass.manualCode,
@@ -362,6 +371,7 @@ export const getCustomerWallet = async (req, res) => {
           checkedInAt: t.checkedInAt,
           gate: t.gate,
           activeResaleListing: t.resaleListings?.[0] || null,
+          refund: refundView(t),
           createdAt: t.createdAt,
           received: t.order.userId !== userId, // came by transfer or resale: the order is the first buyer's
           // For the ticket details view: what was paid, when, how and the references to quote

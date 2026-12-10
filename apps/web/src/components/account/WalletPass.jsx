@@ -6,6 +6,17 @@ import {
 import { categoryName } from '../home/homeData';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import { getEventVisual } from '../../utils/eventMedia';
+import { inHistory, refundNote, stageOf } from './bookings';
+
+// The pass's status colours (passes.css) by states.stage.status
+const STATUS_CLASS = { VALID: 'active', POSTPONED: 'pending', CHECKED_IN: 'scanned', ATTENDED: 'scanned', EXPIRED: 'expired', REFUND_PENDING: 'pending', REFUND_DELAYED: 'expired', REFUNDED: 'scanned', CANCELLED: 'cancelled', MOVED: 'transferred' };
+
+const PAST_NOTE = {
+  ATTENDED: 'This event is over. We hope you enjoyed it.',
+  EXPIRED: 'The event is over and this ticket was not used.',
+  CANCELLED: 'This ticket is no longer valid.',
+  MOVED: 'This ticket belongs to someone else now.',
+};
 
 /** Seat line for the pass: general admission has no row or seat number. */
 export const seatParts = (seat) => {
@@ -81,6 +92,10 @@ export default function WalletPass({
   const canMove = isActive && (t.states?.actions ? t.states.actions.canTransfer : true);
   const moveBlocked = t.states?.actions?.reason;
   const isScanned = t.status === 'SCANNED';
+  const stage = stageOf(t);
+  const past = inHistory(t);
+  // Checked in, and the organizer lets people leave and come back: the same QR is scanned again
+  const canReenter = stage.status === 'CHECKED_IN' && ev.reentryPolicy && ev.reentryPolicy !== 'NONE';
   const isInvalid = t.status === 'RESOLD' || t.status === 'TRANSFERRED';
   const time = formatEventTime(ev.time);
   const seat = seatParts(t.seat);
@@ -89,18 +104,18 @@ export default function WalletPass({
     onDetails && { label: 'Ticket details', icon: <ReceiptText className="w-4 h-4" aria-hidden="true" />, onClick: onDetails },
     canMove && { label: 'List for resale (≤110%)', icon: <Tag className="w-4 h-4" aria-hidden="true" />, onClick: onResale },
     { label: 'Ownership history', icon: <History className="w-4 h-4" aria-hidden="true" />, onClick: onHistory },
-    { label: verifying ? 'Checking…' : 'Check at gate', icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, onClick: onVerify, disabled: verifying },
-    { label: payloadOpen ? 'Hide signed pass' : 'Show signed pass', icon: <Code2 className="w-4 h-4" aria-hidden="true" />, onClick: onTogglePayload },
+    !past && { label: verifying ? 'Checking…' : 'Check at gate', icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, onClick: onVerify, disabled: verifying },
+    !past && { label: payloadOpen ? 'Hide signed pass' : 'Show signed pass', icon: <Code2 className="w-4 h-4" aria-hidden="true" />, onClick: onTogglePayload },
   ];
 
   return (
-    <article className={`tl-pass${isActive ? '' : ' is-muted'}`} data-reveal aria-label={`Ticket for ${ev.name}`}>
+    <article className={`tl-pass${isActive || canReenter ? '' : ' is-muted'}`} data-reveal aria-label={`Ticket for ${ev.name}`}>
       {/* The event's own photo behind the pass, as on the event page and the PDF tickets */}
       {photo && <div className="tl-pass-photo" style={{ backgroundImage: `url("${photo}")` }} aria-hidden="true" />}
       <div className="tl-pass-main">
         <div className="tl-pass-top">
           <p className="tl-pass-kicker">{[categoryName(ev.type, ev.categoryLabel), ev.city].filter(Boolean).join(' • ')}</p>
-          <span className={`tl-pass-status is-${unpaid ? 'pending' : expired ? 'expired' : t.status?.toLowerCase()}`}>{unpaid ? 'PAYMENT PENDING' : expired ? (t.states.entry.status === 'EXPIRED' ? 'EXPIRED' : 'CANCELLED') : t.status}</span>
+          <span className={`tl-pass-status is-${unpaid && !past ? 'pending' : STATUS_CLASS[stage.status]}`}>{unpaid && !past ? 'Payment pending' : stage.label}</span>
         </div>
         <h3 className="tl-pass-title">{ev.name}</h3>
 
@@ -132,13 +147,21 @@ export default function WalletPass({
           </p>
         )}
 
-        {payloadOpen && (
+        {payloadOpen && !past && (
           <pre className="tl-pass-payload">{t.qr?.code || ''}</pre>
         )}
 
       </div>
 
       <div className="tl-pass-stub">
+        {past ? (
+          <div className="tl-pass-over">
+            {['ATTENDED', 'REFUNDED'].includes(stage.status) ? <CheckCircle2 aria-hidden="true" /> : <History aria-hidden="true" />}
+            <strong>{stage.label}</strong>
+            <span>{refundNote(t) || PAST_NOTE[stage.status]}</span>
+            {stage.status === 'ATTENDED' && t.checkedInAt && <span>Checked in {new Date(t.checkedInAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}{t.gate ? `, ${t.gate}` : ''}</span>}
+          </div>
+        ) : (<>
         <div className="tl-pass-qr">
           {t.qr?.qrCodeDataUrl && !unpaid && <img src={t.qr.qrCodeDataUrl} alt={`Entry QR code for ${ev.name}`} />}
           {unpaid && (
@@ -148,7 +171,7 @@ export default function WalletPass({
               <span>Your entry QR appears here once the payment is confirmed.</span>
             </div>
           )}
-          {(isScanned || isInvalid) && (
+          {((isScanned && !canReenter) || isInvalid) && (
             <div className="tl-pass-qr-cover">
               {isScanned ? <CheckCircle2 className="w-8 h-8" aria-hidden="true" /> : <AlertTriangle className="w-8 h-8" aria-hidden="true" />}
               <strong>{isScanned ? 'Used' : 'QR no longer valid'}</strong>
@@ -165,7 +188,7 @@ export default function WalletPass({
         {t.qr?.manualCode && !unpaid && (
           <p className="tl-pass-code" aria-label={`Manual entry code ${t.qr.manualCode}`}>{t.qr.manualCode}</p>
         )}
-        <p className="tl-pass-scan">{unpaid ? 'Not valid until paid' : isActive ? 'Scan at entry' : isScanned ? 'Checked in' : expired ? t.states.entry.label : 'Not valid for entry'}</p>
+        <p className="tl-pass-scan">{unpaid ? 'Not valid until paid' : stage.status === 'POSTPONED' ? 'Postponed: new date to come' : isActive ? 'Scan at entry' : canReenter ? 'Checked in: keep this QR to come back in' : isScanned ? 'Checked in' : expired ? t.states.entry.label : 'Not valid for entry'}</p>
         <div className="tl-pass-badges">
           <p className="tl-pass-refresh">
             <Sun className="w-4 h-4" aria-hidden="true" /> Turn screen brightness up
@@ -173,8 +196,15 @@ export default function WalletPass({
           <span className="tl-pass-dot" aria-hidden="true" />
           <p className="tl-pass-verified"><ShieldCheck className="w-6 h-6" aria-hidden="true" /> Verified ticket</p>
         </div>
+        </>)}
       </div>
 
+      {past ? (
+        <div className="tl-pass-actions is-past">
+          {onDetails && <button type="button" className="tl-pass-btn tl-pass-btn--outline" onClick={onDetails}><ReceiptText className="w-5 h-5" aria-hidden="true" /> Ticket details</button>}
+          <button type="button" className="tl-pass-btn tl-pass-btn--outline" onClick={onHistory}><History className="w-5 h-5" aria-hidden="true" /> Ownership history</button>
+        </div>
+      ) : (
       <div className="tl-pass-actions">
         {/* Two PDF formats: the full A4 pass, or the standard 3.5 × 2 in ticket */}
         <MoreMenu
@@ -198,14 +228,15 @@ export default function WalletPass({
             <Send className="w-5 h-5" aria-hidden="true" /> Transfer<span className="tl-pass-phone-only">&nbsp;ticket</span>
           </button>
         ) : (
-          <span className="tl-pass-locked" title={moveBlocked || undefined}><Lock className="w-4 h-4" aria-hidden="true" /> {expired ? 'Event ended' : isActive && moveBlocked ? 'Event started' : `Can’t transfer (${t.status?.toLowerCase()})`}</span>
+          <span className="tl-pass-locked" title={moveBlocked || undefined}><Lock className="w-4 h-4" aria-hidden="true" /> {stage.status === 'POSTPONED' ? 'Event postponed' : expired ? 'Event ended' : isActive && moveBlocked ? 'Event started' : `Can’t transfer (${t.status?.toLowerCase()})`}</span>
         )}
         <MoreMenu items={moreItems} className="tl-pass-more--bar" />
         <p className="tl-pass-note tl-pass-phone-only"><Info className="w-4 h-4" aria-hidden="true" /> Keep this screen open at the gate</p>
       </div>
+      )}
 
       {/* Phones: the extra actions sit in a ··· button in the card's top-right corner */}
-      <MoreMenu items={moreItems} className="tl-pass-more--corner" compact />
+      {!past && <MoreMenu items={moreItems} className="tl-pass-more--corner" compact />}
     </article>
   );
 }

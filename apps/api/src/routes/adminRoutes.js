@@ -15,7 +15,7 @@ import {
 import { listEventsForReview, reviewEvent, getPendingCounts } from '../controllers/eventReviewController.js';
 import { listPromotions, reviewPromotion } from '../controllers/promotionController.js';
 import { listMints, retryMints, resolveMint, continueMintResolution, verifyMint } from '../controllers/mintAdminController.js';
-import { listScheduleChanges, reviewScheduleChange, listRefunds, retryRefundsHandler } from '../controllers/lifecycleController.js';
+import { listScheduleChanges, reviewScheduleChange, listRefunds, markRefundsSentHandler, retryRefundsHandler } from '../controllers/lifecycleController.js';
 import { requireAdmin } from '../services/adminAccess.js';
 import * as consoleCtl from '../controllers/adminConsoleController.js';
 
@@ -42,6 +42,7 @@ router.get('/schedule-changes', admin('admin.approvals'), listScheduleChanges);
 router.post('/schedule-changes/:id', admin('admin.approvals'), reviewScheduleChange);
 router.get('/refunds', admin('admin.finance'), listRefunds);
 router.post('/refunds/retry', admin('admin.finance'), retryRefundsHandler);
+router.post('/refunds/mark-sent', admin('admin.finance'), markRefundsSentHandler);
 router.get('/mints', admin('admin.view'), listMints);
 router.post('/mints/retry', admin('admin.approvals'), retryMints);
 router.post('/mints/:ticketId/resolve', admin('admin.approvals'), resolveMint);

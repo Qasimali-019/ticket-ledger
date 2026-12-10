@@ -57,7 +57,9 @@ export const TIMING_SELECT = { id: true, name: true, status: true, date: true, t
 
 /**
  * Background job (every 5 minutes, server.js): marks events whose end has passed as COMPLETED and cancels the
- * resale listings still open for them. Status only; tickets keep their own status (shown as expired).
+ * resale listings still open for them. Status only; tickets keep their own status (shown as expired). A postponed
+ * event waits for its new date: its old one has no meaning, and its holders keep their refund choice and the
+ * automatic cancellation (eventLifecycleService.runLifecycleJobs), which both need it not to be COMPLETED.
  * Returns { completed, listingsClosed }.
  */
 export async function completeEndedEvents(now = new Date(), db) {
@@ -65,6 +67,7 @@ export async function completeEndedEvents(now = new Date(), db) {
   const candidates = await prisma.event.findMany({
     where: {
       status: { in: ['PUBLISHED', 'PAUSED'] },
+      postponedAt: null,
       OR: [{ endsAt: { lte: now } }, { endsAt: null, date: { lte: now } }],
     },
     select: { ...TIMING_SELECT },
@@ -72,7 +75,7 @@ export async function completeEndedEvents(now = new Date(), db) {
   const ended = candidates.filter((e) => eventTiming(e, now).ended).map((e) => e.id);
   if (!ended.length) return { completed: 0, listingsClosed: 0 };
   const [done, listings] = await prisma.$transaction([
-    prisma.event.updateMany({ where: { id: { in: ended }, status: { in: ['PUBLISHED', 'PAUSED'] } }, data: { status: 'COMPLETED' } }),
+    prisma.event.updateMany({ where: { id: { in: ended }, status: { in: ['PUBLISHED', 'PAUSED'] }, postponedAt: null }, data: { status: 'COMPLETED' } }),
     prisma.resaleListing.updateMany({ where: { status: { in: ['ACTIVE', 'PAUSED'] }, ticket: { eventId: { in: ended } } }, data: { status: 'CANCELLED' } }),
   ]);
   return { completed: done.count, listingsClosed: listings.count };

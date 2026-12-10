@@ -2,7 +2,7 @@ import { z } from 'zod';
 import prisma from '../config/prisma.js';
 import { canManageEvent, reviewLocked, REVIEW_LOCK_MESSAGE } from '../utils/eventAccess.js';
 import { ScheduleError } from '../services/eventScheduleService.js';
-import { MAX_REFUND_ATTEMPTS, processRefunds } from '../services/refundService.js';
+import { MAX_REFUND_ATTEMPTS, RefundError, markRefundsSent, processRefunds } from '../services/refundService.js';
 import {
   LifecycleError,
   applyScheduleChange,
@@ -18,7 +18,7 @@ import {
 
 /** Maps service errors to responses; anything unexpected is a 500 with `fallback`. */
 const fail = (res, error, fallback) => {
-  if (error instanceof LifecycleError || error instanceof ScheduleError) {
+  if (error instanceof LifecycleError || error instanceof ScheduleError || error instanceof RefundError) {
     return res.status(error.status).json({ success: false, message: error.message, ...error.details });
   }
   if (error instanceof z.ZodError) return res.status(400).json({ success: false, message: error.errors[0]?.message || 'Invalid request' });
@@ -251,5 +251,21 @@ export const retryRefundsHandler = async (req, res) => {
     return res.json({ success: true, message: `${result.sent} refund${result.sent === 1 ? '' : 's'} sent${result.failed ? `, ${result.failed} failed again` : ''}.`, data: result });
   } catch (error) {
     return fail(res, error, 'Failed to retry refunds.');
+  }
+};
+
+const markSentSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(50),
+  reference: z.string().trim().min(4, 'Enter the refund reference from the payment provider.').max(120, 'The reference is too long.'),
+});
+
+/** POST /admin/refunds/mark-sent { ids, reference }: refunds made by hand in the payment provider's dashboard. */
+export const markRefundsSentHandler = async (req, res) => {
+  try {
+    const { ids, reference } = markSentSchema.parse(req.body);
+    const result = await markRefundsSent({ ids: [...new Set(ids)], reference, admin: req.user });
+    return res.json({ success: true, message: `${result.marked} refund${result.marked === 1 ? '' : 's'} marked as sent. The customer has been told.`, data: result });
+  } catch (error) {
+    return fail(res, error, 'Failed to mark the refund.');
   }
 };

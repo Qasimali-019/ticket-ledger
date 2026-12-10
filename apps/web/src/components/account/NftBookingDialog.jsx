@@ -3,6 +3,7 @@ import { Check, Copy, ReceiptText, Tag, X } from 'lucide-react';
 import WalletDialog, { WdRows, WdSection } from './WalletDialog';
 import { seatParts } from './WalletPass';
 import { eventWhen, eventWhere } from './BookingCard';
+import { inHistory, refundNote, stageOf } from './bookings';
 
 const pkr = (n) => `PKR ${Number(n || 0).toLocaleString('en-PK')}`;
 
@@ -10,7 +11,8 @@ function TicketRow({ ticket: t, busy, onList, onCancelListing, onRelist, onRecei
   const [copied, setCopied] = useState(false);
   const seat = seatParts(t.seat);
   const chain = t.blockchain || {};
-  const listing = t.activeResaleListing;
+  const past = inHistory(t);
+  const listing = past ? null : t.activeResaleListing;
   // The server decides (states.actions): only a valid ticket of an event that has not started can be listed
   const blocked = t.states?.actions && !t.states.actions.canResell ? t.states.actions.reason : null;
   const copy = () => {
@@ -27,11 +29,12 @@ function TicketRow({ ticket: t, busy, onList, onCancelListing, onRelist, onRecei
           {chain.mintStatus === 'VERIFIED' && chain.tokenId != null ? `TLT #${chain.tokenId} · verified` : chain.mintStatus === 'SIMULATED' ? `Demo NFT #${chain.tokenId}` : chain.mintLabel}
         </span>
       </div>
-      <p>{t.states?.entry?.label} · Paid {pkr(t.price)} · Resale limit {pkr(t.resalePriceCap)} (110%)</p>
+      <p>{past || stageOf(t).status === 'POSTPONED' ? stageOf(t).label : t.states?.entry?.label} · Paid {pkr(t.price)}{!past && ` · Resale limit ${pkr(t.resalePriceCap)} (110%)`}</p>
+      {past && refundNote(t) && <p>{refundNote(t)}</p>}
       {listing && <p className="is-listed">{listing.status === 'PAUSED' ? 'Listing paused: the event moved' : `Listed at ${pkr(listing.resalePrice)}`}</p>}
-      {!listing && blocked && blocked !== t.states?.entry?.label && <p>{blocked}</p>}
+      {!past && !listing && blocked && blocked !== t.states?.entry?.label && <p>{blocked}</p>}
       <div className="tl-nbd-actions">
-        {!listing && !blocked && t.status === 'ACTIVE' && (
+        {!past && !listing && !blocked && t.status === 'ACTIVE' && (
           <button type="button" className="is-primary" onClick={() => onList(t)}><Tag aria-hidden="true" /> List for resale</button>
         )}
         {listing?.status === 'PAUSED' && (

@@ -99,7 +99,51 @@ export function nftState(ticket) {
   };
 }
 
-/** All three, for API responses: { payment, entry, nft }. `order` needs `status`. */
+const STAGES = {
+  VALID: ['upcoming', 'Valid'],
+  POSTPONED: ['upcoming', 'Postponed'],
+  CHECKED_IN: ['upcoming', 'Checked in'],
+  ATTENDED: ['history', 'Attended'],
+  EXPIRED: ['history', 'Expired'],
+  REFUND_PENDING: ['history', 'Refund in progress'],
+  REFUND_DELAYED: ['history', 'Refund delayed'],
+  REFUNDED: ['history', 'Refunded'],
+  CANCELLED: ['history', 'Cancelled'],
+  MOVED: ['history', 'Moved to another holder'],
+};
+
+/**
+ * Where a ticket is shown to its holder: { status, tab: 'upcoming' | 'history', label }. A scanned ticket stays with
+ * the upcoming ones until the event is over (its holder may leave and come back in). Display only: whether the
+ * ticket opens the gate is entryState's and the gate's decision. `ticket.refund` is read when it was loaded.
+ */
+export function ticketStage(ticket, order = ticket.order, event = ticket.event || order?.event, now = new Date()) {
+  const status = (() => {
+    if (ticket.refund) {
+      if (ticket.refund.status === 'SUCCEEDED') return 'REFUNDED';
+      // Safepay and resale (no method) refunds are made by hand and are stored as FAILED until an admin marks them
+      // as sent: normal, not a delay
+      return ticket.refund.status === 'FAILED' && ticket.refund.method && ticket.refund.method !== 'SAFEPAY' ? 'REFUND_DELAYED' : 'REFUND_PENDING';
+    }
+    if (ticket.status === 'CANCELLED' || event?.status === 'CANCELLED') return 'CANCELLED';
+    if (!['ACTIVE', 'SCANNED'].includes(ticket.status)) return 'MOVED';
+    const ended = Boolean(event && (event.startsAt || event.date) && eventTiming(event, now).ended);
+    if (ticket.status === 'SCANNED') return ended ? 'ATTENDED' : 'CHECKED_IN';
+    // Postponed with no new date yet: the old date says nothing about the ticket
+    if (event?.postponedAt) return 'POSTPONED';
+    return ended ? 'EXPIRED' : 'VALID';
+  })();
+  const [tab, label] = STAGES[status];
+  return { status, tab, label };
+}
+
+/** The ticket's refund for its holder (null without one). `toYou`: the money goes to whoever paid for the ticket. */
+export const refundView = (ticket) => (ticket.refund ? {
+  amount: Number(ticket.refund.amount), method: ticket.refund.method, processedAt: ticket.refund.processedAt, toYou: ticket.refund.userId === ticket.userId,
+  reference: ticket.refund.userId === ticket.userId ? ticket.refund.providerRef || null : null,
+} : null);
+
+/** All of it, for API responses: { payment, entry, nft, stage, actions }. `order` needs `status`. */
 export const ticketStates = (ticket, order = ticket.order, event = ticket.event || order?.event) => {
   const entry = entryState(ticket, order, event);
   // What the holder may still do with it: only a valid ticket of an event that has not started can be moved
@@ -108,6 +152,7 @@ export const ticketStates = (ticket, order = ticket.order, event = ticket.event 
     payment: paymentState(order),
     entry,
     nft: nftState(ticket),
+    stage: ticketStage(ticket, order, event),
     actions: { canTransfer: !moveBlock, canResell: !moveBlock, reason: moveBlock || null },
   };
 };

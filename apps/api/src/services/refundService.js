@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import paymentService from './paymentService.js';
 import { notifyAdmins } from './notificationService.js';
 import { queueNftSync } from './nftSyncService.js';
+import { recordAdminAction } from './adminActions.js';
 
 /*
  * Refunds, one per ticket. The money goes back to whoever paid for the ticket last: the fan who bought it
@@ -100,6 +101,31 @@ export async function createRefunds(tx, tickets, reason) {
   return created;
 }
 
+/** Tells people their money was sent. `sent`: refunds with `event` and `providerRef`. */
+async function notifyRefundsSent(sent) {
+  // One "refund sent" email per person and event, with the total and the references
+  const groups = new Map();
+  for (const r of sent) {
+    const key = `${r.userId}|${r.eventId}`;
+    const g = groups.get(key) || { userId: r.userId, event: r.event, method: r.method, amount: 0, count: 0, refs: [] };
+    g.amount += Number(r.amount);
+    g.count += 1;
+    if (r.providerRef) g.refs.push(r.providerRef);
+    groups.set(key, g);
+  }
+  for (const g of groups.values()) {
+    await prisma.notification.create({
+      data: {
+        userId: g.userId,
+        type: 'REFUND_SENT',
+        title: `Refund sent: ${pkr(g.amount)} for “${g.event.name}”`,
+        message: `We’ve refunded ${pkr(g.amount)} for ${g.count} ticket${g.count === 1 ? '' : 's'} to “${g.event.name}” to ${methodText(g.method)}. Reference: ${g.refs.slice(0, 3).join(', ')}${g.refs.length > 3 ? ` and ${g.refs.length - 3} more` : ''}.`,
+        link: '/my-bookings',
+      },
+    });
+  }
+}
+
 /** Sends the given refunds through the payment gateways; one email per person per event for the ones sent. */
 export async function processRefunds(ids) {
   if (!ids?.length) return { sent: 0, failed: 0 };
@@ -137,27 +163,7 @@ export async function processRefunds(ids) {
     }
   }
 
-  // One "refund sent" email per person and event, with the total and the references
-  const groups = new Map();
-  for (const r of sent) {
-    const key = `${r.userId}|${r.eventId}`;
-    const g = groups.get(key) || { userId: r.userId, event: r.event, method: r.method, amount: 0, count: 0, refs: [] };
-    g.amount += Number(r.amount);
-    g.count += 1;
-    if (r.providerRef) g.refs.push(r.providerRef);
-    groups.set(key, g);
-  }
-  for (const g of groups.values()) {
-    await prisma.notification.create({
-      data: {
-        userId: g.userId,
-        type: 'REFUND_SENT',
-        title: `Refund sent: ${pkr(g.amount)} for “${g.event.name}”`,
-        message: `We’ve refunded ${pkr(g.amount)} for ${g.count} ticket${g.count === 1 ? '' : 's'} to “${g.event.name}” to ${methodText(g.method)}. Reference: ${g.refs.slice(0, 3).join(', ')}${g.refs.length > 3 ? ` and ${g.refs.length - 3} more` : ''}.`,
-        link: '/my-bookings',
-      },
-    });
-  }
+  await notifyRefundsSent(sent);
 
   // Admins hear about a failure the first time and when retries run out (not on every hourly attempt)
   const alert = failed.filter((r) => r.attempts === 1 || r.attempts >= MAX_REFUND_ATTEMPTS);
@@ -203,4 +209,45 @@ export async function retryRefunds() {
     take: 200,
   });
   return processRefunds(due.map((r) => r.id));
+}
+
+export class RefundError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * An admin made these refunds outside TicketLedger (Safepay refunds are made in its dashboard): records them as
+ * sent with the gateway's reference, and tells the customers. Cash refunds are confirmed at the box office instead.
+ * Each refund is claimed by its status, so one that is being sent or was already sent is never recorded twice.
+ * Returns { marked, skipped }.
+ */
+export async function markRefundsSent({ ids, reference, admin }) {
+  const refunds = await prisma.refund.findMany({ where: { id: { in: ids } }, include: { event: { select: { id: true, name: true } } } });
+  if (!refunds.length) throw new RefundError(404, 'Refund not found.');
+  if (refunds.some((r) => r.method === 'CASH')) throw new RefundError(400, 'Cash refunds are marked as paid at the organizer’s box office.');
+  const marked = await prisma.$transaction(async (tx) => {
+    const done = [];
+    for (const r of refunds) {
+      const { count } = await tx.refund.updateMany({
+        where: { id: r.id, status: { in: ['PENDING', 'FAILED'] } },
+        data: { status: 'SUCCEEDED', providerRef: reference, failureReason: null, processedAt: new Date() },
+      });
+      if (!count) continue;
+      await recordAdminAction(tx, {
+        admin, action: 'REFUND_MARKED_SENT', targetType: 'Refund', targetId: r.id, reversible: false,
+        summary: `Marked ${pkr(r.amount)} for “${r.event.name}” as refunded (ref ${reference})`,
+        before: { status: r.status }, after: { status: 'SUCCEEDED', reference },
+      });
+      done.push({ ...r, providerRef: reference });
+    }
+    return done;
+  });
+  if (!marked.length) throw new RefundError(409, 'This refund was already sent, or is being sent right now. Refresh the list.');
+  // The same reference covers several tickets of one payment: name it once
+  await notifyRefundsSent(marked.map((r, i) => (marked.findIndex((x) => x.userId === r.userId && x.eventId === r.eventId) === i ? r : { ...r, providerRef: null })))
+    .catch((e) => console.error('[Refunds] notice failed:', e.message));
+  return { marked: marked.length, skipped: ids.length - marked.length };
 }

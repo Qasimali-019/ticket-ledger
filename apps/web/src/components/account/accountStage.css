@@ -116,4 +116,10 @@
   .tl-acct--stage .tl-acct-stat { flex: 1; min-width: 0; column-gap: 12px; padding: 2px 16px; }
   .tl-acct--stage .tl-acct-stat > svg { width: 30px; height: 30px; }
 }
+/* Phones: a third count (an amount of money) takes a row of its own under the other two */
+@media (max-width: 559px) {
+  .tl-acct--stage .tl-acct-stats { flex-wrap: wrap; }
+  .tl-acct--stage .tl-acct-stat:nth-child(3) { flex: 1 0 calc(100% - 32px); margin: 0 16px; padding: 16px 0; border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.2); }
+  .tl-acct--stage .tl-acct-stat:nth-child(3) dd { white-space: nowrap; }
+}
 @media (prefers-reduced-motion: reduce) { .tl-stage-art { animation: none; } .tl-stage-btn { transition: none; } }

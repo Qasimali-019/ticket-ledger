@@ -10,7 +10,7 @@ import { getEventVisual } from '../utils/eventMedia';
 import { formatEventDate, formatEventTime } from '../utils/eventTime';
 import BookingList from '../components/account/BookingList';
 import { eventWhen, eventWhere } from '../components/account/BookingCard';
-import { countUpcoming, groupBookings } from '../components/account/bookings';
+import { countUpcoming, groupBookings, refundTotals, stageOf } from '../components/account/bookings';
 import { HeroWave, NeonBrandTicket } from '../components/account/StageArt';
 import '../components/account/accountStage.css';
 import '../components/account/passes.css';
@@ -18,7 +18,7 @@ import { useDialog } from '../components/ui/DialogProvider';
 import ResaleFeeLine from '../components/account/ResaleFeeLine';
 import WalletDialog, { WdRows, WdSection } from '../components/account/WalletDialog';
 import {
-  AlertTriangle, ArrowRightLeft, Calendar, CalendarDays, CheckCircle2, ExternalLink, FileText, History, MapPin, RefreshCw, Send, ShieldCheck, Ticket as TicketIcon, X,
+  AlertTriangle, ArrowRightLeft, Calendar, CalendarDays, CheckCircle2, ExternalLink, FileText, History, MapPin, RefreshCw, RotateCcw, Send, ShieldCheck, Ticket as TicketIcon, X,
 } from 'lucide-react';
 
 const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
@@ -121,7 +121,7 @@ function TicketDetails({ ticket: t, onClose }) {
       image={getEventVisual(ev).imageUrl}
       kicker="Ticket details"
       title={ev.name || 'Ticket'}
-      badge={{ label: t.status === 'ACTIVE' ? 'Valid for entry' : t.status, tone: t.status === 'ACTIVE' ? 'ok' : 'muted' }}
+      badge={{ label: stageOf(t).label, tone: stageOf(t).status === 'VALID' ? 'ok' : 'muted' }}
       subtitle={ticketRef(t.id)}
       sections={[
         { title: 'Ticket information', icon: <TicketIcon aria-hidden="true" />, rows: [
@@ -150,6 +150,9 @@ function TicketDetails({ ticket: t, onClose }) {
           { label: 'Invoice', value: o.invoiceNumber, copy: o.invoiceNumber, mono: true },
           { label: 'Paid with', value: METHOD_NAME[o.paymentMethod] || o.paymentMethod },
           { label: 'Transaction', value: o.transactionId, copy: o.transactionId, mono: true },
+          { label: 'Refund', value: t.refund ? `${pkr(t.refund.amount)} · ${t.refund.toYou ? stageOf(t).label : 'to the person who paid'}` : '' },
+          { label: 'Refunded on', value: when(t.refund?.processedAt) },
+          { label: 'Refund reference', value: t.refund?.reference, copy: t.refund?.reference, mono: true },
         ] },
         { title: 'NFT ownership', icon: <ShieldCheck aria-hidden="true" />, rows: [
           { label: 'NFT status', value: n.mintLabel },
@@ -233,7 +236,7 @@ export default function DigitalWallet() {
     const socket = connectSocket();
     socket.on('connect', () => socket.emit('join_user_room', user.id));
     socket.on('ticket:checked-in', ({ ticketId, checkedInAt, gate }) => {
-      setTickets((list) => list.map((t) => (t.id === ticketId ? { ...t, status: 'SCANNED', checkedInAt, gate } : t)));
+      setTickets((list) => list.map((t) => (t.id === ticketId ? { ...t, status: 'SCANNED', checkedInAt, gate, states: { ...t.states, stage: { status: 'CHECKED_IN', tab: 'upcoming', label: 'Checked in' } } } : t)));
     });
     return () => socket.disconnect();
   }, [user?.id]);
@@ -468,6 +471,7 @@ export default function DigitalWallet() {
   const bookings = useMemo(() => groupBookings(tickets), [tickets]);
   const opened = bookings.find((b) => b.key === openKey) || null;
   const firstLoad = loading && tickets.length === 0;
+  const refunded = refundTotals(tickets).sent;
   // A pop-up opened from a pass takes the passes' place; closing it comes back to them
   const passesShown = opened && !detailsTicket && !transferModalTicket && !resaleModalTicket && !historyModalTicket;
 
@@ -483,6 +487,7 @@ export default function DigitalWallet() {
       stats={firstLoad ? [] : [
         { value: tickets.length, label: 'Total Tickets', icon: TicketIcon },
         { value: countUpcoming(bookings), label: 'Upcoming Events', icon: CalendarDays },
+        ...(refunded ? [{ value: `PKR ${refunded.toLocaleString('en-PK')}`, label: 'Refunded', icon: RotateCcw }] : []),
       ]}
       actions={
         <>
@@ -545,7 +550,7 @@ export default function DigitalWallet() {
             className="is-passes"
             kicker={opened.status.label}
             title={opened.event.name}
-            subtitle={`${[eventWhen(opened.event), eventWhere(opened.event)].filter(Boolean).join(' · ')}. Only the current holder’s QR works: a transfer or resale replaces it.`}
+            subtitle={`${[eventWhen(opened.event), eventWhere(opened.event)].filter(Boolean).join(' · ')}.${opened.upcoming ? ' Only the current holder’s QR works: a transfer or resale replaces it.' : ''}`}
             onClose={() => setOpenKey(null)}
             footer={<button type="button" className="tl-wd-btn is-cancel" onClick={() => setOpenKey(null)}>Close</button>}
           >
