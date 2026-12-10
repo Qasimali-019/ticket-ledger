@@ -17,7 +17,11 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.ticketledger.gatescanner"
+      "package": "com.ticketledger.gatescanner",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -49,6 +53,12 @@
         }
       ]
     ],
-    "backgroundColor": "#040B15"
+    "backgroundColor": "#040B15",
+    "extra": {
+      "eas": {
+        "projectId": "181aeb91-7a02-4db4-bdcd-2e2843716c8d"
+      }
+    },
+    "owner": "qasimali019"
   }
 }

@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase private keys (secret): keep them outside the project
+*firebase-adminsdk*.json

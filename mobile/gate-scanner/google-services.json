@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "626501279378",
+    "project_id": "ticketledger-9adb3",
+    "storage_bucket": "ticketledger-9adb3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:626501279378:android:bcb83227c943ed9dba104b",
+        "android_client_info": {
+          "package_name": "com.ticketledger.gatescanner"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDM6lK8RZi-XHXID3Fw9TaCaFG-kg9LdXA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
