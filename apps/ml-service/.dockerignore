@@ -1,0 +1,15 @@
+# Only what the running service needs (data/ alone is about 11 GB on a development PC)
+*
+!requirements.txt
+!main.py
+!ml
+!scripts
+!models
+models/*
+!models/v0
+!reports
+reports/*
+!reports/v0
+!reports/public
+**/__pycache__
+**/*.pyc

@@ -67,8 +67,9 @@ services:
       TRUST_PROXY: "1"                   # nginx only; nginx works out the client address
       STORAGE_DRIVER: r2
       NODE_OPTIONS: --max-old-space-size=448
-      ML_SERVICE_URL: http://127.0.0.1:9 # phase 1: no ML service; refused instantly -> built-in rules
-      ML_SHADOW_ENABLED: "false"
+      ML_SERVICE_URL: http://ml:8000     # private network; if it is down the built-in rules answer
+      ML_SHADOW_ENABLED: "true"          # models score in the background only; rules make every decision
+      ML_INSIGHTS_ENABLED: "true"        # admin AI monitor (off by default in production)
     networks: [tl_private]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -85,6 +86,27 @@ services:
       restart_policy: { condition: on-failure, delay: 15s, max_attempts: 10, window: 120s }
       update_config:   { order: stop-first, failure_action: rollback, monitor: 60s }
       rollback_config: { order: stop-first }
+
+  ml:                                    # internal only: no published port, not on dokploy-network
+    image: ghcr.io/qasimali-019/ticketledger-ml:deployment
+    environment:                         # no env_file: this service gets its token and no other secret
+      ML_ENV: production
+      ML_SERVICE_TOKEN: ${ML_SERVICE_TOKEN}
+    networks: [tl_private]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    logging: *logging
+    deploy:
+      replicas: 1
+      resources:
+        limits:       { cpus: "0.50", memory: 768M }
+        reservations: { cpus: "0.05", memory: 384M }
+      restart_policy: { condition: on-failure, delay: 15s, max_attempts: 10, window: 120s }
+      update_config:  { order: stop-first }
 
   web:
     image: ghcr.io/qasimali-019/ticketledger-web:deployment

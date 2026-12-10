@@ -1,7 +1,7 @@
 # Builds the TicketLedger images on GitHub (never on the shared VPS) and, for pushes to `deployment`, asks Dokploy to
 # redeploy the TicketLedger stack. Siratal is never involved: only the TicketLedger compose webhook is called.
 #
-#   push to deployment  -> build api + web, tag <sha> and :deployment, push to GHCR, then call DOKPLOY_DEPLOY_WEBHOOK
+#   push to deployment  -> build api + web + ml, tag <sha> and :deployment, push to GHCR, then call DOKPLOY_DEPLOY_WEBHOOK
 #                          (repository secret). If the push adds a database migration, NOTHING is deployed: migrations
 #                          stay a manual step after a backup (deploy/ticketledger/RELEASE.md).
 #   tag tl-<n>          -> build and push only (no deploy).
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       build:
-        description: "api, web or both"
+        description: "api, web or both (both also builds ml)"
         default: both
       media_base_url:
         description: "Empty = videos stay in the web image"
@@ -95,6 +95,36 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/deployment" ]; then
             docker tag ghcr.io/qasimali-019/ticketledger-web:${{ env.WEB_TAG }} ghcr.io/qasimali-019/ticketledger-web:deployment
             docker push ghcr.io/qasimali-019/ticketledger-web:deployment
+          fi
+
+      - name: ML image
+        if: inputs.build != 'api' && inputs.build != 'web'
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/ml-service
+          platforms: linux/amd64
+          load: true
+          tags: ghcr.io/qasimali-019/ticketledger-ml:${{ env.TAG }}
+          cache-from: type=gha,scope=ml
+          cache-to: type=gha,scope=ml,mode=max
+      - name: Check the ML image (model fingerprints, start, token, the server's memory limit)
+        if: inputs.build != 'api' && inputs.build != 'web'
+        run: |
+          IMAGE=ghcr.io/qasimali-019/ticketledger-ml:${{ env.TAG }}
+          docker run --rm "$IMAGE" python scripts/verify_v0_artifacts.py
+          docker run -d --name ml-check --memory 768m -e ML_SERVICE_TOKEN=ci-check -p 127.0.0.1:8000:8000 "$IMAGE"
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8000/health && break; sleep 2; done
+          curl -fsS -H "X-ML-Token: ci-check" http://127.0.0.1:8000/v2/health || { docker logs ml-check; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/health)" = "401"
+          docker stats --no-stream ml-check
+          docker rm -f ml-check
+      - name: Push the ML image
+        if: inputs.build != 'api' && inputs.build != 'web'
+        run: |
+          docker push ghcr.io/qasimali-019/ticketledger-ml:${{ env.TAG }}
+          if [ "${{ github.ref }}" = "refs/heads/deployment" ]; then
+            docker tag ghcr.io/qasimali-019/ticketledger-ml:${{ env.TAG }} ghcr.io/qasimali-019/ticketledger-ml:deployment
+            docker push ghcr.io/qasimali-019/ticketledger-ml:deployment
           fi
 
       - name: Deploy to Dokploy (TicketLedger stack only)
