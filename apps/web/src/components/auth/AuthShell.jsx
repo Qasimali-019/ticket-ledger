@@ -235,7 +235,7 @@ export function Field({ label, labelHidden = false, hint, prefix, icon: Icon, er
           </button>
         )}
       </div>
-      {error && <p id={`${inputId}-error`} className="tl-auth-error">{error}</p>}
+      {error && <p id={`${inputId}-error`} className="tl-auth-error" role="alert">{error}</p>}
     </div>
   );
 }

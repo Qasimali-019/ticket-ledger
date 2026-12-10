@@ -46,6 +46,4 @@ test('the form and the API agree', () => {
   assert.equal(String(web.emailDomainTypo).replace(/\s/g, ''), String(emailDomainTypo).replace(/\s/g, ''));
   for (const ok of ['232482@students.au.edu.pk', 'person@gmail.com']) assert.equal(web.validateSignupEmail(ok), null, ok);
   for (const bad of ['abc', 'abc@', '@gmail.com', 'a b@gmail.com', 'abc@gmail', 'abc@.com', 'abc@-x.com', 'abc@x..com', 'abc@gmial.com', 'abc@gmail.com', '.abc@au.edu.pk']) assert.ok(web.validateSignupEmail(bad), bad);
-  assert.equal(web.needsEmailCheck('232482@students.au.edu.pk'), true);
-  assert.equal(web.needsEmailCheck('person@gmail.com'), false);
 });

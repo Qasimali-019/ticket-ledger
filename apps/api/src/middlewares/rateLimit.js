@@ -33,10 +33,11 @@ export const codeCheckRateLimiter = rateLimit({
   handler: tooManyRequests,
 });
 
-// Sign-up form's email check (a DNS lookup): 40 per minute per IP. The form works without it
+// Sign-up form's email check: 20 per minute per IP, because it says whether an address has an account. Over the
+// limit the form skips the early check, and signing up still refuses
 export const emailCheckRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: process.env.NODE_ENV === 'production' ? 40 : 200,
+  limit: process.env.NODE_ENV === 'production' ? 20 : 200,
   standardHeaders: true,
   legacyHeaders: false,
   skip: isTestRun,

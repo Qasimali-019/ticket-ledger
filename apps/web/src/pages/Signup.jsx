@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Mail, Lock, User, Phone, BriefcaseBusiness, RefreshCw } from 'lucide-react';
 import AuthShell, { Alert, Field, SubmitButton } from '../components/auth/AuthShell';
 import { getHomeRoute } from '../lib/session';
-import { needsEmailCheck, validateName, validateSignupEmail, validatePhone, validatePassword } from '../lib/validation';
+import { validateName, validateSignupEmail, validatePhone, validatePassword } from '../lib/validation';
 
 const ACCOUNT_TYPES = [
   { id: 'customer', label: 'Customer', icon: User },
@@ -40,6 +40,30 @@ export default function Signup() {
   // The address in the field now, for answers that arrive after it was changed
   const emailNow = useRef('');
   emailNow.current = form.email.trim().toLowerCase();
+  const emailAnswers = useRef(new Map()); // address -> the server's answer, so each one is asked once
+  const [takenEmail, setTakenEmail] = useState(''); // an address that already has an account
+
+  const askAboutEmail = async () => {
+    const email = emailNow.current;
+    if (validateSignupEmail(email)) return null;
+    // A failed check is ignored: the same rules run again when the form is sent
+    if (!emailAnswers.current.has(email)) {
+      const answer = await checkSignupEmail(email).catch(() => null);
+      if (!answer) return null;
+      emailAnswers.current.set(email, answer);
+    }
+    const answer = emailAnswers.current.get(email);
+    if (emailNow.current !== email) return null; // changed meanwhile
+    if (answer.taken) setTakenEmail(email);
+    return { email, ...answer };
+  };
+
+  // A complete address and a short pause in typing: say straight away when it already has an account
+  useEffect(() => {
+    if (restoring || !form.email) return undefined;
+    const timer = setTimeout(askAboutEmail, 600);
+    return () => clearTimeout(timer);
+  }, [form.email, restoring]);
 
   // Restore name, email, phone and account type from the server-side pending signup. The password is never
   // stored anywhere; in edit mode it can be left blank to keep the one already chosen.
@@ -93,22 +117,21 @@ export default function Signup() {
     }));
   };
 
-  // Leaving the field: the server looks up whether the domain can receive email. A failed lookup is ignored here;
-  // the same check runs again when the form is sent
-  const checkEmailDomain = async () => {
-    const email = form.email.trim().toLowerCase();
-    if (!needsEmailCheck(email)) return;
-    const result = await checkSignupEmail(email).catch(() => null);
-    if (!result || result.usable) return;
-    setFieldErrors((prev) => (emailNow.current === email ? { ...prev, email: result.message } : prev));
+  // Leaving the field: also say when the domain can't receive email. Not while typing, where a half-typed domain
+  // would be called wrong
+  const leaveEmail = async () => {
+    const answer = await askAboutEmail();
+    if (answer && !answer.usable && !answer.taken) setFieldErrors((prev) => ({ ...prev, email: answer.message }));
   };
+
+  const emailTaken = Boolean(takenEmail) && takenEmail === emailNow.current;
 
   const validate = () => {
     const errors = Object.fromEntries(
       ['name', 'email', 'phone', 'password', 'confirmPassword'].map((field) => [field, checkField(field, form)]),
     );
     setFieldErrors(errors);
-    return !Object.values(errors).some(Boolean);
+    return !emailTaken && !Object.values(errors).some(Boolean);
   };
 
   const handleSubmit = async (e) => {
@@ -138,7 +161,8 @@ export default function Signup() {
         // The pending signup expired or was verified elsewhere; continue as a fresh signup
         setEditingPending(false);
       }
-      if (err.code === 'EMAIL_NOT_USABLE') setFieldErrors((prev) => ({ ...prev, email: err.message }));
+      if (err.code === 'EMAIL_TAKEN') setTakenEmail(emailNow.current);
+      else if (err.code === 'EMAIL_NOT_USABLE') setFieldErrors((prev) => ({ ...prev, email: err.message }));
       else setError(err.message || 'Registration failed');
     } finally {
       setLoading(false);
@@ -187,7 +211,9 @@ export default function Signup() {
           </fieldset>
 
           <Field label="Full name" labelHidden icon={User} name="name" autoComplete="name" maxLength={50} value={form.name} onChange={update} placeholder="Full Name" error={fieldErrors.name} />
-          <Field label="Email address" labelHidden icon={Mail} type="email" name="email" autoComplete="email" value={form.email} onChange={update} onBlur={checkEmailDomain} placeholder="Email Address" error={fieldErrors.email} />
+          <Field label="Email address" labelHidden icon={Mail} type="email" name="email" autoComplete="email" value={form.email} onChange={update} onBlur={leaveEmail} placeholder="Email Address" error={emailTaken ? (
+            <>This email already has an account. <Link to="/login" state={{ email: takenEmail }}>Sign in</Link> or <Link to="/forgot-password" state={{ email: takenEmail }}>reset your password</Link>.</>
+          ) : fieldErrors.email} />
           <Field label="Mobile number" labelHidden icon={Phone} prefix="+92" type="tel" name="phone" autoComplete="tel" inputMode="tel" required value={form.phone} onChange={update} placeholder="Mobile Number" error={fieldErrors.phone} />
           <Field label="Password" labelHidden icon={Lock} type="password" name="password" autoComplete="new-password" value={form.password} onChange={update} placeholder={editingPending ? 'New password (blank keeps the old one)' : 'Password'} error={fieldErrors.password} />
           <Field label="Confirm password" labelHidden icon={Lock} type="password" name="confirmPassword" autoComplete="new-password" value={form.confirmPassword} onChange={update} placeholder="Confirm Password" error={fieldErrors.confirmPassword} />

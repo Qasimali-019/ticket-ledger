@@ -45,9 +45,6 @@ const oneSlip = (a, b) => {
 /** "gmail.com" for "gmial.com"; null when the domain is no obvious slip. */
 export const emailDomainTypo = (domain) => (NOT_TYPOS.includes(domain) ? null : TYPO_TARGETS.find((d) => oneSlip(domain, d)) || null);
 
-/** Whether the API still has to check that this (well-formed) address's domain can receive email. */
-export const needsEmailCheck = (email) => !validateSignupEmail(email) && !SIGNUP_EMAIL_DOMAINS.includes(email.trim().toLowerCase().split('@')[1]);
-
 export const validateSignupEmail = (email) => {
   const v = email.trim().toLowerCase();
   if (!v) return 'Enter your email address';

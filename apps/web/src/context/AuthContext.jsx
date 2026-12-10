@@ -237,7 +237,7 @@ export function AuthProvider({ children }) {
   };
 
   const signup = async (form) => authRequest('/signup', { body: form });
-  // { usable, message }: whether this address's domain can receive email
+  // { usable, taken, message }: whether a new account can use this address
   const checkSignupEmail = async (email) => (await authRequest('/email-check', { body: { email } })).data;
 
   // The unverified signup from this browser (identified by an httpOnly cookie) and its OTP timing

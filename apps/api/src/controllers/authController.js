@@ -213,12 +213,20 @@ const trackLogin = (req, userId, method, email) => {
 
 const unusableEmail = (res, message) => res.status(400).json({ success: false, code: 'EMAIL_NOT_USABLE', message });
 
-/** POST /api/auth/email-check { email }: whether this address could be used to sign up. Never says who has an account. */
+/**
+ * POST /api/auth/email-check { email }: { usable, taken, message }, asked by the sign-up form while it is filled in.
+ * Like signup itself it says when an address has an account, so it is rate limited. The address of this browser's
+ * own unfinished signup is not "taken".
+ */
 export const checkSignupEmail = async (req, res) => {
   try {
     const { email } = z.object({ email: signupEmailSchema }).parse(req.body);
+    const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (owner && owner.id !== (await findPendingSignupUser(req))?.id) {
+      return res.json({ success: true, data: { usable: false, taken: true, message: MESSAGES.EMAIL_EXISTS } });
+    }
     const problem = await emailDomainProblem(email);
-    return res.json({ success: true, data: { usable: !problem, message: problem } });
+    return res.json({ success: true, data: { usable: !problem, taken: false, message: problem } });
   } catch (error) {
     return handleError(res, error, 'Email check');
   }
@@ -252,7 +260,7 @@ export const signup = async (req, res) => {
     // (e.g. the same person's customer and organizer accounts).
     const existingUser = await prisma.user.findFirst({ where: { email } });
     if (existingUser) {
-      return res.status(409).json({ success: false, message: MESSAGES.EMAIL_EXISTS });
+      return res.status(409).json({ success: false, code: 'EMAIL_TAKEN', message: MESSAGES.EMAIL_EXISTS });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
@@ -281,7 +289,7 @@ export const signup = async (req, res) => {
       data: { email: user.email, ...(await getOtpTiming(user.id, 'VERIFY_EMAIL')) },
     });
   } catch (error) {
-    if (error?.code === 'P2002') return res.status(409).json({ success: false, message: MESSAGES.EMAIL_EXISTS });
+    if (error?.code === 'P2002') return res.status(409).json({ success: false, code: 'EMAIL_TAKEN', message: MESSAGES.EMAIL_EXISTS });
     return handleError(res, error, 'Registration');
   }
 };
@@ -338,7 +346,7 @@ export const updatePendingSignup = async (req, res) => {
     const others = { id: { not: user.id } };
 
     if (await prisma.user.findFirst({ where: { email, ...others } })) {
-      return res.status(409).json({ success: false, message: MESSAGES.EMAIL_EXISTS });
+      return res.status(409).json({ success: false, code: 'EMAIL_TAKEN', message: MESSAGES.EMAIL_EXISTS });
     }
 
     const emailChanged = email !== user.email;
@@ -382,7 +390,7 @@ export const updatePendingSignup = async (req, res) => {
   } catch (error) {
     // A concurrent signup took the email between the check and the update
     if (error?.code === 'P2002') {
-      return res.status(409).json({ success: false, message: MESSAGES.EMAIL_EXISTS });
+      return res.status(409).json({ success: false, code: 'EMAIL_TAKEN', message: MESSAGES.EMAIL_EXISTS });
     }
     return handleError(res, error, 'Signup update');
   }
