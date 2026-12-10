@@ -26,9 +26,9 @@ const niceTicks = (lo, hi, n = 4) => {
   if (!(hi > lo)) { const d = Math.abs(lo) || 1; lo -= d * 0.1; hi += d * 0.1; }
   const step0 = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(step0)), k = step0 / mag;
   const step = (k > 5 ? 10 : k > 2 ? 5 : k > 1 ? 2 : 1) * mag;
-  const out = [];
-  for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.001; v += step) out.push(Math.round(v / step) * step);
-  return out;
+  // The first tick is at or below the lowest value and the last at or above the highest, so no point leaves the plot
+  const from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9);
+  return Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step);
 };
 
 function Tip({ tip }) {
@@ -101,7 +101,7 @@ export function CalibrationChart({ bins, height = 240 }) {
   const [hover, setHover] = useState(null);
   const size = Math.min(W - PAD.l - 24, height - PAD.t - PAD.b);
   const max = Math.min(1, Math.max(0.05, ...bins.map((b) => Math.max(b.predicted, b.actual))) * 1.05);
-  const ticks = niceTicks(0, max, 4).filter((t) => t <= max + 1e-9);
+  const ticks = niceTicks(0, max, 4);
   const top = ticks[ticks.length - 1] || max;
   const x = (v) => PAD.l + (v / top) * size, y = (v) => PAD.t + size - (v / top) * size;
   const pct = (v) => `${Math.round(v * 1000) / 10}%`;

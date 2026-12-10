@@ -2429,6 +2429,8 @@ a.tl-apv-btn { text-decoration: none; }
 
 /* Charts */
 .tl-aov-page .tl-chart-tip { background: rgba(8, 24, 28, 0.96); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 10px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5); }
+.tl-aov-page .tl-mc-chart svg text { fill: rgba(226, 236, 232, 0.8); }
+.tl-aov-page .tl-mc-chart svg line { stroke: rgba(255, 255, 255, 0.14); }
 .tl-aov-page .tl-mc-tip { background: rgba(8, 24, 28, 0.96); border-color: rgba(255, 255, 255, 0.2); }
 .tl-aov-page :is(.tl-mc-tip span, .tl-mc-legend, .tl-mc-bars-n, .tl-ml-range-axis, .tl-mc-reasons em) { color: var(--aov-dim); background: transparent; }
 .tl-aov-page :is(.tl-mc-tip em, .tl-mc-bars-l, .tl-mc-bars b, .tl-mc-eff, .tl-ml-x .tl-ml-fig dd) { color: #fff; }
