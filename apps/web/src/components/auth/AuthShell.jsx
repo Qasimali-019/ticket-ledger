@@ -132,9 +132,9 @@ const PROMISES = [
  * Sign-in / sign-up layout shared by every auth screen (login, signup, verify, password reset, invites):
  * only the menu button on top, a green-tinted stadium behind everything, and a glowing two-panel card:
  * the stadium panel (lock-up, promise, ticket, three promises) and the dark glass form panel.
- * On phones the stadium panel shrinks to a banner.
+ * On phones the stadium panel shrinks to a banner. `formClass` styles one screen's form panel (sign-up).
  */
-export default function AuthShell({ eyebrow = 'Welcome to TicketLedger', title, subtitle, children, footer }) {
+export default function AuthShell({ eyebrow = 'Welcome to TicketLedger', title, subtitle, children, footer, formClass = '' }) {
   return (
     <div className="tl-home tl-auth">
       <div className="tl-auth-bg" aria-hidden="true">
@@ -169,7 +169,7 @@ export default function AuthShell({ eyebrow = 'Welcome to TicketLedger', title, 
               </div>
             </section>
 
-            <section className="tl-auth-form">
+            <section className={`tl-auth-form ${formClass}`.trim()}>
               <div className="tl-auth-form-inner">
                 {eyebrow && (
                   <p className="tl-auth-kicker">
@@ -209,34 +209,38 @@ export function Alert({ tone = 'error', children }) {
   );
 }
 
-/** Labelled input with a leading icon; password fields get a show / hide toggle. */
-export function Field({ label, hint, icon: Icon, error, type = 'text', id, ...inputProps }) {
+/**
+ * Labelled input with a leading icon; password fields get a show / hide toggle. `labelHidden` keeps the label for
+ * screen readers only (the placeholder names the field); `prefix` is fixed text before the input (+92).
+ */
+export function Field({ label, labelHidden = false, hint, prefix, icon: Icon, error, type = 'text', id, ...inputProps }) {
   const [shown, setShown] = useState(false);
   const autoId = useRef(`auth-${Math.random().toString(36).slice(2, 8)}`).current;
   const inputId = id || autoId;
   const isPassword = type === 'password';
   return (
     <div className="tl-auth-field">
-      <label htmlFor={inputId}>
-        {Icon && <Icon className="tl-auth-label-icon" aria-hidden="true" />}
+      <label htmlFor={inputId} className={labelHidden ? 'sr-only' : undefined}>
+        {Icon && !labelHidden && <Icon className="tl-auth-label-icon" aria-hidden="true" />}
         {label}
         {hint && <span> {hint}</span>}
       </label>
       <div className={`tl-auth-input${error ? ' has-error' : ''}`}>
         {Icon && <Icon className="w-5 h-5" aria-hidden="true" />}
-        <input id={inputId} type={isPassword && shown ? 'text' : type} aria-invalid={Boolean(error)} {...inputProps} />
+        {prefix && <span className="tl-auth-prefix">{prefix}</span>}
+        <input id={inputId} type={isPassword && shown ? 'text' : type} aria-invalid={Boolean(error)} aria-describedby={error ? `${inputId}-error` : undefined} {...inputProps} />
         {isPassword && (
           <button type="button" className="tl-auth-eye" onClick={() => setShown((s) => !s)} aria-label={shown ? 'Hide password' : 'Show password'}>
             {shown ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
           </button>
         )}
       </div>
-      {error && <p className="tl-auth-error">{error}</p>}
+      {error && <p id={`${inputId}-error`} className="tl-auth-error">{error}</p>}
     </div>
   );
 }
 
-export function SubmitButton({ loading, loadingText, children, disabled }) {
+export function SubmitButton({ loading, loadingText, children, disabled, arrow = true }) {
   return (
     <button type="submit" disabled={loading || disabled} className="tl-auth-submit">
       {loading ? (
@@ -247,7 +251,7 @@ export function SubmitButton({ loading, loadingText, children, disabled }) {
       ) : (
         <>
           {children}
-          <ArrowRight className="w-5 h-5" aria-hidden="true" />
+          {arrow && <ArrowRight className="w-5 h-5" aria-hidden="true" />}
         </>
       )}
     </button>

@@ -1,15 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Mail, Lock, User, Phone, Users, Building2, RefreshCw } from 'lucide-react';
+import { Mail, Lock, User, Phone, BriefcaseBusiness, RefreshCw } from 'lucide-react';
 import AuthShell, { Alert, Field, SubmitButton } from '../components/auth/AuthShell';
 import { getHomeRoute } from '../lib/session';
-import { validateName, validateSignupEmail, validatePhone, validatePassword, PASSWORD_HINT } from '../lib/validation';
+import { validateName, validateSignupEmail, validatePhone, validatePassword } from '../lib/validation';
 
 const ACCOUNT_TYPES = [
-  { id: 'customer', label: 'Customer', description: 'Buy and manage tickets', icon: Users },
-  { id: 'organizer', label: 'Event Organizer', description: 'Host and sell events', icon: Building2 },
+  { id: 'customer', label: 'Customer', icon: User },
+  { id: 'organizer', label: 'Event Organizer', icon: BriefcaseBusiness },
 ];
+
+// The form shows a fixed +92, so people type 300 1234567; a full 0300… or +92 300… (autofill, paste) works too
+const fullPhone = (v) => {
+  const s = v.trim();
+  return /^3/.test(s) ? `+92 ${s}` : s;
+};
+const shortPhone = (v) => (v || '').replace(/^\+92\s*/, '');
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -38,7 +45,7 @@ export default function Signup() {
     getPendingSignup()
       .then(({ data }) => {
         if (!active) return;
-        setForm((prev) => ({ ...prev, name: data.name, email: data.email, phone: data.phone, accountType: data.accountType }));
+        setForm((prev) => ({ ...prev, name: data.name, email: data.email, phone: shortPhone(data.phone), accountType: data.accountType }));
         setEditingPending(true);
         setAcceptedTerms(true);
       })
@@ -60,7 +67,7 @@ export default function Signup() {
       case 'email':
         return validateSignupEmail(value);
       case 'phone':
-        return value.trim() ? validatePhone(value) : 'Enter your mobile number';
+        return value.trim() ? validatePhone(fullPhone(value)) : 'Enter your mobile number';
       case 'password':
         return editingPending && !value ? null : validatePassword(value);
       case 'confirmPassword':
@@ -72,13 +79,14 @@ export default function Signup() {
 
   const update = (e) => {
     const { name, value } = e.target;
-    const next = { ...form, [name]: value };
+    const next = { ...form, [name]: name === 'phone' ? shortPhone(value) : value };
     setForm(next);
     setFieldErrors((prev) => ({
       ...prev,
-      [name]: checkField(name, next),
-      // A changed password re-checks the confirmation once one has been typed
-      ...(name === 'password' && next.confirmPassword ? { confirmPassword: checkField('confirmPassword', next) } : {}),
+      // An emptied field shows no error while typing; "Create Account" still asks for it
+      [name]: next[name] ? checkField(name, next) : null,
+      // A changed password re-checks the confirmation once both have been typed
+      ...(name === 'password' ? { confirmPassword: value && next.confirmPassword ? checkField('confirmPassword', next) : null } : {}),
     }));
   };
 
@@ -104,7 +112,7 @@ export default function Signup() {
       const payload = {
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
-        phone: form.phone.trim(),
+        phone: fullPhone(form.phone),
         password: form.password,
         accountType: form.accountType,
       };
@@ -125,17 +133,18 @@ export default function Signup() {
 
   return (
     <AuthShell
+      formClass="is-signup"
       eyebrow="Join TicketLedger"
-      title={editingPending ? 'Check your details' : 'Create your account'}
+      title={editingPending ? 'Check your details' : 'Create Your Account'}
       subtitle={
         editingPending
           ? "Fix anything that's wrong. If you change your email we'll send a new code to the new address."
-          : "We'll email you a 6-digit code to verify your address."
+          : 'Get started in seconds — verify your address and unlock verified ticketing.'
       }
       footer={
         <>
-          Already registered?{' '}
-          <Link to="/login">Sign in</Link>
+          Already have an account?{' '}
+          <Link to="/login">Sign In</Link>
         </>
       }
     >
@@ -148,32 +157,26 @@ export default function Signup() {
       ) : (
         <form onSubmit={handleSubmit} noValidate>
           <fieldset className="tl-auth-types">
-            <legend>Account type</legend>
+            <legend className="sr-only">Account type</legend>
             <div className="tl-auth-types-grid">
-              {ACCOUNT_TYPES.map(({ id, label, description, icon: Icon }) => {
+              {ACCOUNT_TYPES.map(({ id, label, icon: Icon }) => {
                 const selected = form.accountType === id;
                 return (
                   <label key={id} className={`tl-auth-type${selected ? ' is-selected' : ''}`}>
                     <input type="radio" name="accountType" value={id} checked={selected} onChange={update} className="sr-only" />
                     <Icon className="w-6 h-6" aria-hidden="true" />
-                    <span className="tl-auth-type-text">
-                      <strong>{label}</strong>
-                      <small>{description}</small>
-                    </span>
-                    <span className="tl-auth-radio" aria-hidden="true" />
+                    <strong>{label}</strong>
                   </label>
                 );
               })}
             </div>
           </fieldset>
 
-          <Field label="Full name" icon={User} name="name" autoComplete="name" maxLength={50} value={form.name} onChange={update} placeholder="Tariq Mehmood" error={fieldErrors.name} />
-          <Field label="Email address" icon={Mail} type="email" name="email" autoComplete="email" value={form.email} onChange={update} placeholder="name@gmail.com" error={fieldErrors.email} />
-          <Field label="Mobile number" icon={Phone} type="tel" name="phone" autoComplete="tel" inputMode="tel" required value={form.phone} onChange={update} placeholder="0300 1234567" error={fieldErrors.phone} />
-          <div className="tl-auth-pair">
-            <Field label="Password" hint={editingPending ? '(leave blank to keep)' : undefined} icon={Lock} type="password" name="password" autoComplete="new-password" value={form.password} onChange={update} placeholder={PASSWORD_HINT} error={fieldErrors.password} />
-            <Field label="Confirm password" icon={Lock} type="password" name="confirmPassword" autoComplete="new-password" value={form.confirmPassword} onChange={update} placeholder="Repeat password" error={fieldErrors.confirmPassword} />
-          </div>
+          <Field label="Full name" labelHidden icon={User} name="name" autoComplete="name" maxLength={50} value={form.name} onChange={update} placeholder="Full Name" error={fieldErrors.name} />
+          <Field label="Email address" labelHidden icon={Mail} type="email" name="email" autoComplete="email" value={form.email} onChange={update} placeholder="Email Address" error={fieldErrors.email} />
+          <Field label="Mobile number" labelHidden icon={Phone} prefix="+92" type="tel" name="phone" autoComplete="tel" inputMode="tel" required value={form.phone} onChange={update} placeholder="Mobile Number" error={fieldErrors.phone} />
+          <Field label="Password" labelHidden icon={Lock} type="password" name="password" autoComplete="new-password" value={form.password} onChange={update} placeholder={editingPending ? 'New password (blank keeps the old one)' : 'Password'} error={fieldErrors.password} />
+          <Field label="Confirm password" labelHidden icon={Lock} type="password" name="confirmPassword" autoComplete="new-password" value={form.confirmPassword} onChange={update} placeholder="Confirm Password" error={fieldErrors.confirmPassword} />
 
           <label className="tl-auth-check">
             <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} />
@@ -185,8 +188,8 @@ export default function Signup() {
             </span>
           </label>
 
-          <SubmitButton loading={loading} loadingText={editingPending ? 'Saving...' : 'Creating account...'}>
-            <span>{editingPending ? 'Save and continue' : 'Create account'}</span>
+          <SubmitButton arrow={false} loading={loading} loadingText={editingPending ? 'Saving...' : 'Creating account...'}>
+            <span>{editingPending ? 'Save and continue' : 'Create Account'}</span>
           </SubmitButton>
         </form>
       )}

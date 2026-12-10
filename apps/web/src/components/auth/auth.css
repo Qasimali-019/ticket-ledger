@@ -289,16 +289,32 @@
 .tl-auth-type:focus-within { box-shadow: 0 0 0 4px rgba(52, 211, 109, 0.2); }
 .tl-auth-type > svg { flex-shrink: 0; color: var(--au-mute); }
 .tl-auth-type.is-selected > svg { color: #34d36d; }
-.tl-auth-type-text { flex: 1; min-width: 0; }
-.tl-auth-type-text strong { display: block; font-size: 15px; font-weight: 700; color: #ffffff; }
-.tl-auth-type-text small { display: block; margin-top: 2px; font-size: 13px; color: var(--au-mute); }
-.tl-auth-radio { flex-shrink: 0; width: 22px; height: 22px; border: 1.5px solid rgba(244, 246, 243, 0.38); border-radius: 50%; display: grid; place-items: center; }
-.tl-auth-type.is-selected .tl-auth-radio { border-color: #34d36d; }
-.tl-auth-type.is-selected .tl-auth-radio::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #34d36d; box-shadow: 0 0 10px rgba(52, 211, 109, 0.8); }
-.tl-auth-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .tl-auth-check { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--au-dim); cursor: pointer; }
 .tl-auth-check input { width: 18px; height: 18px; margin-top: 1px; accent-color: #22c55e; flex-shrink: 0; }
 .tl-auth-check a { color: var(--au-green); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+
+/* Sign-up form: two pill buttons for the account type, rounded fields named by their placeholder, +92 before the number */
+.is-signup .tl-auth-kicker { font-size: 14px; font-weight: 600; letter-spacing: 0.04em; text-transform: none; }
+.is-signup .tl-auth-title { margin-top: 20px; font-size: clamp(30px, 3.1vw, 46px); }
+.is-signup .tl-auth-sub { margin-top: 12px; font-size: clamp(15px, 1.2vw, 18px); }
+.is-signup .tl-auth-body { margin-top: 26px; gap: 16px; }
+.is-signup .tl-auth-body form { gap: 16px; }
+.is-signup .tl-auth-types { margin-bottom: 8px; }
+.is-signup .tl-auth-types-grid { gap: clamp(10px, 1.6vw, 24px); }
+.is-signup .tl-auth-type { justify-content: center; min-height: 56px; padding: 8px 12px; border-color: rgba(244, 246, 243, 0.14); border-radius: 16px; color: var(--au-ink); }
+.is-signup .tl-auth-type strong { font-size: clamp(14px, 1.15vw, 17px); font-weight: 600; white-space: nowrap; }
+.is-signup .tl-auth-type > svg { color: inherit; }
+.is-signup .tl-auth-type.is-selected { border-color: rgba(187, 247, 208, 0.6); background: linear-gradient(180deg, #5cf096 0%, #22d66b 100%); color: #04210f; box-shadow: 0 0 26px rgba(34, 197, 94, 0.5); }
+.is-signup .tl-auth-type:focus-within:has(:focus-visible) { outline: 2px solid #ffffff; outline-offset: 3px; }
+.is-signup .tl-auth-input { gap: 18px; min-height: 58px; padding: 0 20px; border-color: rgba(244, 246, 243, 0.16); border-radius: 16px; }
+.is-signup .tl-auth-input > svg { flex-shrink: 0; width: 23px; height: 23px; color: rgba(244, 246, 243, 0.8); }
+.is-signup .tl-auth-input:focus-within > svg { color: #34d36d; }
+.is-signup .tl-auth-input input { height: 56px; }
+.tl-auth-prefix { padding-right: 18px; border-right: 1px solid rgba(244, 246, 243, 0.18); font-size: 17px; line-height: 28px; color: var(--au-ink); }
+.is-signup .tl-auth-submit { min-height: 58px; border-radius: 16px; font-size: 18px; }
+.is-signup .tl-auth-foot { display: flex; align-items: center; gap: 14px; margin-top: 20px; }
+.is-signup .tl-auth-foot::before, .is-signup .tl-auth-foot::after { content: ''; flex: 1; height: 1px; background: var(--au-line); }
+.is-signup .tl-auth-foot a { margin-left: 0; }
 
 /* Light-theme utility classes still used inside a few auth screens (reset code, verify, invites): dark equivalents */
 .tl-auth .text-slate-900, .tl-auth .text-slate-800 { color: var(--au-ink); }
@@ -346,6 +362,6 @@
   .tl-auth-cobrand-with { font-size: clamp(6px, 1.9vw, 8px); letter-spacing: 0.3em; }
   .tl-auth-cobrand-au { width: clamp(58px, 17vw, 78px); }
   .tl-auth-cobrand-rule { min-height: 46px; }
-  .tl-auth-types-grid, .tl-auth-pair, .tl-auth-demo-grid { grid-template-columns: 1fr; }
+  .tl-auth-demo-grid { grid-template-columns: 1fr; }
   .tl-auth-legal { justify-content: center; text-align: center; }
 }

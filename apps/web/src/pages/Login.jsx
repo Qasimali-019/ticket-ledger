@@ -139,6 +139,7 @@ export default function Login() {
         </div>
 
         <SubmitButton
+          arrow={false}
           loading={loading}
           loadingText="Signing in..."
           disabled={authLoading || !email.trim() || !password}
