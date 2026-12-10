@@ -4,6 +4,7 @@ import { getIO } from '../config/socket.js';
 import { deviceAuthStatus } from '../config/gateDeviceAuth.js';
 import { GateError, eventStats } from './checkinService.js';
 import { userRoom } from './socketAccess.js';
+import { deviceAction } from './gateNotices.js';
 
 /*
  * Scanner diagnostics and operational recovery for supervisors (gate.supervise).
@@ -173,6 +174,7 @@ export async function requestDeviceAction(req, event, deviceId, action) {
   const io = getIO();
   const sockets = io && d.lastUserId ? await io.in(userRoom(d.lastUserId)).fetchSockets() : [];
   if (sockets.length) io.to(userRoom(d.lastUserId)).emit('gate:device-action', { deviceKey: d.deviceKey, action, eventId: event.id, requestedBy: req.user.name, at: new Date().toISOString() });
+  await deviceAction(event, d, action); // the phone app isn't connected here: it gets a notification
   await prisma.auditLog.create({ data: { userId: req.user.id, companyId: event.companyId, actorRole: req.org?.role || req.user.role, action: 'GATE_DEVICE_ACTION_REQUESTED', targetType: 'GateDevice', targetId: d.id, ipAddress: req.ip || null, details: { eventId: event.id, action, delivered: sockets.length > 0, name: d.name } } });
   return { delivered: sockets.length > 0, action, label: DEVICE_ACTIONS[action] };
 }

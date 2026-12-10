@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import notificationService, { NOTIFICATION_TYPES } from '../services/notificationService.js';
 import fcmService from '../services/fcmService.js';
+import { isPushToken, registerPhone, removePhone } from '../services/pushService.js';
 
 /**
  * 1. Retrieve all notifications for the authenticated user
@@ -172,11 +173,44 @@ export const registerFCMToken = async (req, res) => {
 };
 
 /**
+ * 5b. Phone notifications: the app registers its Expo push token after sign-in and removes it at log out
+ */
+export const registerPushDevice = async (req, res) => {
+  const { token, platform } = req.body || {};
+  if (!isPushToken(token) || !['android', 'ios'].includes(platform)) {
+    return res.status(400).json({ success: false, message: 'A valid push token and platform (android or ios) are required.' });
+  }
+  try {
+    await registerPhone(prisma, req.user.id, { token, platform });
+    return res.status(200).json({ success: true, message: 'This phone gets notifications now.' });
+  } catch (error) {
+    console.error('Error registering push device:', error);
+    return res.status(500).json({ success: false, message: 'Could not register this phone for notifications.' });
+  }
+};
+
+export const removePushDevice = async (req, res) => {
+  const token = req.body?.token;
+  if (!isPushToken(token)) return res.status(400).json({ success: false, message: 'A valid push token is required.' });
+  try {
+    await removePhone(prisma, req.user.id, token);
+    return res.status(200).json({ success: true, message: 'This phone no longer gets notifications.' });
+  } catch (error) {
+    console.error('Error removing push device:', error);
+    return res.status(500).json({ success: false, message: 'Could not remove this phone.' });
+  }
+};
+
+/**
  * 6. Send Test / Simulated Multi-Channel Notification
  */
 export const sendTestNotification = async (req, res) => {
   try {
     const { type, title, message, data, targetUserId, sendEmail = true, sendPush = true } = req.body;
+    // Only an admin may send a test to someone else: it reaches their inbox and their phone
+    if (targetUserId && targetUserId !== req.user.id && req.user.role !== 'SUPER_ADMIN') {
+      return res.status(403).json({ success: false, message: 'You can only send a test notification to yourself.' });
+    }
     const userId = targetUserId || req.user.id;
 
     const validTypes = Object.values(NOTIFICATION_TYPES);

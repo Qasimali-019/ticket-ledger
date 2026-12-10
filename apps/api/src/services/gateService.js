@@ -5,6 +5,7 @@ import { GateError, broadcast, evaluate, eventStats, resolveGate } from './check
 import { supervisorRoom } from './socketAccess.js';
 import { deviceHealth, openConflictsByDevice } from './gateDiagnosticsService.js';
 import { deviceAuthStatus } from '../config/gateDeviceAuth.js';
+import { deviceChanged, exceptionDecided, gateChanged, gatesAssigned, reentryChanged } from './gateNotices.js';
 
 /*
  * Gate management for supervisors (permission gate.supervise): gates and their types, ticket-type limits and
@@ -65,11 +66,13 @@ export async function createGate(req, event, input) {
   const data = pick(input, GATE_FIELDS);
   data.allowedTierIds = await checkTiers(event.id, data.allowedTierIds);
   try {
-    return await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       const g = await tx.eventGate.create({ data: { ...data, eventId: event.id } });
       await audit(tx, { req, companyId: event.companyId, action: 'GATE_CREATED', targetType: 'EventGate', targetId: g.id, details: { eventId: event.id, eventName: event.name, after: data } });
       return g;
     });
+    await gateChanged(event, null, created);
+    return created;
   } catch (e) {
     if (e.code === 'P2002') throw new GateError(409, 'This event already has a gate with that name.');
     throw e;
@@ -94,6 +97,7 @@ export async function updateGate(req, event, gateId, input) {
         prisma.ticket.updateMany({ where: { eventId: event.id, gate: g.name }, data: { gate: data.name } }),
       ]);
     }
+    await gateChanged(event, g, updated);
     return updated;
   } catch (e) {
     if (e.code === 'P2002') throw new GateError(409, 'This event already has a gate with that name.');
@@ -114,6 +118,7 @@ export async function deleteGate(req, event, gateId) {
     await tx.eventGate.delete({ where: { id: gateId } });
     await audit(tx, { req, companyId: event.companyId, action: 'GATE_DELETED', targetType: 'EventGate', targetId: gateId, details: { eventId: event.id, name: g.name } });
   });
+  if (g.active) await gateChanged(event, g, null);
   return { deleted: true };
 }
 
@@ -124,6 +129,7 @@ export async function setPolicy(req, event, { reentryPolicy, maxReentries }) {
     await tx.event.update({ where: { id: event.id }, data });
     await audit(tx, { req, companyId: event.companyId, action: 'GATE_REENTRY_POLICY_CHANGED', targetType: 'Event', targetId: event.id, details: { eventName: event.name, before: { reentryPolicy: event.reentryPolicy, maxReentries: event.maxReentries }, after: data } });
   });
+  await reentryChanged(event, data);
   return data;
 }
 
@@ -154,6 +160,7 @@ export async function setStaffGates(req, event, staffId, gateIds) {
     await audit(tx, { req, companyId: event.companyId, action: 'GATE_STAFF_ASSIGNED', targetType: 'User', targetId: staffId, details: { eventId: event.id, eventName: event.name, staffEmail: person.email, before: person.gateIds, after: gates.map((g) => g.name) } });
   });
   getIO()?.to(`user_${staffId}`).emit('gate:assignments-changed', { eventId: event.id });
+  if ([...person.gateIds].sort().join() !== gates.map((g) => g.id).sort().join()) await gatesAssigned(event, staffId, gates.map((g) => g.name));
   return { staffId, gateIds: gates.map((g) => g.id) };
 }
 
@@ -247,6 +254,7 @@ export async function updateDevice(req, event, deviceId, { name, status, reason,
   // The device stops at its next request; this tells it at once if it is connected
   if (d.lastUserId && action === 'GATE_DEVICE_REVOKED') getIO()?.to(`user_${d.lastUserId}`).emit('gate:device-revoked', { deviceKey: d.deviceKey });
   if (d.lastUserId && action === 'GATE_DEVICE_ENROLLMENT_RESET') getIO()?.to(`user_${d.lastUserId}`).emit('gate:device-reset', { deviceKey: d.deviceKey });
+  await deviceChanged(event, d, action);
   return deviceView(u);
 }
 
@@ -318,6 +326,7 @@ export async function decideException(req, event, exceptionId, { approve, note }
     return tx.gateException.findUnique({ where: { id: ex.id } });
   });
   getIO()?.to(`user_${ex.requestedById}`).emit('gate:exception-decided', { id: ex.id, status: updated.status, note });
+  await exceptionDecided(req, event, ex, approve, note);
   if (approve) await broadcast(event.id, null);
   return updated;
 }

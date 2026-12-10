@@ -209,6 +209,10 @@ export async function postponeEvent({ event, actor, reason }) {
   followers.forEach((userId) =>
     notes.push({ userId, type: 'WISHLIST_EVENT_POSTPONED', title: `Postponed: ${event.name}`, message: `“${event.name}” (${slot}), which you saved, has been postponed. We’ll let you know the new date.`, link: `/events/${event.id}` }),
   );
+  const staff = await prisma.staffEventAssignment.findMany({ where: { eventId: event.id }, select: { staffId: true } });
+  staff.forEach(({ staffId }) =>
+    notes.push({ userId: staffId, type: 'STAFF_EVENT_POSTPONED', title: `Gate duty postponed: ${event.name}`, message: `“${event.name}” (${slot}) has been postponed. You’ll hear the new date as soon as it is set.`, link: '/staff/events' }),
+  );
   notes.push({
     userId: event.company.userId,
     type: 'SCHEDULE_CHANGE_POSTPONED',

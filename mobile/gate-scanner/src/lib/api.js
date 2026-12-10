@@ -180,4 +180,6 @@ export async function logout() {
 export const api = {
   get: (url, config = {}) => request({ ...config, method: 'get', url }),
   post: (url, data, config = {}) => request({ ...config, method: 'post', url, data }),
+  patch: (url, data, config = {}) => request({ ...config, method: 'patch', url, data }),
+  delete: (url, config = {}) => request({ ...config, method: 'delete', url }),
 };

@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { eventTiming } from './eventTiming.js';
 import { AccessError } from './orgAccess.js';
 import { orgAudit } from './orgService.js';
+import { staffAssigned, staffUnassigned } from './gateNotices.js';
 import { assertVenueFree, resolveSchedule, toPktParts, ScheduleError, venueOf } from './eventScheduleService.js';
 
 /*
@@ -343,12 +344,14 @@ export async function setEventStaff(req, ctx, eventId, memberId, assign) {
   const m = await prisma.organizationMember.findFirst({ where: { id: memberId, companyId: e.companyId, status: 'ACTIVE' }, include: { user: { select: { email: true } } } });
   if (!m) throw new AccessError(404, 'Member not found.');
   if (!EVENT_SCOPED_ROLES.includes(m.role)) throw new AccessError(409, 'This member works on every event of the organization already.');
+  const had = await prisma.staffEventAssignment.count({ where: { staffId: m.userId, eventId } });
   if (assign) await prisma.staffEventAssignment.upsert({ where: { staffId_eventId: { staffId: m.userId, eventId } }, update: {}, create: { staffId: m.userId, eventId, assignedById: req.user.id } });
   else {
     await prisma.staffEventAssignment.deleteMany({ where: { staffId: m.userId, eventId } });
     await prisma.gateAssignment.deleteMany({ where: { staffId: m.userId, eventId } });
   }
   await orgAudit(prisma, { req, ctx, action: assign ? 'EVENT_STAFF_ASSIGNED' : 'EVENT_STAFF_REMOVED', targetType: 'Event', targetId: eventId, details: { eventName: e.name, memberEmail: m.user.email, role: m.role } });
+  if (m.role === 'GATE_STAFF' && Boolean(had) !== Boolean(assign)) await (assign ? staffAssigned : staffUnassigned)(m.userId, [eventId]);
   return eventStaff(ctx, eventId);
 }
 

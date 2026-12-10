@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { escapeHtml, sendEmailNotification } from '../services/emailService.js';
+import { pushNotifications } from '../services/pushService.js';
 import { OFFICIAL_EMAIL } from './brand.js';
 
 const FRONTEND = () => process.env.FRONTEND_URL || 'http://localhost:5173';
@@ -140,11 +142,15 @@ const prisma = base
           async create({ args, query }) {
             const row = await query(args);
             emailNotifications(row);
+            pushNotifications(base, row);
             return row;
           },
           async createMany({ args, query }) {
-            const result = await query(args);
-            emailNotifications(args.data);
+            // Ids are made here (not by the database) so the phone notification can name the row it is about
+            const data = (Array.isArray(args.data) ? args.data : [args.data]).map((r) => ({ id: randomUUID(), ...r }));
+            const result = await query({ ...args, data });
+            emailNotifications(data);
+            pushNotifications(base, data);
             return result;
           },
         },

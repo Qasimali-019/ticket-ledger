@@ -32,6 +32,7 @@ import { completeEndedEvents } from './services/eventTiming.js';
 import { processGateAdvice } from './services/gateAdviceJob.js';
 import { runMlJobs } from './services/ml/jobs.js';
 import { runEventReminders } from './services/eventReminderJob.js';
+import { runDutyReminders, runGateTraffic } from './services/gateNotices.js';
 
 const PORT = process.env.PORT || 5000;
 
@@ -204,6 +205,15 @@ async function startServer() {
   const reminders = () => runEventReminders().then((r) => (r.holders || r.winback) && console.log('[Event reminders]', JSON.stringify(r))).catch((e) => console.error('[Event reminders] failed:', e.message));
   setTimeout(reminders, 2 * 60 * 1000).unref();
   setInterval(reminders, 30 * 60 * 1000).unref();
+
+  // Gate staff (services/gateNotices.js): every minute, a warning when a gate is at its capacity; every 10 minutes,
+  // reminders the day before and 3 hours before an event they work at. Nobody gets the same one twice.
+  const traffic = () => runGateTraffic().then((r) => r.alerts && console.log('[Gate traffic]', JSON.stringify(r))).catch((e) => console.error('[Gate traffic] failed:', e.message));
+  setTimeout(traffic, 25 * 1000).unref();
+  setInterval(traffic, 60 * 1000).unref();
+  const duty = () => runDutyReminders().then((r) => r.sent && console.log('[Duty reminders]', JSON.stringify(r))).catch((e) => console.error('[Duty reminders] failed:', e.message));
+  setTimeout(duty, 100 * 1000).unref();
+  setInterval(duty, 10 * 60 * 1000).unref();
 
   server.listen(PORT, () => {
     console.log(`🚀 TicketLedger Express API is running on http://localhost:${PORT}`);

@@ -6,6 +6,8 @@ import {
   markAllNotificationsAsRead,
   deleteNotification,
   registerFCMToken,
+  registerPushDevice,
+  removePushDevice,
   sendTestNotification,
   previewEmailHTML,
 } from '../controllers/notificationController.js';
@@ -19,6 +21,8 @@ router.get('/preview-email', previewEmailHTML);
 router.use(requireAuth);
 
 router.get('/', getMyNotifications);
+router.post('/push-device', registerPushDevice);
+router.delete('/push-device', removePushDevice); // before /:id
 router.patch('/read-all', markAllNotificationsAsRead);
 router.patch('/:id/read', markNotificationAsRead);
 router.delete('/:id', deleteNotification);

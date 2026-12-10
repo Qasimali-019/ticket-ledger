@@ -9,6 +9,7 @@ import { getScopedEventIds } from '../services/accessService.js';
 import { ALL_PERMISSIONS, AccessError, canAccessEvent, requestContext } from '../services/orgAccess.js';
 import { deactivateMember, expireStaleInvites, orgAudit, reactivateMember } from '../services/orgService.js';
 import { INVITE_TTL_MS, MESSAGES } from '../config/auth.js';
+import { staffAssigned } from '../services/gateNotices.js';
 
 /*
  * Gate staff (scanner) management: the Gate Staff tab of the Team page and the event pages. Gate staff are
@@ -130,12 +131,14 @@ export const createInvite = async (req, res) => {
       }
       if (membership) {
         // Same organization: assign the existing member to this event, no new invite needed
+        const had = await prisma.staffEventAssignment.count({ where: { staffId: existing.id, eventId } });
         const assignment = await prisma.staffEventAssignment.upsert({
           where: { staffId_eventId: { staffId: existing.id, eventId } },
           update: {},
           create: { staffId: existing.id, eventId, assignedById: req.user.id },
         });
         await orgAudit(prisma, { req, ctx, action: 'ORG_MEMBER_EVENTS_CHANGED', targetType: 'OrganizationMember', targetId: membership.id, after: { added: [eventId] }, details: { userId: existing.id, email } });
+        if (!had && membership.role === 'GATE_STAFF') await staffAssigned(existing.id, [eventId]);
         return res.status(200).json({
           success: true,
           message: `${existing.name} already has a staff account and is now assigned to ${event.name}.`,

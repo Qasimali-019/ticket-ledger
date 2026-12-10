@@ -6,6 +6,7 @@ import { reauthorizeUserRooms } from './socketAccess.js';
 import { INVITE_TTL_MS } from '../config/auth.js';
 import { sha256 } from './tokenService.js';
 import { sendOrgInviteEmail } from './emailService.js';
+import { staffAssigned, staffUnassigned } from './gateNotices.js';
 import {
   AccessError,
   ALL_PERMISSIONS,
@@ -188,7 +189,7 @@ export async function updateMember(req, ctx, memberId, { role, grantedPermission
 
 /** Replaces the member's event assignments within this organization (staff.manage). */
 export async function setMemberEvents(req, ctx, memberId, eventIds) {
-  const { m, removed } = await prisma.$transaction(async (tx) => {
+  const { m, removed, added } = await prisma.$transaction(async (tx) => {
     const m = await loadMember(tx, ctx, memberId);
     if (m.status === 'REMOVED') throw new AccessError(409, 'This member was removed.');
     assertCanManage(ctx, m);
@@ -203,9 +204,13 @@ export async function setMemberEvents(req, ctx, memberId, eventIds) {
     if (removed.length || added.length) {
       await orgAudit(tx, { req, ctx, action: 'ORG_MEMBER_EVENTS_CHANGED', targetType: 'OrganizationMember', targetId: m.id, before: { eventIds: current }, after: { eventIds: [...current.filter((id) => !removed.includes(id)), ...added] }, details: { userId: m.userId, email: m.user.email, added, removed } });
     }
-    return { m, removed };
+    return { m, removed, added };
   });
   notifyAccessChange(m.userId, ctx.companyId, removed);
+  if (m.role === 'GATE_STAFF') {
+    await staffAssigned(m.userId, added);
+    await staffUnassigned(m.userId, removed);
+  }
   return getMember(ctx, m.id);
 }
 

@@ -35,6 +35,11 @@ export function peakHourShare(curve) {
 /** Minutes the last person in the peak hour waits when arrivals exceed capacity (queue builds for one hour). */
 export const waitMinutes = (peakPerHour, capacityPerHour) => (peakPerHour > capacityPerHour ? round(((peakPerHour - capacityPerHour) / capacityPerHour) * 60) : 0);
 
+/** The emptiest of `others` (with their utilisation) that accepts everything `gate` accepts, so nobody is refused there. */
+export const quieterGate = (gate, others) => others
+  .filter((t) => t.id !== gate.id && (!t.allowedTierIds.length || (gate.allowedTierIds.length && gate.allowedTierIds.every((id) => t.allowedTierIds.includes(id)))))
+  .sort((p, q) => p.utilisation - q.utilisation)[0];
+
 const status = (u) => (u > 1 ? 'OVERLOADED' : u >= BUSY ? 'BUSY' : 'OK');
 
 /** Max flow (Edmonds-Karp) on a small dense graph of real capacities. Returns the flow matrix. */
@@ -220,10 +225,7 @@ export async function gateLoadPlan(event, { now = new Date() } = {}) {
     for (const g of perGate.filter((x) => x.status === 'OVERLOADED')) {
       const gate = ev.gates.find((x) => x.id === g.gateId);
       // Divert to the emptiest gate that accepts everything this gate accepts (so nobody is refused there)
-      const to = perGate
-        .filter((x) => x.gateId !== g.gateId && x.utilisation < BUSY)
-        .filter((x) => { const t = ev.gates.find((y) => y.id === x.gateId); return !t.allowedTierIds.length || (gate.allowedTierIds.length && gate.allowedTierIds.every((id) => t.allowedTierIds.includes(id))); })
-        .sort((p, q) => p.utilisation - q.utilisation)[0];
+      const to = quieterGate(gate, perGate.filter((x) => x.utilisation < BUSY).map((x) => ({ ...ev.gates.find((y) => y.id === x.gateId), ...x })));
       const excess = Math.ceil(g.perHour - gate.capacityPerHour);
       divert.push(to
         ? { from: g.name, to: to.name, perHour: excess, text: `${g.name} is at ${Math.round(g.utilisation * 100)}%: direct about ${excess} people an hour to ${to.name} (${Math.round(to.utilisation * 100)}%).` }

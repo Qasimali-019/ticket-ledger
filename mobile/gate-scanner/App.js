@@ -10,9 +10,12 @@ import { Background, Choice, Empty, GhostButton, PrimaryButton, Sheet } from './
 import Logo from './src/ui/Logo';
 import TabBar from './src/ui/TabBar';
 import { C, fmtEventDate } from './src/ui/theme';
-import { getUser, logout, onSessionChange, restoreSession } from './src/lib/api';
+import { getUser, onSessionChange, restoreSession } from './src/lib/api';
 import { kvGet, kvSet } from './src/lib/db';
+import { onNotice, signOut, startNotices } from './src/lib/notices';
+import { effectOf, parseLink, tabFor } from './src/lib/noticeModel';
 import { useGateScanner, useScannerEvents } from './src/scanner/useGateScanner';
+import { usePhoneAlerts } from './src/scanner/usePhoneAlerts';
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import ScanScreen from './src/screens/ScanScreen';
@@ -20,6 +23,7 @@ import HistoryScreen from './src/screens/HistoryScreen';
 import DetailScreen from './src/screens/DetailScreen';
 import AccountScreen from './src/screens/AccountScreen';
 import ResultScreen from './src/screens/ResultScreen';
+import SplashIntro from './src/screens/SplashIntro';
 
 const GATE_TYPE = { ENTRY: 'Entry only', EXIT: 'Exit only' };
 
@@ -43,10 +47,25 @@ function Signed({ user }) {
     kvGet(`event:${user.id}`).then((saved) => setEventId((cur) => (cur && events.some((e) => e.id === cur) ? cur : pickEvent(events, saved)))).catch(() => setEventId(pickEvent(events, null)));
   }, [events, user.id]);
 
-  const chooseEvent = (id) => {
+  const chooseEvent = useCallback((id) => {
     setEventId(id);
     kvSet(`event:${user.id}`, id).catch(() => {});
-  };
+  }, [user.id]);
+
+  // Notifications: an opened one goes to its event; changes to the duty reload the events (and the scanner)
+  const [notice, setNotice] = useState(null);
+  const [restarts, setRestarts] = useState(0);
+  useEffect(() => startNotices(user.id), [user.id]);
+  useEffect(() => onNotice((n) => {
+    const { eventId: about, action } = parseLink(n.link);
+    const effect = effectOf(n.type);
+    if (effect.events) reload();
+    if (effect.restart) setRestarts((x) => x + 1);
+    if (n.opened && about) chooseEvent(about);
+    setNotice({ ...n, about, action, refresh: effect.refresh });
+  }), [reload, chooseEvent]);
+
+  const noticeDone = useCallback(() => setNotice(null), []);
 
   if (!event) {
     return (
@@ -56,16 +75,16 @@ function Signed({ user }) {
           <>
             <Empty icon="calendar-outline" text={error || 'No events are assigned to you yet. Ask your organizer to add you to an event’s gate staff.'} />
             <GhostButton title="Try again" icon="refresh" onPress={reload} borderColor={C.lineGreen} />
-            <GhostButton title="Log Out" icon="log-out-outline" onPress={logout} color={C.red} borderColor="rgba(240, 71, 106, 0.6)" />
+            <GhostButton title="Log Out" icon="log-out-outline" onPress={signOut} color={C.red} borderColor="rgba(240, 71, 106, 0.6)" />
           </>
         )}
       </View>
     );
   }
-  return <EventApp key={event.id} user={user} event={event} events={events} chooseEvent={chooseEvent} />;
+  return <EventApp key={`${event.id}:${restarts}`} user={user} event={event} events={events} chooseEvent={chooseEvent} notice={notice} noticeDone={noticeDone} />;
 }
 
-function EventApp({ user, event, events, chooseEvent }) {
+function EventApp({ user, event, events, chooseEvent, notice, noticeDone }) {
   const eventId = event.id;
   const [tab, setTab] = useState('home');
   const [detail, setDetail] = useState(null);
@@ -73,6 +92,23 @@ function EventApp({ user, event, events, chooseEvent }) {
   const [eventsOpen, setEventsOpen] = useState(false);
   const [customGate, setCustomGate] = useState('');
   const scanner = useGateScanner({ user, eventId, event });
+  usePhoneAlerts({ scanner, event });
+
+  // A notification arrived or was opened: do what it asks, then show the right tab
+  const { refreshPack, syncNow, retryFailed, device } = scanner;
+  useEffect(() => {
+    if (!notice || !device) return;
+    const mine = !notice.about || notice.about === eventId;
+    if (!mine && notice.opened) return; // its event is being opened; that screen takes it from here
+    if (mine && notice.refresh) refreshPack();
+    if (mine && notice.action === 'SYNC') syncNow();
+    if (mine && notice.action === 'RETRY_FAILED') retryFailed();
+    if (notice.opened) {
+      setDetail(null);
+      setTab(tabFor(notice.type));
+    }
+    noticeDone();
+  }, [notice, device, eventId, refreshPack, syncNow, retryFailed, noticeDone]);
 
   // No gate yet once the gate list is known: ask for it straight away
   useEffect(() => {
@@ -102,7 +138,7 @@ function EventApp({ user, event, events, chooseEvent }) {
     openEvents: () => setEventsOpen(true),
     openDetail: setDetail,
     closeDetail: () => setDetail(null),
-    logout,
+    logout: signOut,
   };
 
   let screen;
@@ -146,6 +182,8 @@ function EventApp({ user, event, events, chooseEvent }) {
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
+  // The opening animation: the app is put underneath when it starts to fade ('leaving'), so no sheet opens over it
+  const [intro, setIntro] = useState('playing');
 
   const start = useCallback(async () => {
     try {
@@ -167,12 +205,8 @@ export default function App() {
       <StatusBar style="light" />
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         <Background />
-        {booting ? (
-          <View style={st.center}>
-            <Logo size={28} stacked />
-            <ActivityIndicator color={C.green} size="large" />
-          </View>
-        ) : user ? <Signed key={user.id} user={user} /> : <LoginScreen />}
+        {intro === 'playing' ? null : user ? <Signed key={user.id} user={user} /> : <LoginScreen />}
+        {intro === 'done' ? null : <SplashIntro ready={!booting} onLeave={() => setIntro('leaving')} onDone={() => setIntro('done')} />}
       </View>
     </SafeAreaProvider>
   );

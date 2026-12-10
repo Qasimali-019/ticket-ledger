@@ -10,6 +10,8 @@ import { p256 } from '@noble/curves/nist.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { toB64url, fromB64url, utf8, toHex, fromHex } from '../src/lib/bytes.js';
 import * as M from '../src/lib/scanModel.js';
+import * as N from '../src/lib/noticeModel.js';
+import { presentation } from '../../../apps/api/src/services/pushService.js';
 import { canonicalScan as serverCanonical, checkScanSignature } from '../../../apps/api/src/services/scanSignature.js';
 
 test('base64url and hex helpers match Node', () => {
@@ -52,4 +54,33 @@ test('acknowledgements and backoff follow the web scanner rules', () => {
   assert.strictEqual(again.syncState, 'PENDING');
   assert.strictEqual(M.classifySyncError(new Error('offline')).retry, true);
   assert.ok(M.backoffDelay(1, () => 0.5) === 30000);
+});
+
+test('notifications: same Android channel as the server, and every channel exists', () => {
+  const types = ['GATE_TRAFFIC_INAPP', 'GATE_EXCEPTION_INAPP', 'GATE_DEVICE_ACTION_INAPP', 'GATE_DEVICE_INAPP', 'GATE_ASSIGNED_INAPP', 'GATE_CHANGED_INAPP', 'GATE_POLICY_INAPP', 'STAFF_ASSIGNED', 'STAFF_EVENT_CANCELLED', 'STAFF_DUTY_REMINDER', 'PLATFORM_BROADCAST', 'PASSWORD_CHANGED'];
+  for (const t of types) {
+    assert.strictEqual(N.channelFor(t), presentation(t).channelId, t);
+    assert.ok(N.CHANNELS.some((c) => c.id === N.channelFor(t)), t);
+  }
+});
+
+test('notifications fetched by the app: nothing old on a new phone, nothing twice, no stale traffic warnings', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const n = (id, min, type = 'STAFF_ASSIGNED', isRead = false) => ({ id, type, isRead, createdAt: new Date(now - min * 60000).toISOString() });
+  const first = N.pickNew([n('a', 5), n('b', 60)], null, now);
+  assert.deepStrictEqual(first.show, []);
+  const list = [n('e', 1, 'GATE_TRAFFIC_INAPP'), n('d', 2), n('c', 3, 'STAFF_ASSIGNED', true), n('a', 5), n('b', 60)];
+  const next = N.pickNew(list, first.seen, now);
+  assert.deepStrictEqual(next.show.map((x) => x.id), ['d', 'e']);
+  assert.deepStrictEqual(N.pickNew(list, next.seen, now).show, []);
+  assert.deepStrictEqual(N.pickNew([n('t', 20, 'GATE_TRAFFIC_INAPP'), n('s', 20)], now - 3600000, now).show.map((x) => x.id), ['s']);
+});
+
+test('notifications: links, tabs and effects', () => {
+  assert.deepStrictEqual(N.parseLink('/staff/events?event=e1&action=SYNC'), { eventId: 'e1', action: 'SYNC' });
+  assert.deepStrictEqual(N.parseLink(null), { eventId: null, action: null });
+  assert.strictEqual(N.tabFor('GATE_EXCEPTION_INAPP'), 'scan');
+  assert.strictEqual(N.tabFor('GATE_DEVICE_ACTION_INAPP'), 'account');
+  assert.strictEqual(N.effectOf('GATE_DEVICE_INAPP').restart, true);
+  assert.strictEqual(N.effectOf('GATE_DEVICE_ACTION_INAPP').restart, undefined);
 });

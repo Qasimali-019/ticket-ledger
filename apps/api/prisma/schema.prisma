@@ -332,6 +332,7 @@ model User {
   ticketsCheckedIn         Ticket[]                @relation("TicketCheckIns")
   behaviorEvents           BehaviorEvent[]
   notifications            Notification[]
+  pushDevices            PushDevice[]
   wishlistItems            WishlistItem[]
   auditLogs                AuditLog[]
   resaleListings           ResaleListing[]         @relation("SellerListings")
@@ -592,6 +593,7 @@ model Event {
 
   discountCodes    DiscountCode[]
   gates            EventGate[]
+  gateTrafficAlerts GateTrafficAlert[]
   announcements    EventAnnouncement[]
   gateExceptions   GateException[]
   galleryImages    EventGalleryImage[]
@@ -1031,6 +1033,36 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([userId, isRead])
+}
+
+// A phone that gets notifications while its app is closed (services/pushService.js). One row per installed app;
+// the token moves to whoever signs in on that phone.
+model PushDevice {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String   @unique // Expo push token
+  platform   String // android | ios
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// High-traffic warnings already sent to gate staff (services/gateNotices.js): one per gate and 20-minute slot, so
+// nobody is told twice, also with several servers.
+model GateTrafficAlert {
+  id              String   @id @default(uuid())
+  eventId         String
+  event           Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  gateId          String
+  slot            Int
+  ratePerHour     Int
+  capacityPerHour Int
+  createdAt       DateTime @default(now())
+
+  @@unique([gateId, slot])
+  @@index([eventId, createdAt])
 }
 
 model AuditLog {

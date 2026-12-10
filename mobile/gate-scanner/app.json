@@ -32,6 +32,21 @@
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#040B15",
+          "image": "./assets/splash-blank.png"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#22E07A",
+          "defaultChannel": "messages"
+        }
       ]
     ],
     "backgroundColor": "#040B15"
