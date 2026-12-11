@@ -234,7 +234,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     // Rule-based intent score (fixed points per signal; no model). Step 6: labelled score_source 'rules'.
     const { score: intentScore } = intentRuleScore({
       views: profile.views, seatChosen: profile.seatSelections >= 1, checkoutStarted: profile.checkoutStarts >= 1,
-      leftCheckout: profile.checkoutAbandons >= 1, bought: hasBought,
+      leftCheckout: profile.checkoutStarts >= 1 && profile.checkoutAbandons >= 1, bought: hasBought,
     });
     // The average describes people who have NOT bought yet (buyers are fixed at 95 and would inflate it)
     if (!hasBought) {
@@ -484,7 +484,7 @@ function jsonNumber(x) {
 
 /**
  * Why the person left: a RECORDED reason when the app logged one (payment failed, removed tickets, seat hold ran
- * out), otherwise only what the steps show (labelled as not recorded). No reason is invented.
+ * out, let go of their last seats), otherwise only what the steps show (labelled as not recorded). No reason is invented.
  */
 function abandonReason(item) {
   if (item.rPayment) {
@@ -495,6 +495,9 @@ function abandonReason(item) {
   }
   if (item.rHold) {
     return { likelyReason: 'HOLD_EXPIRED', reasonSource: 'recorded', reasonDetail: 'The 10-minute seat hold ran out before they paid.', recommendedAction: 'SEND_REMINDER' };
+  }
+  if (item.rReleased) {
+    return { likelyReason: 'RELEASED_SEATS', reasonSource: 'recorded', reasonDetail: 'They let go of the seats they had picked.', recommendedAction: 'SEND_REMINDER' };
   }
   if (item.startedCheckout) {
     return { likelyReason: 'LEFT_AT_CHECKOUT', reasonSource: 'steps', reasonDetail: 'Opened checkout and left without paying. No reason was recorded.', recommendedAction: 'SEND_REMINDER' };
@@ -582,10 +585,12 @@ export const getAbandonedIntentDashboard = async ({
         COUNT(*) FILTER (WHERE "newView")::int AS views,
         bool_or("action" IN ('seat_selected', 'seat_locked')) AS "selectedSeat",
         bool_or("action" = 'checkout_started') AS "startedCheckout",
-        bool_or("action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)})) AS "abandonedCheckout",
+        bool_or("action" = 'checkout_started') AND bool_or("action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)})) AS "abandonedCheckout",
         bool_or("action" = 'payment_failed' OR reason IN ('payment_failure', 'payment_hesitation')) AS "rPayment",
         bool_or("action" = 'checkout_cancelled' OR reason IN ('user_discarded_tickets', 'CUSTOMER_CANCELLED')) AS "rRemoved",
-        bool_or("action" IN ('checkout_expired', 'seat_hold_released') OR reason IN ('seat_hold_released', 'HOLD_EXPIRED')) AS "rHold",
+        bool_or("action" = 'checkout_expired' OR reason = 'HOLD_EXPIRED') AS "rHold",
+        -- the last thing they did with seats was letting them go
+        COALESCE((array_agg("action" ORDER BY "createdAt" DESC, id DESC) FILTER (WHERE "action" IN ('seat_selected', 'seat_locked', 'seat_hold_released')))[1] = 'seat_hold_released', false) AS "rReleased",
         (array_agg(cartv ORDER BY "createdAt" DESC, id DESC) FILTER (WHERE cartv > 0))[1] AS "recordedCart",
         (array_agg(pricev ORDER BY "createdAt" DESC, id DESC) FILTER (WHERE pricev > 0 AND "action" IN ('seat_selected', 'seat_locked')))[1] AS "seatPrice"
       FROM r GROUP BY gkey

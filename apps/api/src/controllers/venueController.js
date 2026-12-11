@@ -92,21 +92,18 @@ export const createHold = async (req, res) => {
     else if ('tableKey' in body) holds = await holdTable(eventId, body.tableKey, req.user.id);
     else holds = await setGaQuantity(eventId, body.sectionId, body.quantity, req.user.id);
 
-    // Track behavioral signals in telemetry
-    behaviorService.trackBehavior({
-      req,
-      userId: req.user.id,
-      action: BEHAVIOR_ACTIONS.SEAT_SELECTED,
-      eventId,
-      metadata: { body, holdCount: holds?.length || 1 },
-    });
-    behaviorService.trackBehavior({
-      req,
-      userId: req.user.id,
-      action: BEHAVIOR_ACTIONS.SEAT_LOCKED,
-      eventId,
-      metadata: { body, holdCount: holds?.length || 1 },
-    });
+    // Track behavioral signals in telemetry (price: of one seat). Zero standing places = they let go of them
+    const letGo = body.quantity === 0;
+    const price = Number(holds?.[0]?.tier?.price) || undefined;
+    for (const action of letGo ? [BEHAVIOR_ACTIONS.SEAT_HOLD_RELEASED] : [BEHAVIOR_ACTIONS.SEAT_SELECTED, BEHAVIOR_ACTIONS.SEAT_LOCKED]) {
+      behaviorService.trackBehavior({
+        req,
+        userId: req.user.id,
+        action,
+        eventId,
+        metadata: letGo ? { body, reason: 'seat_hold_released' } : { body, holdCount: holds?.length || 1, price },
+      });
+    }
 
     res.json({ success: true, data: { holds } });
   } catch (error) {

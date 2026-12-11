@@ -161,7 +161,6 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
         break;
       case 'checkout_abandoned':
       case 'checkout_cancelled':
-      case 'seat_hold_released':
       case 'checkout_expired':
         entry.checkoutAbandons += 1; // "left checkout", any reason (reasons kept apart for ML)
         break;
@@ -269,7 +268,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     // Rule-based intent score (fixed points per signal; no model). Step 6: labelled score_source 'rules'.
     const { score: intentScore } = intentRuleScore({
       views: profile.views, seatChosen: profile.seatSelections >= 1, checkoutStarted: profile.checkoutStarts >= 1,
-      leftCheckout: profile.checkoutAbandons >= 1, bought: hasBought,
+      leftCheckout: profile.checkoutStarts >= 1 && profile.checkoutAbandons >= 1, bought: hasBought,
     });
     // The average describes people who have NOT bought yet (buyers are fixed at 95 and would inflate it)
     if (!hasBought) {
@@ -511,7 +510,7 @@ function cartValueOf(item, event) {
 
 /**
  * Why the person left: a RECORDED reason when the app logged one (payment failed, removed tickets, seat hold ran
- * out), otherwise only what the steps show (labelled as not recorded). No reason is invented.
+ * out, let go of their last seats), otherwise only what the steps show (labelled as not recorded). No reason is invented.
  */
 function abandonReason(item) {
   const acts = item.allActions;
@@ -523,8 +522,11 @@ function abandonReason(item) {
   if (did('checkout_cancelled') || reasons.has('user_discarded_tickets') || reasons.has('CUSTOMER_CANCELLED')) {
     return { likelyReason: 'REMOVED_TICKETS', reasonSource: 'recorded', reasonDetail: 'They removed the tickets from their cart themselves.', recommendedAction: 'SEND_REMINDER_WITH_DISCOUNT' };
   }
-  if (did('checkout_expired') || did('seat_hold_released') || reasons.has('seat_hold_released') || reasons.has('HOLD_EXPIRED')) {
+  if (did('checkout_expired') || reasons.has('HOLD_EXPIRED')) {
     return { likelyReason: 'HOLD_EXPIRED', reasonSource: 'recorded', reasonDetail: 'The 10-minute seat hold ran out before they paid.', recommendedAction: 'SEND_REMINDER' };
+  }
+  if (acts.find((a) => ['seat_selected', 'seat_locked', 'seat_hold_released'].includes(a.action))?.action === 'seat_hold_released') { // newest first
+    return { likelyReason: 'RELEASED_SEATS', reasonSource: 'recorded', reasonDetail: 'They let go of the seats they had picked.', recommendedAction: 'SEND_REMINDER' };
   }
   if (item.startedCheckout) {
     return { likelyReason: 'LEFT_AT_CHECKOUT', reasonSource: 'steps', reasonDetail: 'Opened checkout and left without paying. No reason was recorded.', recommendedAction: 'SEND_REMINDER' };
@@ -692,6 +694,7 @@ export const getAbandonedIntentDashboard = async ({
     if (hasBought) continue;
 
     // Must have abandoned checkout OR (started checkout and dropped off) OR (selected seat and dropped off)
+    item.abandonedCheckout &&= item.startedCheckout;
     const isAbandoned = item.abandonedCheckout || item.startedCheckout || item.selectedSeat;
     if (!isAbandoned) continue;
 

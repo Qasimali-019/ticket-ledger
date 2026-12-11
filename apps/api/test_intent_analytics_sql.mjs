@@ -88,7 +88,7 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   await prisma.ticketTier.create({ data: { eventId: ev.id, name: 'VIP', price: 5000, totalQuantity: 10, availableQuantity: 10 } });
 
   const users = {};
-  for (const n of ['str', 'nul', 'zero', 'bool', 'paid', 'ticket', 'hold', 'removed', 'pay', 'seatonly', 'views', 'refunded', 'once', 'bought']) users[n] = await mk(n);
+  for (const n of ['str', 'nul', 'zero', 'bool', 'paid', 'ticket', 'hold', 'removed', 'pay', 'seatonly', 'views', 'refunded', 'once', 'bought', 'letgo', 'changed']) users[n] = await mk(n);
   const T0 = Date.now() - 3600000;
   let k = 0;
   const rows = [];
@@ -112,6 +112,10 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   // …and for two views a minute apart, then one order (the page opens, then two rows for the order)
   add(U('bought'), 'event_view'); add(U('bought'), 'event_view'); add(U('bought'), 'event_view', undefined, 60); add(U('bought'), 'event_view');
   add(U('bought'), 'checkout_started', { cartValue: 1500 }); add(U('bought'), 'checkout_started', { orderId: 'o1' }); add(U('bought'), 'checkout_started', { orderId: 'o1' });
+  // Three views and a seat let go again, never at checkout; and one seat swapped for another
+  for (let i = 0; i < 3; i++) add(U('letgo'), 'event_view', undefined, 60);
+  add(U('letgo'), 'seat_selected', { price: 5000 }); add(U('letgo'), 'seat_locked', { price: 5000 }); add(U('letgo'), 'seat_hold_released', { reason: 'seat_hold_released' }); add(U('letgo'), 'event_view', undefined, 60);
+  add(U('changed'), 'seat_locked', {}); add(U('changed'), 'seat_hold_released', { reason: 'seat_hold_released' }); add(U('changed'), 'seat_locked', { price: 1500 });
   // Guests: one abandons with a reason, one only views, one more. (Two rows at the same instant are left out: which
   // is "last" was never defined, the old version took the database's order, the SQL version the higher row id.)
   add({ sessionId: `g1_${run}` }, 'seat_selected', { price: 1500 }); add({ sessionId: `g1_${run}` }, 'checkout_started', { cartValue: '1500' }); add({ sessionId: `g1_${run}` }, 'payment_failed');
@@ -173,6 +177,11 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   assert.equal(by['Intent nul'].cartValue, 4200);
   assert.deepEqual([by['Intent zero'].cartValue, by['Intent zero'].cartValueSource, by['Intent zero'].likelyReason], [900, 'seat_price', 'REMOVED_TICKETS']);
   assert.equal(by['Intent bool'].cartValue, 1);
+  const letgo = by['Intent letgo'];
+  assert.deepEqual([letgo.intentScore, letgo.intentLevel, letgo.likelyReason, letgo.hasStartedCheckout, letgo.hasAbandonedCheckout, letgo.cartValue], [75, 'HIGH', 'RELEASED_SEATS', false, false, 5000]);
+  assert.equal(ia.usersLikelyToBuy.find((x) => x.userId === users.letgo.id).intentScore, 75, 'same score on Purchase intent');
+  assert.deepEqual([by['Intent changed'].intentScore, by['Intent changed'].likelyReason], [60, 'LEFT_AFTER_SEAT'], 'swapping a seat is not leaving');
+  assert.deepEqual([by['Intent once'].intentScore, by['Intent once'].likelyReason, by['Intent once'].hasAbandonedCheckout], [75, 'REMOVED_TICKETS', true]);
   assert.equal(by['Intent hold'].likelyReason, 'HOLD_EXPIRED');
   assert.equal(by['Intent hold'].cartValueSource, 'cheapest_tier');
   assert.equal(by['Intent pay'].likelyReason, 'PAYMENT_FAILED');

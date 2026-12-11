@@ -81,6 +81,7 @@ const REASONS = {
   PAYMENT_FAILED: { tone: 'rose', label: 'Payment failed' },
   REMOVED_TICKETS: { tone: 'amber', label: 'Removed tickets' },
   HOLD_EXPIRED: { tone: 'blue', label: 'Seat hold ran out' },
+  RELEASED_SEATS: { tone: 'amber', label: 'Let go of seats' },
   LEFT_AT_CHECKOUT: { tone: 'grey', label: 'Left at checkout' },
   LEFT_AFTER_SEAT: { tone: 'grey', label: 'Left after choosing a seat' },
 };
@@ -491,7 +492,7 @@ export default function AbandonedIntentDashboard() {
           <strong>How recovery works.</strong> TicketLedger records signals such as event views, seat picks, seat locks,
           checkout starts and checkout drop-offs. Anyone who chose a seat or started checkout and has not bought that
           event is listed. The reason is shown as <b>recorded by the app</b> when it was logged (payment failed, tickets
-          removed, seat hold ran out); otherwise only the steps they reached are known. The score is a fixed rule, not an
+          removed, seat hold ran out, seats let go); otherwise only the steps they reached are known. The score is a fixed rule, not an
           AI model. The experimental AI view (admins, per event) sits in the box above the list and never sends anything.
           Accounts used by the test scripts also appear here.
         </p>

@@ -15,8 +15,11 @@
 export const CHECKOUT_ENDED = 'CHECKOUT_ENDED';
 export const END_REASONS = ['HOLD_EXPIRED', 'CUSTOMER_CANCELLED', 'SUPERSEDED', 'EVENT_CANCELLED'];
 
-/** Behaviour actions that mean "the customer left checkout" for dashboards (reasons kept apart for ML). */
-export const LEFT_CHECKOUT_ACTIONS = ['checkout_abandoned', 'checkout_cancelled', 'seat_hold_released', 'checkout_expired'];
+/**
+ * Behaviour actions that mean "the customer left checkout" for dashboards (reasons kept apart for ML). Letting go of
+ * a seat (seat_hold_released) is not one: people do that on the seat plan before any checkout.
+ */
+export const LEFT_CHECKOUT_ACTIONS = ['checkout_abandoned', 'checkout_cancelled', 'checkout_expired'];
 
 /** orders: [{ id, userId, eventId }]; db: the transaction that changed their status. */
 export async function recordCheckoutEnd(db, orders, reason, extra = {}) {
