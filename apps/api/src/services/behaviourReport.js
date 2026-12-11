@@ -10,6 +10,7 @@
  */
 import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
+import { CHECKOUT_STARTS, NEW_VIEW, SEAT_CHOICES } from './behaviourCounts.js';
 
 const DAY = 86_400_000;
 const PAID = ['SUCCESSFUL', 'PARTIALLY_REFUNDED'];
@@ -39,8 +40,8 @@ const LEFT = ['checkout_abandoned', 'payment_failed'];
 const int = (x) => Number(x || 0);
 
 /**
- * Counted in the database (GROUP BY / COUNT DISTINCT), never by loading the behaviour log into memory. The
- * numbers are the same as the earlier in-memory version (test_behaviour_report_sql.mjs checks both agree).
+ * Counted in the database (GROUP BY / COUNT DISTINCT), never by loading the behaviour log into memory. Repeated
+ * rows of one view, seat or checkout count once (behaviourCounts.js). The numbers are the same as the earlier in-memory version (test_behaviour_report_sql.mjs checks both agree).
  */
 export async function behaviourReport({ days = 30, eventId = null, scope = 'customers', now = new Date() } = {}) {
   const span = Math.min(365, Math.max(1, Number(days) || 30));
@@ -64,18 +65,27 @@ export async function behaviourReport({ days = 30, eventId = null, scope = 'cust
   const who = Prisma.sql`COALESCE(b."userId", NULLIF(b."sessionId", ''))`;
 
   const [actionRows, eventRows, eventOrderRows, [orderSum], [guestRow], personRows] = await Promise.all([
-    // 1. Activity by step
-    prisma.$queryRaw`SELECT b."action", COUNT(*)::int AS n FROM ${bFrom} WHERE ${bWhere} GROUP BY b."action"`,
+    // 1. Activity by step (counted per person and event, then added up)
+    prisma.$queryRaw`
+      WITH r AS (
+        SELECT b."action", b."eventId", COALESCE(${who}, b."id") AS person, b."metadata", ${NEW_VIEW} AS "newView" FROM ${bFrom} WHERE ${bWhere}
+      ), per AS (
+        SELECT "action", CASE "action" WHEN 'event_view' THEN COUNT(*) FILTER (WHERE "newView") WHEN 'checkout_started' THEN ${CHECKOUT_STARTS} ELSE COUNT(*) END AS n
+        FROM r GROUP BY "action", "eventId", person
+      )
+      SELECT "action", SUM(n)::int AS n FROM per GROUP BY "action"`,
     // 2. Per event: distinct people at each step
     prisma.$queryRaw`
+      WITH b AS (
+        SELECT b.*, ${NEW_VIEW} AS "newView" FROM ${bFrom} WHERE ${bWhere} AND b."eventId" IS NOT NULL AND ${who} IS NOT NULL
+      )
       SELECT b."eventId", e."name", e."city", e."type"::text AS "type",
-        COUNT(*) FILTER (WHERE b."action" = 'event_view')::int AS views,
+        COUNT(*) FILTER (WHERE b."newView")::int AS views,
         COUNT(DISTINCT ${who}) FILTER (WHERE b."action" IN ('event_view', ${Prisma.join(SEAT)}, 'checkout_started'))::int AS viewers,
         COUNT(DISTINCT ${who}) FILTER (WHERE b."action" IN (${Prisma.join(SEAT)}))::int AS seat,
         COUNT(DISTINCT ${who}) FILTER (WHERE b."action" = 'checkout_started')::int AS checkout,
         COUNT(DISTINCT ${who}) FILTER (WHERE b."action" IN (${Prisma.join(LEFT)}))::int AS "left"
-      FROM ${bFrom} LEFT JOIN "Event" e ON e."id" = b."eventId"
-      WHERE ${bWhere} AND b."eventId" IS NOT NULL AND ${who} IS NOT NULL
+      FROM b LEFT JOIN "Event" e ON e."id" = b."eventId"
       GROUP BY b."eventId", e."name", e."city", e."type"`,
     //    …and buyers / revenue from paid orders
     prisma.$queryRaw`
@@ -93,17 +103,17 @@ export async function behaviourReport({ days = 30, eventId = null, scope = 'cust
     // 3. Per signed-in person: the 100 most recently active, and how many there are in all
     prisma.$queryRaw`
       WITH acts AS (
-        SELECT b."userId", b."eventId", b."action", b."createdAt", e."name" AS ename
+        SELECT b."userId", b."eventId", b."action", b."createdAt", b."metadata", ${NEW_VIEW} AS "newView", e."name" AS ename
         FROM ${bFrom} LEFT JOIN "Event" e ON e."id" = b."eventId"
         WHERE ${bWhere} AND b."userId" IS NOT NULL AND b."action" <> 'login' AND b."action" !~ ${SYSTEM_SQL}
+      ), per_event AS (
+        SELECT "userId", COUNT(*) FILTER (WHERE "newView") AS views, ${SEAT_CHOICES} AS seats, ${CHECKOUT_STARTS} AS checkouts,
+          COUNT(*) FILTER (WHERE "action" IN (${Prisma.join(LEFT)})) AS "left", MAX("createdAt") AS "lastActive"
+        FROM acts GROUP BY "userId", "eventId"
       ), per AS (
-        SELECT "userId",
-          COUNT(*) FILTER (WHERE "action" = 'event_view')::int AS views,
-          COUNT(*) FILTER (WHERE "action" IN (${Prisma.join(SEAT)}))::int AS seats,
-          COUNT(*) FILTER (WHERE "action" = 'checkout_started')::int AS checkouts,
-          COUNT(*) FILTER (WHERE "action" IN (${Prisma.join(LEFT)}))::int AS "left",
-          MAX("createdAt") AS "lastActive"
-        FROM acts GROUP BY "userId"
+        SELECT "userId", SUM(views)::int AS views, SUM(seats)::int AS seats, SUM(checkouts)::int AS checkouts, SUM("left")::int AS "left",
+          MAX("lastActive") AS "lastActive"
+        FROM per_event GROUP BY "userId"
       ), last_ev AS (
         SELECT DISTINCT ON ("userId") "userId", ename FROM acts WHERE ename IS NOT NULL ORDER BY "userId", "createdAt" DESC
       ), ord AS (

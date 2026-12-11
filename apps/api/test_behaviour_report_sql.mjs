@@ -1,6 +1,6 @@
 // The behaviour report is counted in SQL (services/behaviourReport.js). This checks it gives the same numbers as
-// the earlier version, which loaded every behaviour row into memory (kept below, unchanged except that rows are
-// read in time order so "last event" is defined). Read-only: runs against whatever the development database holds.
+// the earlier version, which loaded every behaviour row into memory (kept below, except that rows are read in time
+// order so "last event" is defined, and repeated rows of one view, seat or checkout count once: behaviourCounts.js). Read-only: runs against whatever the development database holds.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -15,6 +15,23 @@ const SYSTEM = /EVALUATION|^AI_/;
 // ── Reference: the earlier in-memory version ──────────────────────────────────────────────────────────────
 const who = (b) => b.userId || b.sessionId;
 
+/** rows (in time order) of any people and events → views, seats and checkouts, each action counted once */
+function countOnce(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = `${who(r) || r.id}|${r.eventId}`;
+    if (!groups.has(key)) groups.set(key, { views: 0, last: -Infinity, selected: 0, locked: 0, opened: 0, orders: new Set() });
+    const g = groups.get(key);
+    if (r.action === 'event_view') { if (r.createdAt - g.last > 10_000) g.views += 1; g.last = +r.createdAt; }
+    if (r.action === 'seat_selected') g.selected += 1;
+    if (r.action === 'seat_locked') g.locked += 1;
+    if (r.action === 'checkout_started') { if (r.metadata?.orderId) g.orders.add(r.metadata.orderId); else g.opened += 1; }
+  }
+  const total = { views: 0, seats: 0, checkouts: 0 };
+  for (const g of groups.values()) { total.views += g.views; total.seats += g.locked || g.selected; total.checkouts += Math.max(g.opened, g.orders.size); }
+  return total;
+}
+
 async function inMemoryReport({ days = 30, eventId = null, scope = 'customers', now = new Date() } = {}) {
   const span = Math.min(365, Math.max(1, Number(days) || 30));
   const since = new Date(now.getTime() - span * DAY);
@@ -24,7 +41,7 @@ async function inMemoryReport({ days = 30, eventId = null, scope = 'customers', 
   const rows = await prisma.behaviorEvent.findMany({
     where: { createdAt: { gte: since, lt: now }, ...(eventId ? { eventId } : {}), ...userFilter },
     select: {
-      userId: true, sessionId: true, eventId: true, action: true, createdAt: true,
+      id: true, userId: true, sessionId: true, eventId: true, action: true, createdAt: true, metadata: true,
       user: { select: { name: true, email: true, role: true } },
       event: { select: { name: true, city: true, type: true } },
     },
@@ -43,6 +60,9 @@ async function inMemoryReport({ days = 30, eventId = null, scope = 'customers', 
     if (SYSTEM.test(r.action)) continue;
     activity[r.action] = (activity[r.action] || 0) + 1;
   }
+  const once = countOnce(rows);
+  if (activity.event_view) activity.event_view = once.views;
+  if (activity.checkout_started) activity.checkout_started = once.checkouts;
 
   // 2. Per event: distinct people at each step, buyers from paid orders
   const events = new Map();
@@ -53,11 +73,12 @@ async function inMemoryReport({ days = 30, eventId = null, scope = 'customers', 
   for (const r of rows) {
     if (!r.eventId || !who(r)) continue;
     const e = ev(r.eventId, r.event);
-    if (r.action === 'event_view') { e.views += 1; e.viewers.add(who(r)); }
+    if (r.action === 'event_view') e.viewers.add(who(r));
     if (r.action === 'seat_selected' || r.action === 'seat_locked') e.seat.add(who(r));
     if (r.action === 'checkout_started') e.checkout.add(who(r));
     if (r.action === 'checkout_abandoned' || r.action === 'payment_failed') e.left.add(who(r));
   }
+  for (const e of events.values()) e.views = countOnce(rows.filter((r) => r.eventId === e.eventId && who(r))).views;
   for (const o of orders) {
     const e = ev(o.eventId, o.event);
     e.buyers.add(o.userId);
@@ -79,12 +100,10 @@ async function inMemoryReport({ days = 30, eventId = null, scope = 'customers', 
     if (!people.has(r.userId)) people.set(r.userId, { userId: r.userId, name: r.user?.name || '—', email: r.user?.email || null, role: r.user?.role || null, events: new Set(), views: 0, seats: 0, checkouts: 0, left: 0, orders: 0, spentPkr: 0, lastActive: r.createdAt, lastEvent: null });
     const p = people.get(r.userId);
     if (r.eventId) p.events.add(r.eventId);
-    if (r.action === 'event_view') p.views += 1;
-    if (r.action === 'seat_selected' || r.action === 'seat_locked') p.seats += 1;
-    if (r.action === 'checkout_started') p.checkouts += 1;
     if (r.action === 'checkout_abandoned' || r.action === 'payment_failed') p.left += 1;
     if (r.createdAt >= p.lastActive) { p.lastActive = r.createdAt; if (r.event?.name) p.lastEvent = r.event.name; }
   }
+  for (const p of people.values()) Object.assign(p, countOnce(rows.filter((r) => r.userId === p.userId)));
   for (const o of orders) {
     const p = people.get(o.userId);
     if (!p) continue;

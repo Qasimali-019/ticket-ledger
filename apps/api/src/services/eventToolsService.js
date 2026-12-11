@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { countInterest } from './behaviourCounts.js';
 import { eventTiming } from './eventTiming.js';
 import { AccessError } from './orgAccess.js';
 import { orgAudit } from './orgService.js';
@@ -383,7 +384,7 @@ export async function performance(ctx, eventId) {
     prisma.ticket.findMany({ where: { eventId, order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED', 'REFUNDED'] } } }, select: { price: true, status: true, seat: { select: { tierId: true } } } }),
     prisma.refund.aggregate({ where: { eventId, status: 'SUCCEEDED' }, _sum: { amount: true }, _count: { _all: true } }),
     prisma.ticket.count({ where: { eventId, status: 'SCANNED' } }),
-    prisma.behaviorEvent.count({ where: { eventId, action: { in: ['event_view', 'EVENT_VIEW', 'view_event'] } } }).catch(() => 0),
+    countInterest([eventId]).then((x) => x.views).catch(() => 0),
   ]);
   const daily = {};
   const totals = { orders: orders.length, collected: 0, ticketSales: 0, discounts: 0, serviceFees: 0, tax: 0 };

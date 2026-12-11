@@ -1,4 +1,5 @@
 import { canAccessEvent, eventWhereFor, memberContext } from './orgAccess.js';
+import { CHECKOUT_STARTS, NEW_VIEW, SEAT_CHOICES } from './behaviourCounts.js';
 import { LEFT_CHECKOUT_ACTIONS } from './checkoutOutcome.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
@@ -75,18 +76,6 @@ export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted
 }
 
 /**
- * One visit to a page writes more than one behaviour row, so rows are not counted as they are:
- *   - a page view is recorded by the browser and the server: views less than 10 seconds apart are one view
- *     (the same rule as services/ml/visits.js);
- *   - holding a seat writes seat_selected and seat_locked: the confirmed holds count, or the selections if none;
- *   - a checkout is recorded when its page opens and twice more when the order is created (with its orderId).
- * The log itself stays as it is (the ML features read it).
- */
-/** True for the first row of a run of views by one person on one event (BehaviorEvent has the alias b). */
-const NEW_VIEW = Prisma.sql`(b."action" = 'event_view' AND COALESCE(b."createdAt" - LAG(b."createdAt") OVER (
-  PARTITION BY b."eventId", COALESCE(b."userId", b."sessionId"), b."action" ORDER BY b."createdAt", b."id") > interval '10 seconds', true))`;
-
-/**
  * Service to aggregate purchase intent analytics, conversion funnels, and attendee engagement for an event
  */
 export const getEventIntentAnalytics = async (eventId, requesterUser) => {
@@ -123,11 +112,8 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     )
     SELECT b."userId", CASE WHEN b."userId" IS NULL THEN b."sessionId" END AS "sessionId",
       COUNT(*) FILTER (WHERE b."newView")::int AS views,
-      COALESCE(NULLIF(COUNT(*) FILTER (WHERE b."action" = 'seat_locked'), 0), COUNT(*) FILTER (WHERE b."action" = 'seat_selected'))::int AS "seatSelections",
-      GREATEST(
-        COUNT(*) FILTER (WHERE b."action" = 'checkout_started' AND b."metadata"->>'orderId' IS NULL),
-        COUNT(DISTINCT b."metadata"->>'orderId') FILTER (WHERE b."action" = 'checkout_started')
-      )::int AS "checkoutStarts",
+      ${SEAT_CHOICES}::int AS "seatSelections",
+      ${CHECKOUT_STARTS}::int AS "checkoutStarts",
       COUNT(*) FILTER (WHERE b."action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)}))::int AS "checkoutAbandons",
       COUNT(*) FILTER (WHERE b."action" = 'payment_completed')::int AS payments,
       COUNT(*) FILTER (WHERE b."action" = 'ticket_purchased')::int AS tickets,

@@ -1,5 +1,5 @@
 import { eventWhereFor, memberContext } from './orgAccess.js';
-import { LEFT_CHECKOUT_ACTIONS } from './checkoutOutcome.js';
+import { countInterest } from './behaviourCounts.js';
 import { getSetting } from './systemConfig.js';
 import prisma from '../config/prisma.js';
 import { showRate } from './ml/attendanceBaseline.js';
@@ -273,14 +273,7 @@ const buildDashboard = async ({ organizerUser, eventId = null, orgContext = null
   });
 
   // 9. Quick Summaries for M16 (Intent), M17 (Demand), M18 (Abandoned)
-  const [viewersCount, abandonedCount] = await Promise.all([
-    prisma.behaviorEvent.count({
-      where: { eventId: { in: activeEventIds }, action: 'event_view' },
-    }),
-    prisma.behaviorEvent.count({
-      where: { eventId: { in: activeEventIds }, action: { in: LEFT_CHECKOUT_ACTIONS } },
-    }),
-  ]);
+  const { views: viewersCount, leftCheckouts: abandonedCount } = await countInterest(activeEventIds);
 
   return {
     hasCompany: true,

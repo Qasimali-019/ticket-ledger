@@ -7,6 +7,8 @@ import test from 'node:test';
 const prisma = (await import('./src/config/prisma.js')).default;
 const sql = await import('./src/services/intentAnalyticsService.js');
 const mem = await import('./test_fixtures/intentAnalytics.inmemory.js');
+const { behaviourReport } = await import('./src/services/behaviourReport.js');
+const { countInterest } = await import('./src/services/behaviourCounts.js');
 test.after(() => prisma.$disconnect());
 
 const admin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' } });
@@ -133,6 +135,17 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   const person = (n) => { const p = [...ia.usersLikelyToBuy, ...ia.abandonedUsers].find((x) => x.userId === users[n].id); return [p.views, p.seatSelections, p.checkoutStarts, p.abandonedCheckouts]; };
   assert.deepEqual(person('once'), [1, 1, 1, 1], 'one view, one seat, one checkout, left once');
   assert.deepEqual(person('bought'), [2, 0, 1, 1], 'two views and one unpaid checkout, however many rows were written');
+
+  // Customer behaviour and the organizer dashboard agree with it
+  const report = await behaviourReport({ days: 1, eventId: ev.id });
+  const customer = (n) => { const c = report.customers.find((x) => x.userId === users[n].id); return [c.views, c.seats, c.checkouts, c.left]; };
+  assert.deepEqual(customer('once'), [1, 1, 1, 1]);
+  assert.deepEqual(customer('bought'), [2, 0, 1, 0]);
+  const totals = await countInterest([ev.id]);
+  assert.equal(totals.leftCheckouts, ia.summary.abandonedCheckouts);
+  assert.equal(totals.views, report.summary.eventViews);
+  assert.equal(totals.views, report.byEvent[0].views);
+  assert.deepEqual(await countInterest([]), { views: 0, leftCheckouts: 0 });
 
   for (const c of [{}, { reason: 'HOLD_EXPIRED' }, { minScore: 60 }]) {
     const [a, b] = await Promise.all([
