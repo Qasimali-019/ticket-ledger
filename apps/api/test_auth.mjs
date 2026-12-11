@@ -85,7 +85,7 @@ test('MODULE 2 - Authentication, sessions & role-based access', async (t) => {
     assert.strictEqual(body.data.token, undefined);
   });
 
-  await t.test('4. Wrong OTP reports attempts left; correct OTP verifies and starts a session', async () => {
+  await t.test('4. Wrong OTP reports attempts left; correct OTP verifies without signing in', async () => {
     const code = getLastSentEmail().otpCode;
     const wrong = await fetch(`${baseUrl}/verify-otp`, json({ email: testEmail, code: code === '000000' ? '111111' : '000000' }));
     const wrongBody = await wrong.json();
@@ -97,10 +97,14 @@ test('MODULE 2 - Authentication, sessions & role-based access', async (t) => {
     assert.strictEqual(res.status, 200);
     assert.strictEqual(body.data.user.role, 'CUSTOMER');
     assert.strictEqual(body.data.user.status, 'ACTIVE');
-    assert.ok(body.data.token);
-    customerToken = body.data.token;
-    customerCookie = refreshCookieOf(res);
-    assert.ok(customerCookie, 'Refresh cookie is set');
+    assert.strictEqual(body.data.token, undefined, 'Verification does not sign the person in');
+    assert.ok(!refreshCookieOf(res), 'No refresh cookie from verification');
+
+    const login = await fetch(`${baseUrl}/login`, json({ email: testEmail, password: 'Password@123' }));
+    assert.strictEqual(login.status, 200);
+    customerToken = (await login.json()).data.token;
+    customerCookie = refreshCookieOf(login);
+    assert.ok(customerCookie, 'Refresh cookie is set by login');
     assert.match(res.headers.get('set-cookie'), /HttpOnly/i);
 
     const reuse = await fetch(`${baseUrl}/verify-otp`, json({ email: testEmail, code }));

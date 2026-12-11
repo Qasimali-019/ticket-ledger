@@ -107,6 +107,6 @@ export const getHomeRoute = (user) => {
     case 'GATE_STAFF':
       return '/staff/events';
     default:
-      return '/events';
+      return '/';
   }
 };

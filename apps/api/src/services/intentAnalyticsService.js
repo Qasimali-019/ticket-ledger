@@ -75,6 +75,18 @@ export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted
 }
 
 /**
+ * One visit to a page writes more than one behaviour row, so rows are not counted as they are:
+ *   - a page view is recorded by the browser and the server: views less than 10 seconds apart are one view
+ *     (the same rule as services/ml/visits.js);
+ *   - holding a seat writes seat_selected and seat_locked: the confirmed holds count, or the selections if none;
+ *   - a checkout is recorded when its page opens and twice more when the order is created (with its orderId).
+ * The log itself stays as it is (the ML features read it).
+ */
+/** True for the first row of a run of views by one person on one event (BehaviorEvent has the alias b). */
+const NEW_VIEW = Prisma.sql`(b."action" = 'event_view' AND COALESCE(b."createdAt" - LAG(b."createdAt") OVER (
+  PARTITION BY b."eventId", COALESCE(b."userId", b."sessionId"), b."action" ORDER BY b."createdAt", b."id") > interval '10 seconds', true))`;
+
+/**
  * Service to aggregate purchase intent analytics, conversion funnels, and attendee engagement for an event
  */
 export const getEventIntentAnalytics = async (eventId, requesterUser) => {
@@ -105,17 +117,23 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   // 3. Per person (account, else browser session) on this event: counted in the database, never by loading
   //    the behaviour log (test_intent_analytics_sql.mjs checks the numbers equal the earlier in-memory version)
   const people = await prisma.$queryRaw`
+    WITH b AS (
+      SELECT b.*, ${NEW_VIEW} AS "newView" FROM "BehaviorEvent" b
+      WHERE b."eventId" = ${eventId} AND COALESCE(b."userId", NULLIF(b."sessionId", '')) IS NOT NULL
+    )
     SELECT b."userId", CASE WHEN b."userId" IS NULL THEN b."sessionId" END AS "sessionId",
-      COUNT(*) FILTER (WHERE b."action" = 'event_view')::int AS views,
-      COUNT(*) FILTER (WHERE b."action" IN ('seat_selected', 'seat_locked'))::int AS "seatSelections",
-      COUNT(*) FILTER (WHERE b."action" = 'checkout_started')::int AS "checkoutStarts",
+      COUNT(*) FILTER (WHERE b."newView")::int AS views,
+      COALESCE(NULLIF(COUNT(*) FILTER (WHERE b."action" = 'seat_locked'), 0), COUNT(*) FILTER (WHERE b."action" = 'seat_selected'))::int AS "seatSelections",
+      GREATEST(
+        COUNT(*) FILTER (WHERE b."action" = 'checkout_started' AND b."metadata"->>'orderId' IS NULL),
+        COUNT(DISTINCT b."metadata"->>'orderId') FILTER (WHERE b."action" = 'checkout_started')
+      )::int AS "checkoutStarts",
       COUNT(*) FILTER (WHERE b."action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)}))::int AS "checkoutAbandons",
       COUNT(*) FILTER (WHERE b."action" = 'payment_completed')::int AS payments,
       COUNT(*) FILTER (WHERE b."action" = 'ticket_purchased')::int AS tickets,
       MAX(b."createdAt") AS "lastActive",
       MAX(u."name") AS name, MAX(u."email") AS email, MAX(u."phone") AS phone, MAX(u."city") AS city
-    FROM "BehaviorEvent" b LEFT JOIN "User" u ON u."id" = b."userId"
-    WHERE b."eventId" = ${eventId} AND COALESCE(b."userId", NULLIF(b."sessionId", '')) IS NOT NULL
+    FROM b LEFT JOIN "User" u ON u."id" = b."userId"
     GROUP BY b."userId", CASE WHEN b."userId" IS NULL THEN b."sessionId" END
     ORDER BY "lastActive" DESC`;
   // Paid orders per customer (orders and their tickets)
@@ -220,7 +238,8 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   for (const [identifier, profile] of userSessionMap.entries()) {
     const hasBought = profile.tickets > 0 || profile.payments > 0;
     // Every checkout start that did not end in a paid order counts as one abandoned checkout
-    const leftCheckouts = Math.max(profile.checkoutAbandons, profile.checkoutStarts - profile.payments, 0);
+    // (not the "left" rows: one discard writes two, and letting go of a seat is not a checkout)
+    const leftCheckouts = Math.max(profile.checkoutStarts - profile.payments, 0);
     abandonedCheckouts += leftCheckouts;
     if (leftCheckouts > 0) abandonedCheckoutPeople += 1;
     if (hasBought) buyersCount += 1;
@@ -567,14 +586,14 @@ export const getAbandonedIntentDashboard = async ({
   const groups = await prisma.$queryRaw`
     WITH r AS (
       SELECT b."id", b."userId", b."sessionId", b."eventId", b."action", b."createdAt", b."metadata"->>'reason' AS reason,
-        COALESCE(b."userId", b."sessionId") || '_' || b."eventId" AS gkey,
+        COALESCE(b."userId", b."sessionId") || '_' || b."eventId" AS gkey, ${NEW_VIEW} AS "newView",
         ${jsonNumber(Prisma.sql`COALESCE(NULLIF(b."metadata"->'cartValue', 'null'::jsonb), b."metadata"->'totalAmount')`)} AS cartv,
         ${jsonNumber(Prisma.sql`b."metadata"->'price'`)} AS pricev
       FROM "BehaviorEvent" b
       WHERE b."eventId" = ANY(${accessibleEventIds}) AND COALESCE(b."userId", NULLIF(b."sessionId", '')) IS NOT NULL
     ), g AS (
       SELECT gkey, MAX("userId") AS "userId", MAX("eventId") AS "eventId",
-        COUNT(*) FILTER (WHERE "action" = 'event_view')::int AS views,
+        COUNT(*) FILTER (WHERE "newView")::int AS views,
         bool_or("action" IN ('seat_selected', 'seat_locked')) AS "selectedSeat",
         bool_or("action" = 'checkout_started') AS "startedCheckout",
         bool_or("action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)})) AS "abandonedCheckout",

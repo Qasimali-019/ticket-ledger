@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { CheckCircle2, RefreshCw, Clock } from 'lucide-react';
 import AuthShell, { Alert, OtpInput, SubmitButton } from '../components/auth/AuthShell';
-import { getHomeRoute } from '../lib/session';
 import { validateOtp } from '../lib/validation';
 
 const formatClock = (ms) => {
@@ -78,9 +77,9 @@ export default function VerifyOtp() {
     setError('');
     setLoading(true);
     try {
-      const data = await verifyOtp(email, code);
+      await verifyOtp(email, code);
       sessionStorage.removeItem('tl_pending_email');
-      navigate(getHomeRoute(data.user), { replace: true });
+      navigate('/login', { replace: true, state: { email, from: location.state?.from, notice: 'Your email is verified. Sign in to continue.' } });
     } catch (err) {
       if (err.code === 'ACCOUNT_SUSPENDED') {
         navigate('/suspended');

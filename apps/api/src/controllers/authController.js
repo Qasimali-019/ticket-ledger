@@ -397,7 +397,7 @@ export const updatePendingSignup = async (req, res) => {
 };
 
 /**
- * POST /api/auth/verify-otp — verifies the email and starts a session
+ * POST /api/auth/verify-otp — verifies the email and activates the account. No session: the person signs in next
  */
 export const verifyOtp = async (req, res) => {
   try {
@@ -419,10 +419,8 @@ export const verifyOtp = async (req, res) => {
       },
     });
 
-    trackLogin(req, user.id, 'EMAIL_OTP_VERIFIED', user.email);
     clearPendingSignupCookie(res);
-    const session = await startSession(res, user.id);
-    return res.status(200).json({ success: true, message: 'Email verified successfully.', data: session });
+    return res.status(200).json({ success: true, message: 'Email verified successfully.', data: { user: await buildAuthUser(user.id) } });
   } catch (error) {
     return handleError(res, error, 'Verification');
   }

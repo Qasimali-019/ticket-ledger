@@ -19,8 +19,7 @@ export function buildWorkflowData() {
         S('Email service', 'Send 6-digit code', '10-minute expiry · resend cooldown', 'issueOtp stores an HMAC of the code, cancels earlier codes and e-mails the new one.'),
         S('Browser → API', 'Enter the code', 'POST /api/auth/verify-otp', 'VerifyOtp.jsx sends the code; consumeOtp checks expiry, the attempt limit and single use.'),
         S('Database', 'Activate account', 'ACTIVE · emailVerifiedAt', 'A valid code is consumed and the account becomes ACTIVE.'),
-        S('API → Browser', 'Start session', 'Access token + refresh cookie', 'startSession returns a 15-minute access token and sets the httpOnly refresh cookie.'),
-        S('Browser', 'Open next page', 'Organizer → company registration', 'Customers continue to the site; organizers are sent to register their company before they can create events.'),
+        S('Browser', 'Open the login page', 'E-mail already filled in', 'Verification does not sign anyone in: the person signs in with the password they chose.'),
       ],
     },
     {

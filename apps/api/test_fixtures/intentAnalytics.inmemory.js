@@ -1,11 +1,14 @@
 // Reference copy of services/intentAnalyticsService.js BEFORE its counts moved into SQL (2026-11-24): it loads
 // every behaviour row into memory. Used only by test_intent_analytics_sql.mjs to check the SQL version gives the
-// same results. Not used by the app.
+// same results. Not used by the app. Repeated rows are merged here the same way (2026-12-11).
 import { canAccessEvent, eventWhereFor, memberContext } from '../src/services/orgAccess.js';
 import { LEFT_CHECKOUT_ACTIONS } from '../src/services/checkoutOutcome.js';
 import prisma from '../src/config/prisma.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from '../src/services/notificationService.js';
 import { createRecoveryCode, normalizeCode, MAX_PERCENT } from '../src/services/discountService.js';
+
+/** Views less than 10 seconds apart are one view. times: in order, either direction. */
+const distinctViews = (times) => times.filter((t, i) => i === 0 || Math.abs(t - times[i - 1]) > 10_000).length;
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -125,9 +128,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
         userId: b.userId,
         sessionId: b.sessionId,
         user: b.user,
-        views: 0,
-        seatSelections: 0,
-        checkoutStarts: 0,
+        viewTimes: [], selected: 0, locked: 0, opened: 0, orderIds: new Set(),
         checkoutAbandons: 0,
         payments: 0,
         tickets: 0,
@@ -144,19 +145,19 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     switch (b.action) {
       case 'event_view':
         viewers.add(identifier);
-        entry.views += 1;
+        entry.viewTimes.push(b.createdAt);
         break;
       case 'seat_selected':
       case 'seat_locked':
         viewers.add(identifier);
         seatSelectors.add(identifier);
-        entry.seatSelections += 1;
+        if (b.action === 'seat_locked') entry.locked += 1; else entry.selected += 1;
         break;
       case 'checkout_started':
         viewers.add(identifier);
         seatSelectors.add(identifier);
         checkoutStarters.add(identifier);
-        entry.checkoutStarts += 1;
+        if (b.metadata?.orderId) entry.orderIds.add(b.metadata.orderId); else entry.opened += 1;
         break;
       case 'checkout_abandoned':
       case 'checkout_cancelled':
@@ -175,6 +176,12 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
       default:
         break;
     }
+  }
+
+  for (const u of userSessionMap.values()) {
+    u.views = distinctViews(u.viewTimes);
+    u.seatSelections = u.locked || u.selected;
+    u.checkoutStarts = Math.max(u.opened, u.orderIds.size);
   }
 
   // Completed orders are the truth for who paid: a signed-in person's payments and tickets come from their
@@ -253,7 +260,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
   for (const [identifier, profile] of userSessionMap.entries()) {
     const hasBought = profile.tickets > 0 || profile.payments > 0;
     // Every checkout start that did not end in a paid order counts as one abandoned checkout
-    const leftCheckouts = Math.max(profile.checkoutAbandons, profile.checkoutStarts - profile.payments, 0);
+    const leftCheckouts = Math.max(profile.checkoutStarts - profile.payments, 0);
     abandonedCheckouts += leftCheckouts;
     if (leftCheckouts > 0) abandonedCheckoutPeople += 1;
     if (hasBought) buyersCount += 1;
@@ -661,7 +668,7 @@ export const getAbandonedIntentDashboard = async ({
     const item = groupMap.get(groupKey);
     item.allActions.push({ action: b.action, time: b.createdAt, metadata: b.metadata });
 
-    if (b.action === 'event_view') item.views += 1;
+    if (b.action === 'event_view') { (item.viewTimes ??= []).push(b.createdAt); item.views = distinctViews(item.viewTimes); }
     if (b.action === 'seat_selected' || b.action === 'seat_locked') item.selectedSeat = true;
     if (b.action === 'checkout_started') item.startedCheckout = true;
     if (LEFT_CHECKOUT_ACTIONS.includes(b.action)) item.abandonedCheckout = true;

@@ -18,7 +18,7 @@ Roles: `CUSTOMER`, `ORGANIZER` (public signup), `GATE_STAFF` (invite only), `SUP
 2. `authController.signup` checks for an existing pending signup cookie (→ edit instead), validates with Zod (normalises e-mail to lower case and phone to `+923…`), rejects duplicates (409), hashes the password (bcrypt cost 10), creates the user as `PENDING_VERIFICATION`.
 3. `otpService.issueOtp` cancels older codes and stores an **HMAC** of a CSPRNG 6-digit code (expires 10 min), then `emailService.sendOtpEmail` sends it (or prints it to the console in development when SMTP is not configured/fails).
 4. A signed cookie `tl_pending_signup` (24 h) lets this browser correct the details (`PATCH /pending-signup`) without proving anything else.
-5. `VerifyOtp.jsx` shows server-driven countdowns (`getOtpTiming`), then `POST /verify-otp` → `consumeOtp` (max 5 attempts, constant-time compare, single-use via conditional update) → user `ACTIVE` → `startSession` issues refresh cookie + access token.
+5. `VerifyOtp.jsx` shows server-driven countdowns (`getOtpTiming`), then `POST /verify-otp` → `consumeOtp` (max 5 attempts, constant-time compare, single-use via conditional update) → user `ACTIVE`. No session is started: the page opens `/login` with the email filled in.
 
 ### Login
 `POST /login`: bcrypt compare (same 401 for unknown e-mail and wrong password) → blocked → 403 `ACCOUNT_SUSPENDED` → pending → new OTP (cooldown 60 s), pending cookie, 403 `needsVerification` → otherwise session. `trackLogin` links the anonymous behaviour session.

@@ -85,11 +85,11 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   await prisma.ticketTier.create({ data: { eventId: ev.id, name: 'VIP', price: 5000, totalQuantity: 10, availableQuantity: 10 } });
 
   const users = {};
-  for (const n of ['str', 'nul', 'zero', 'bool', 'paid', 'ticket', 'hold', 'removed', 'pay', 'seatonly', 'views', 'refunded']) users[n] = await mk(n);
+  for (const n of ['str', 'nul', 'zero', 'bool', 'paid', 'ticket', 'hold', 'removed', 'pay', 'seatonly', 'views', 'refunded', 'once', 'bought']) users[n] = await mk(n);
   const T0 = Date.now() - 3600000;
   let k = 0;
   const rows = [];
-  const add = (who, action, metadata) => rows.push({ userId: who.userId ?? null, sessionId: 'sessionId' in who ? who.sessionId : `s_${who.userId}`, eventId: ev.id, action, metadata, createdAt: new Date(T0 + ++k * 1000) });
+  const add = (who, action, metadata, gap = 1) => rows.push({ userId: who.userId ?? null, sessionId: 'sessionId' in who ? who.sessionId : `s_${who.userId}`, eventId: ev.id, action, metadata, createdAt: new Date(T0 + (k += gap) * 1000) });
   const U = (n) => ({ userId: users[n].id });
   add(U('str'), 'event_view'); add(U('str'), 'seat_selected', { price: '2000' }); add(U('str'), 'checkout_started', { cartValue: ' 3500.50 ' });
   add(U('nul'), 'seat_locked', { price: 1800 }); add(U('nul'), 'checkout_started', { cartValue: null, totalAmount: 4200 });
@@ -103,6 +103,12 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   add(U('seatonly'), 'event_view'); add(U('seatonly'), 'event_view'); add(U('seatonly'), 'event_view'); add(U('seatonly'), 'seat_selected', ['not', 'an', 'object']);
   add(U('views'), 'event_view'); add(U('views'), 'event_view');
   add(U('refunded'), 'checkout_started', { cartValue: 2500 });
+  // What the app writes for ONE view, ONE seat and ONE checkout page that is then discarded
+  add(U('once'), 'event_view'); add(U('once'), 'event_view'); add(U('once'), 'seat_selected', {}); add(U('once'), 'seat_locked', {});
+  add(U('once'), 'checkout_started', { cartValue: 1500 }); add(U('once'), 'checkout_abandoned', { reason: 'user_discarded_tickets' }); add(U('once'), 'seat_hold_released', {});
+  // …and for two views a minute apart, then one order (the page opens, then two rows for the order)
+  add(U('bought'), 'event_view'); add(U('bought'), 'event_view'); add(U('bought'), 'event_view', undefined, 60); add(U('bought'), 'event_view');
+  add(U('bought'), 'checkout_started', { cartValue: 1500 }); add(U('bought'), 'checkout_started', { orderId: 'o1' }); add(U('bought'), 'checkout_started', { orderId: 'o1' });
   // Guests: one abandons with a reason, one only views, one more. (Two rows at the same instant are left out: which
   // is "last" was never defined, the old version took the database's order, the SQL version the higher row id.)
   add({ sessionId: `g1_${run}` }, 'seat_selected', { price: 1500 }); add({ sessionId: `g1_${run}` }, 'checkout_started', { cartValue: '1500' }); add({ sessionId: `g1_${run}` }, 'payment_failed');
@@ -124,6 +130,9 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   assert.deepEqual({ ...ia, usersLikelyToBuy: keyed(ia.usersLikelyToBuy, 'identifier'), abandonedUsers: keyed(ia.abandonedUsers, 'identifier') },
     { ...ib, usersLikelyToBuy: keyed(ib.usersLikelyToBuy, 'identifier'), abandonedUsers: keyed(ib.abandonedUsers, 'identifier') });
   assert.equal(ia.summary.buyersCount, 1);
+  const person = (n) => { const p = [...ia.usersLikelyToBuy, ...ia.abandonedUsers].find((x) => x.userId === users[n].id); return [p.views, p.seatSelections, p.checkoutStarts, p.abandonedCheckouts]; };
+  assert.deepEqual(person('once'), [1, 1, 1, 1], 'one view, one seat, one checkout, left once');
+  assert.deepEqual(person('bought'), [2, 0, 1, 1], 'two views and one unpaid checkout, however many rows were written');
 
   for (const c of [{}, { reason: 'HOLD_EXPIRED' }, { minScore: 60 }]) {
     const [a, b] = await Promise.all([

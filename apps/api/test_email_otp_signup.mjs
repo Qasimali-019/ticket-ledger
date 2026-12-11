@@ -71,14 +71,16 @@ test('Email OTP Signup & Verification Flow', async (t) => {
     }
   });
 
-  await t.test('4. Verify with the valid code activates the account and starts a session', async () => {
+  await t.test('4. Verify with the valid code activates the account without signing in', async () => {
     const res = await fetch(`${baseUrl}/verify-otp`, json({ email: testEmail, code: getLastSentEmail().otpCode }));
     const data = await res.json();
     assert.strictEqual(res.status, 200);
     assert.strictEqual(data.data.user.status, 'ACTIVE');
     assert.ok(data.data.user.emailVerifiedAt);
-    assert.ok(data.data.token);
-    activeToken = data.data.token;
+    assert.strictEqual(data.data.token, undefined);
+    assert.doesNotMatch(res.headers.get('set-cookie') || '', /tl_refresh=[^;]/);
+    const login = await fetch(`${baseUrl}/login`, json({ email: testEmail, password: 'Password@123' }));
+    activeToken = (await login.json()).data.token;
   });
 
   await t.test('5. Authenticated session works with newly verified user', async () => {

@@ -15,7 +15,7 @@ const S = (actor, title, note, detail) => ({actor, title, note, detail});
         S('Email service','Send verification code','6 digits · 10-minute expiry','issueOtp stores an HMAC of the code, cancels older codes, and sends the OTP email.'),
         S('Browser → API','Check entered code','Maximum 5 attempts','VerifyOtp.jsx calls /verify-otp; consumeOtp checks expiry, attempts, and single use.'),
         S('Database','Activate account','User → ACTIVE','A valid OTP is consumed; the user status and emailVerifiedAt are updated.'),
-        S('API → Browser','Start session','Access token + refresh cookie','startSession returns a 15-minute access token and sets the httpOnly refresh cookie.')
+        S('Browser','Open the login page','Email already filled in','Verification does not sign anyone in: the person signs in with the password they chose.')
       ]
     },
     {

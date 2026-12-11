@@ -245,11 +245,8 @@ export function AuthProvider({ children }) {
 
   const updatePendingSignup = async (form) => authRequest('/pending-signup', { method: 'PATCH', body: form });
 
-  const verifyOtp = async (email, code) => {
-    const data = await authRequest('/verify-otp', { body: { email, code, purpose: 'VERIFY_EMAIL' } });
-    applySession(data.data);
-    return data.data;
-  };
+  // Activates the account only; the person then signs in on the login page
+  const verifyOtp = async (email, code) => (await authRequest('/verify-otp', { body: { email, code, purpose: 'VERIFY_EMAIL' } })).data;
 
   const resendOtp = async (email, purpose = 'VERIFY_EMAIL') => authRequest('/resend-otp', { body: { email, purpose } });
 
