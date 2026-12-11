@@ -10,6 +10,8 @@ import * as conflictsSvc from '../services/scanConflictService.js';
 import * as diag from '../services/gateDiagnosticsService.js';
 import { gateLoadPlan } from '../services/gateLoadPlan.js';
 import { queueGateAdvice, latestGateAdvice, runView } from '../services/gateAdviceJob.js';
+import { eventTiming } from '../services/eventTiming.js';
+import { isMobileClient } from '../services/tokenService.js';
 import { checkScanSignature } from '../services/scanSignature.js';
 
 const canScan = async (user, eventId, permission = 'gate.scan') => {
@@ -32,15 +34,20 @@ const handle = (fallback, fn) => async (req, res) => {
 };
 const notAssigned = (res) => res.status(403).json({ success: false, message: 'You are not assigned to this event.' });
 
-/** GET /api/checkin/events: the events this account scans for (assigned events for gate staff). */
+/**
+ * GET /api/checkin/events: the events this account scans for (assigned events for gate staff). The gate scanner app
+ * gets only events that have not ended, with their end (`endsAt`), so it also closes them without a connection.
+ */
 export const myEvents = handle('Could not load your events', async (req, res) => {
   const scope = await getScopedEventIds(req.user);
   const events = await prisma.event.findMany({
     where: { ...(scope === null ? {} : { id: { in: scope } }), status: { in: ['PUBLISHED', 'PAUSED', 'COMPLETED'] } },
-    select: { id: true, companyId: true, name: true, date: true, time: true, venue: true, city: true, status: true, cardImageUrl: true, bannerUrl: true },
+    select: { id: true, companyId: true, name: true, date: true, time: true, startsAt: true, endsAt: true, venue: true, city: true, status: true, cardImageUrl: true, bannerUrl: true },
     orderBy: { date: 'asc' },
   });
-  res.json({ success: true, data: { events } });
+  const now = new Date();
+  const timed = events.map((e) => ({ e, t: eventTiming(e, now) }));
+  res.json({ success: true, data: { events: timed.filter(({ t }) => !t.ended || !isMobileClient(req)).map(({ e, t }) => ({ ...e, endsAt: t.end })) } });
 });
 
 const enrollSchema = z.object({

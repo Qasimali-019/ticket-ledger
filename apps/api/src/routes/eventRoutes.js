@@ -14,6 +14,7 @@ import {
   updateEvent,
   deleteEvent,
   checkEventSchedule,
+  getVenueDates,
   getCategories,
   createCategory,
   setInitialTiers,
@@ -89,6 +90,7 @@ router.post('/categories', authenticateJWT, loadOrgContext, requireApprovedOrgan
 
 // Live venue / schedule check for the organizer's create and edit form (before /:id so it isn't an event id)
 router.get('/schedule-check', ...orgGuard('event.view'), checkEventSchedule);
+router.get('/venue-dates', ...orgGuard('event.view'), getVenueDates);
 
 // Public discovery endpoints with optional authentication to attribute user views
 router.get('/', optionalAuth, getEvents);

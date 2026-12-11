@@ -11,6 +11,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { toB64url, fromB64url, utf8, toHex, fromHex } from '../src/lib/bytes.js';
 import * as M from '../src/lib/scanModel.js';
 import * as N from '../src/lib/noticeModel.js';
+import { hasEnded, sortEvents } from '../src/lib/eventList.js';
 import { presentation } from '../../../apps/api/src/services/pushService.js';
 import { canonicalScan as serverCanonical, checkScanSignature } from '../../../apps/api/src/services/scanSignature.js';
 
@@ -54,6 +55,21 @@ test('acknowledgements and backoff follow the web scanner rules', () => {
   assert.strictEqual(again.syncState, 'PENDING');
   assert.strictEqual(M.classifySyncError(new Error('offline')).retry, true);
   assert.ok(M.backoffDelay(1, () => 0.5) === 30000);
+});
+
+test('an ended event leaves the app; with scans still waiting it stays in the background until they are sent', () => {
+  const now = Date.parse('2026-12-11T18:00:00Z');
+  const e1 = { id: 'e1', date: '2026-12-11T00:00:00Z', endsAt: '2026-12-11T17:00:00Z' };
+  const e2 = { id: 'e2', date: '2026-12-11T00:00:00Z', endsAt: '2026-12-11T22:00:00Z' };
+  const ids = (r) => [r.open, r.closing, r.gone].map((l) => l.map((e) => e.id).join());
+  assert.deepStrictEqual(ids(sortEvents({ fresh: [e2], saved: [e1, e2], now })), ['e2', '', 'e1'], 'online: the server decides');
+  assert.deepStrictEqual(ids(sortEvents({ fresh: [e2], saved: [e1, e2], waiting: { e1: 3 }, now })), ['e2', 'e1', '']);
+  assert.deepStrictEqual(ids(sortEvents({ fresh: [e2], saved: [e2], closing: [e1], waiting: { e1: 1 }, now })), ['e2', 'e1', ''], 'still closing at the next check');
+  assert.deepStrictEqual(ids(sortEvents({ fresh: null, saved: [e1, e2], now })), ['e2', '', 'e1'], 'offline: by the clock');
+  assert.deepStrictEqual(ids(sortEvents({ fresh: [e1], saved: [], closing: [e1], now })), ['e1', '', ''], 'extended by the organizer: open again');
+  assert.strictEqual(hasEnded({ date: '2026-12-11T00:00:00Z' }, now), false, 'lists saved by the first version have no end');
+  assert.strictEqual(hasEnded({ date: '2026-12-09T00:00:00Z' }, now), true);
+  assert.deepStrictEqual(N.effectOf('STAFF_EVENT_ENDED_INAPP'), { events: true, refresh: true }, 'the notice makes the app look again');
 });
 
 test('notifications: same Android channel as the server, and every channel exists', () => {

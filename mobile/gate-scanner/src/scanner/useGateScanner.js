@@ -21,6 +21,7 @@ import * as Haptics from 'expo-haptics';
 import { api } from '../lib/api';
 import { kvGet, kvSet } from '../lib/db';
 import { addHistory } from '../lib/history';
+import { sortEvents } from '../lib/eventList';
 import { deviceId as getDeviceId } from '../lib/secure';
 import { evaluateOffline, loadPack, markUsedLocally, noteOnline, offlineTooLong, savePack, wipeEventPack } from '../lib/offline';
 import { backoffDelay, classifySyncError, newScanId, toUploadItem } from '../lib/scanModel';
@@ -33,6 +34,7 @@ import {
 const PACK_REFRESH_MS = 3 * 60 * 1000;
 const SYNC_EVERY_MS = 30 * 1000;
 const HEARTBEAT_MS = 30 * 1000;
+const EVENTS_EVERY_MS = 60 * 1000;
 const RESULT_HOLD_MS = 3500;
 
 /** A 403 means: this device was revoked, or this account lost the event (other refusals are shown as a verdict). */
@@ -43,32 +45,56 @@ function feedback(result) {
   Haptics.notificationAsync(t).catch(() => {});
 }
 
-/** The events this gate staff member is assigned to (GET /checkin/events), cached for offline starts. */
+/**
+ * The events this gate staff member works at now (GET /checkin/events), cached for offline starts and checked again
+ * every minute and when the app is opened: an event that has ended leaves the list by itself. `closing` are events
+ * that are over but still have scans waiting on this phone (see lib/eventList.js).
+ */
 export function useScannerEvents(user) {
   const [events, setEvents] = useState([]);
+  const [closing, setClosing] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     if (!user?.id) return;
-    setLoading(true);
+    const saved = await kvGet(`events:${user.id}`).catch(() => null);
+    const before = (await kvGet(`closing:${user.id}`).catch(() => null)) || [];
+    let fresh = null;
     try {
-      const res = await api.get('/checkin/events');
-      setEvents(res.data.data.events);
+      fresh = (await api.get('/checkin/events')).data.data.events;
       setError('');
-      await kvSet(`events:${user.id}`, res.data.data.events);
     } catch (err) {
-      const cached = await kvGet(`events:${user.id}`).catch(() => null);
-      if (cached) setEvents(cached);
-      setError(err.response ? err.response.data?.message || 'Could not load your events.' : cached ? '' : 'No connection. Connect once to load your events.');
+      setError(err.response ? err.response.data?.message || 'Could not load your events.' : saved ? '' : 'No connection. Connect once to load your events.');
+    }
+    try {
+      const waiting = {};
+      for (const e of [...(saved || []), ...before]) waiting[e.id] = (await scanCounts(e.id)).unsynced;
+      const sorted = sortEvents({ fresh, saved: saved || [], closing: before, waiting });
+      setEvents(sorted.open);
+      setClosing(sorted.closing);
+      await kvSet(`closing:${user.id}`, sorted.closing);
+      await kvSet(`events:${user.id}`, sorted.open);
+      for (const e of sorted.gone) await wipeEventPack(e.id); // attendee details don't stay on the phone
+    } catch {
+      setEvents(fresh || saved || []); // the phone's storage failed: still show what we have
     } finally {
       setLoading(false);
     }
   }, [user?.id]);
-  useEffect(() => { load(); }, [load]);
-  return { events, loading, error, reload: load };
+  useEffect(() => {
+    load();
+    const id = setInterval(load, EVENTS_EVERY_MS);
+    const app = AppState.addEventListener('change', (s) => s === 'active' && load());
+    return () => {
+      clearInterval(id);
+      app.remove();
+    };
+  }, [load]);
+  return { events, closing, loading, error, reload: load };
 }
 
-export function useGateScanner({ user, eventId, event }) {
+/** `uploadOnly`: the event is over; only its waiting scans are sent (no ticket list, no scanning). */
+export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
   const [device, setDevice] = useState(null);
   const [pack, setPack] = useState(null);
   const [packError, setPackError] = useState('');
@@ -184,7 +210,7 @@ export function useGateScanner({ user, eventId, event }) {
 
   // ---------- Offline pack and stats ----------
   const refreshPack = useCallback(async () => {
-    if (!eventId || !device || revokedRef.current) return;
+    if (!eventId || !device || revokedRef.current || uploadOnly) return;
     try {
       const res = await deviceCall({ method: 'get', url: `/checkin/events/${eventId}/pack`, params: { deviceId: device } });
       await savePack(eventId, res.data.data, user?.id);
@@ -200,7 +226,7 @@ export function useGateScanner({ user, eventId, event }) {
       if (cached) setPack(cached);
     }
     return undefined;
-  }, [eventId, device, user?.id, deviceCall, loseAccess]);
+  }, [eventId, device, user?.id, deviceCall, loseAccess, uploadOnly]);
 
   const loadStats = useCallback(async () => {
     if (!eventId) return;

@@ -10,6 +10,7 @@ import { ALL_PERMISSIONS, AccessError, canAccessEvent, requestContext } from '..
 import { deactivateMember, expireStaleInvites, orgAudit, reactivateMember } from '../services/orgService.js';
 import { INVITE_TTL_MS, MESSAGES } from '../config/auth.js';
 import { staffAssigned } from '../services/gateNotices.js';
+import { freeToJoin } from '../services/gateDuty.js';
 
 /*
  * Gate staff (scanner) management: the Gate Staff tab of the Team page and the event pages. Gate staff are
@@ -120,16 +121,16 @@ export const createInvite = async (req, res) => {
         return res.status(409).json({ success: false, message: MESSAGES.INVITE_EMAIL_TAKEN });
       }
       const membership = await prisma.organizationMember.findFirst({ where: { userId: existing.id, status: { not: 'REMOVED' } } });
-      if (membership && membership.companyId !== event.companyId) {
-        return res.status(409).json({ success: false, message: 'This staff member belongs to another company.' });
-      }
-      if (membership?.status === 'DEACTIVATED') {
+      // Gate staff of another organizer can be invited once their events there have ended (a 409 says when)
+      const elsewhere = membership && membership.companyId !== event.companyId;
+      if (elsewhere) await freeToJoin(prisma, existing.id, event.companyId);
+      if (!elsewhere && membership?.status === 'DEACTIVATED') {
         return res.status(409).json({ success: false, message: 'This staff member is deactivated. Reactivate them in your staff list first.' });
       }
       if (membership && existing.status !== 'ACTIVE') {
         return res.status(409).json({ success: false, message: 'This staff account is blocked by TicketLedger. Contact support.' });
       }
-      if (membership) {
+      if (membership && !elsewhere) {
         // Same organization: assign the existing member to this event, no new invite needed
         const had = await prisma.staffEventAssignment.count({ where: { staffId: existing.id, eventId } });
         const assignment = await prisma.staffEventAssignment.upsert({
@@ -145,7 +146,7 @@ export const createInvite = async (req, res) => {
           data: { assignment, assignedExisting: true },
         });
       }
-      // An existing TicketLedger account without an organization: invited like anyone else, accepts by signing in
+      // Any other existing TicketLedger account: invited like anyone else, accepts by signing in
     }
 
     const token = newInviteToken();
@@ -284,9 +285,7 @@ export const resendInvite = async (req, res) => {
       return res.status(409).json({ success: false, message: `This invite was ${invite.status.toLowerCase()} and cannot be resent.` });
     }
     const existing = await prisma.user.findUnique({ where: { email: invite.email }, select: { id: true } });
-    if (existing && (await prisma.organizationMember.findFirst({ where: { userId: existing.id, status: { not: 'REMOVED' } }, select: { id: true } }))) {
-      return res.status(409).json({ success: false, message: 'This person already belongs to an organization.' });
-    }
+    if (existing) await freeToJoin(prisma, existing.id, invite.companyId);
 
     const token = newInviteToken();
     const updated = await prisma.staffInvite.update({

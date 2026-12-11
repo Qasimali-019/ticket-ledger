@@ -845,13 +845,13 @@ export default function CreateEvent() {
                   />
                 </div>
                 <Field id="ev-date" label="Start date" error={err('date')}>
-                  <input id="ev-date" disabled={scheduleLocked} className="tl-wz-input" type="date" value={eventData.date} min={isEdit ? undefined : todayIso()} onChange={update('date')} aria-invalid={Boolean(err('date'))} />
+                  <input id="ev-date" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} value={eventData.date} min={isEdit ? undefined : todayIso()} onChange={update('date')} aria-invalid={Boolean(err('date'))} />
                 </Field>
                 <Field id="ev-time" label="Start time (PKT)" error={err('time')}>
                   <input id="ev-time" disabled={scheduleLocked} className="tl-wz-input" type="time" value={toTimeInput(eventData.time)} onChange={update('time')} aria-invalid={Boolean(err('time'))} />
                 </Field>
                 <Field id="ev-endDate" label="End date" error={err('endDate')}>
-                  <input id="ev-endDate" disabled={scheduleLocked} className="tl-wz-input" type="date" value={eventData.endDate} min={eventData.date || undefined} onChange={update('endDate')} aria-invalid={Boolean(err('endDate'))} />
+                  <input id="ev-endDate" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} value={eventData.endDate} min={eventData.date || undefined} onChange={update('endDate')} aria-invalid={Boolean(err('endDate'))} />
                 </Field>
                 <Field id="ev-endTime" label="End time (PKT)" error={err('endTime')}>
                   <input id="ev-endTime" disabled={scheduleLocked} className="tl-wz-input" type="time" value={toTimeInput(eventData.endTime)} onChange={update('endTime')} aria-invalid={Boolean(err('endTime'))} />

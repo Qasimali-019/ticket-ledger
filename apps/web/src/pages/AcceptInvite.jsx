@@ -123,6 +123,7 @@ export default function AcceptInvite() {
           {ev.name} · {new Date(ev.date).toLocaleDateString(undefined, { dateStyle: 'medium' })} · {ev.venue}
         </div>
       ))}
+      {invite.leaves && <p className="pt-1 text-slate-600">Your events with <b>{invite.leaves}</b> have ended. Accepting moves you from their gate team to {invite.companyName}.</p>}
     </div>
   );
   const declineButton = (

@@ -186,9 +186,9 @@ function CopiesTab({ id, data, load, flash }) {
       <DashCard title="Duplicate this event" sub="A new draft with the same details, images, ticket types, sale phases, seating plan, gates and rules (new records, no sales). Send it for approval when ready." icon={Copy}>
         <form className="grid gap-3 sm:grid-cols-5 items-end" onSubmit={duplicate}>
           <label className="grid gap-1 text-xs sm:col-span-5"><span className="font-bold">Name</span><input className="tl-dash-input" required minLength={3} value={copy.name} onChange={(e) => setCopy({ ...copy, name: e.target.value })} /></label>
-          <label className="grid gap-1 text-xs"><span className="font-bold">Date</span><input className="tl-dash-input" type="date" required value={copy.date} onChange={(e) => setCopy({ ...copy, date: e.target.value })} /></label>
+          <label className="grid gap-1 text-xs"><span className="font-bold">Date</span><input className="tl-dash-input" type="date" data-venue={data.event.venue} data-venue-city={data.event.city} required value={copy.date} onChange={(e) => setCopy({ ...copy, date: e.target.value })} /></label>
           <label className="grid gap-1 text-xs"><span className="font-bold">Starts</span><input className="tl-dash-input" type="time" required value={copy.time} onChange={(e) => setCopy({ ...copy, time: e.target.value })} /></label>
-          <label className="grid gap-1 text-xs"><span className="font-bold">End date</span><input className="tl-dash-input" type="date" value={copy.endDate} onChange={(e) => setCopy({ ...copy, endDate: e.target.value })} placeholder="Same day" /></label>
+          <label className="grid gap-1 text-xs"><span className="font-bold">End date</span><input className="tl-dash-input" type="date" data-venue={data.event.venue} data-venue-city={data.event.city} value={copy.endDate} onChange={(e) => setCopy({ ...copy, endDate: e.target.value })} placeholder="Same day" /></label>
           <label className="grid gap-1 text-xs"><span className="font-bold">Ends</span><input className="tl-dash-input" type="time" required value={copy.endTime} onChange={(e) => setCopy({ ...copy, endTime: e.target.value })} /></label>
           <button type="submit" className="tl-st-btn tl-st-btn--green tl-st-btn--sm"><Copy className="w-3.5 h-3.5 inline" /> Duplicate</button>
         </form>

@@ -7,6 +7,7 @@ import { INVITE_TTL_MS } from '../config/auth.js';
 import { sha256 } from './tokenService.js';
 import { sendOrgInviteEmail } from './emailService.js';
 import { staffAssigned, staffUnassigned } from './gateNotices.js';
+import { freeToJoin } from './gateDuty.js';
 import {
   AccessError,
   ALL_PERMISSIONS,
@@ -313,14 +314,12 @@ async function eventNames(ids) {
   return (await prisma.event.findMany({ where: { id: { in: ids } }, select: { name: true } })).map((e) => e.name);
 }
 
-/** Whether an email may be invited to this organization (one organization per user). */
+/** Whether an email may be invited to this organization (one organization per user; gate staff between events are free: gateDuty.js). */
 async function assertInvitable(db, ctx, email) {
   const user = await db.user.findUnique({ where: { email }, select: { id: true, role: true } });
   if (!user) return null;
   if (user.role === 'SUPER_ADMIN') throw new AccessError(409, 'TicketLedger administrators can’t join organizations.');
-  const open = await db.organizationMember.findFirst({ where: { userId: user.id, status: { not: 'REMOVED' } }, select: { companyId: true } });
-  if (open?.companyId === ctx.companyId) throw new AccessError(409, 'This person is already a member of your organization.');
-  if (open) throw new AccessError(409, 'This person already belongs to another organization.');
+  await freeToJoin(db, user.id, ctx.companyId);
   return user;
 }
 
@@ -408,6 +407,8 @@ export async function previewInvitation(rawToken) {
   const invite = await usableInvite(rawToken);
   if (!invite) return null;
   const account = await prisma.user.findUnique({ where: { email: invite.email }, select: { id: true } });
+  // Gate staff whose events have ended: accepting ends that membership, so the page says so
+  const leaves = account ? await freeToJoin(prisma, account.id, invite.companyId).then((x) => x.open, () => null) : null;
   return {
     email: invite.email,
     role: invite.role,
@@ -417,6 +418,7 @@ export async function previewInvitation(rawToken) {
     events: await prisma.event.findMany({ where: { id: { in: invite.eventIds } }, select: { id: true, name: true, date: true, venue: true, city: true } }),
     expiresAt: invite.expiresAt,
     existingAccount: Boolean(account),
+    leaves: leaves?.company.companyName || null,
   };
 }
 
@@ -429,7 +431,7 @@ const actorCtxFor = (invite, role) => ({ companyId: invite.companyId, role, comp
  */
 export async function acceptInvitation(req, { token, name, passwordHash }) {
   const hash = sha256(String(token || ''));
-  return prisma.$transaction(async (tx) => {
+  const out = await prisma.$transaction(async (tx) => {
     const invite = await tx.staffInvite.findUnique({ where: { tokenHash: hash }, include: INVITE_INCLUDE });
     if (!invite || invite.status !== 'PENDING' || invite.expiresAt < new Date()) throw new AccessError(410, 'This invite link is no longer valid. Ask the organizer to send a new one.', 'INVITE_INVALID');
 
@@ -454,8 +456,8 @@ export async function acceptInvitation(req, { token, name, passwordHash }) {
       });
     }
 
-    const open = await tx.organizationMember.findFirst({ where: { userId: user.id, status: { not: 'REMOVED' } } });
-    if (open) throw new AccessError(409, open.companyId === invite.companyId ? 'You are already a member of this organization.' : 'You already belong to another organization. Leave it before joining a new one.');
+    const { open } = await freeToJoin(tx, user.id, invite.companyId, { self: true });
+    const left = open ? await endGateStaffMembership(tx, req, open) : null;
     const previous = await tx.organizationMember.findUnique({ where: { companyId_userId: { companyId: invite.companyId, userId: user.id } } });
     const data = { role: invite.role, status: 'ACTIVE', grantedPermissions: invite.grantedPermissions, revokedPermissions: invite.revokedPermissions, invitedById: invite.invitedById, inviteId: invite.id, joinedAt: new Date(), statusChangedAt: previous ? new Date() : null, statusChangedById: null, statusReason: previous ? 'Rejoined by invitation' : null };
     const member = previous
@@ -467,8 +469,29 @@ export async function acceptInvitation(req, { token, name, passwordHash }) {
     await tx.staffInvite.update({ where: { id: invite.id }, data: { acceptedUserId: user.id } });
 
     await orgAudit(tx, { req: { ...req, user }, ctx: actorCtxFor(invite, invite.role), action: 'ORG_INVITE_ACCEPTED', targetType: 'StaffInvite', targetId: invite.id, before: { status: 'PENDING' }, after: { status: 'ACCEPTED' }, details: { email: invite.email, memberId: member.id, role: invite.role, newAccount: !req.user, rejoined: Boolean(previous) } });
-    return { user, member, invite };
+    return { user, member, invite, left };
   });
+  const { left, ...accepted } = out;
+  if (left) {
+    notifyAccessChange(left.userId, left.companyId, left.eventIds);
+    await prisma.notification.create({
+      data: { userId: left.company.userId, type: 'ORG_GATE_STAFF_LEFT_INAPP', title: `${left.user.name} left your gate team`, message: `Their events with you have ended and they now work for another organizer. Invite ${left.user.email} again when you need them; their past scans stay in your reports.` },
+    }).catch((e) => console.error('[Gate staff left] notice failed:', e.message));
+  }
+  return accepted;
+}
+
+/** Gate staff whose events have ended join another organizer: their old membership ends (history and scans stay). */
+async function endGateStaffMembership(tx, req, open) {
+  const eventIds = (await companyEventAssignments(tx, open.userId, open.companyId)).map((a) => a.eventId);
+  const { count } = await tx.organizationMember.updateMany({
+    where: { id: open.id, status: { not: 'REMOVED' } },
+    data: { status: 'REMOVED', statusChangedAt: new Date(), statusChangedById: open.userId, statusReason: 'Joined another organizer after their events ended' },
+  });
+  if (!count) throw new AccessError(409, 'Your membership has just changed. Please try again.');
+  await tx.staffEventAssignment.deleteMany({ where: { staffId: open.userId, eventId: { in: eventIds } } });
+  await orgAudit(tx, { req: { ...req, user: req.user || { id: open.userId } }, ctx: { companyId: open.companyId, role: open.role, company: open.company }, action: 'ORG_MEMBER_REMOVED', targetType: 'OrganizationMember', targetId: open.id, before: { status: open.status }, after: { status: 'REMOVED' }, details: { userId: open.userId, email: open.user.email, role: open.role, reason: 'Joined another organizer after their events ended', removedEventIds: eventIds } });
+  return { userId: open.userId, companyId: open.companyId, company: open.company, user: open.user, eventIds };
 }
 
 export async function rejectInvitation(req, rawToken) {

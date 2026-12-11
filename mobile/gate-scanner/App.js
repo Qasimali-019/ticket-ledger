@@ -36,11 +36,22 @@ function pickEvent(events, saved) {
   return (next || events[0])?.id || null;
 }
 
+/** An event that is over, with scans still on this phone: sends them without showing anything, then lets it go. */
+function UploadLeftovers({ user, event, onDone }) {
+  const { device, counts, retryFailed } = useGateScanner({ user, eventId: event.id, event, uploadOnly: true });
+  useEffect(() => { if (device) retryFailed(); }, [device]); // eslint-disable-line react-hooks/exhaustive-deps
+  const left = counts ? counts.unsynced : null;
+  useEffect(() => { if (left === 0) onDone(); }, [left, onDone]);
+  return null;
+}
+
 /** Signed in: loads the assigned events and picks one; everything else lives in EventApp (fresh per event). */
 function Signed({ user }) {
-  const { events, loading, error, reload } = useScannerEvents(user);
+  const { events, closing, loading, error, reload } = useScannerEvents(user);
   const [eventId, setEventId] = useState(null);
-  const event = useMemo(() => events.find((e) => e.id === eventId) || null, [events, eventId]);
+  // The chosen event; when it is no longer listed (it ended, or was taken away), the next one
+  const event = useMemo(() => events.find((e) => e.id === eventId) || (eventId ? events.find((e) => e.id === pickEvent(events, null)) : null) || null, [events, eventId]);
+  const leftovers = closing.map((e) => <UploadLeftovers key={e.id} user={user} event={e} onDone={reload} />);
 
   useEffect(() => {
     if (!events.length) return;
@@ -70,10 +81,12 @@ function Signed({ user }) {
   if (!event) {
     return (
       <View style={st.center}>
+        {leftovers}
         <Logo size={26} />
         {loading ? <ActivityIndicator color={C.green} size="large" /> : (
           <>
-            <Empty icon="calendar-outline" text={error || 'No events are assigned to you yet. Ask your organizer to add you to an event’s gate staff.'} />
+            <Empty icon="calendar-outline" text={error || 'No event to work at right now. Finished events close by themselves; a new one shows here when an organizer adds you to its gate staff.'} />
+            {closing.length > 0 && <Text style={st.sheetText}>Sending the last scans of {closing.map((e) => e.name).join(', ')}. Keep the app open with internet.</Text>}
             <GhostButton title="Try again" icon="refresh" onPress={reload} borderColor={C.lineGreen} />
             <GhostButton title="Log Out" icon="log-out-outline" onPress={signOut} color={C.red} borderColor="rgba(240, 71, 106, 0.6)" />
           </>
@@ -81,7 +94,12 @@ function Signed({ user }) {
       </View>
     );
   }
-  return <EventApp key={`${event.id}:${restarts}`} user={user} event={event} events={events} chooseEvent={chooseEvent} notice={notice} noticeDone={noticeDone} />;
+  return (
+    <>
+      {leftovers}
+      <EventApp key={`${event.id}:${restarts}`} user={user} event={event} events={events} chooseEvent={chooseEvent} notice={notice} noticeDone={noticeDone} />
+    </>
+  );
 }
 
 function EventApp({ user, event, events, chooseEvent, notice, noticeDone }) {

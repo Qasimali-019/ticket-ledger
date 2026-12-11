@@ -10,6 +10,7 @@ import { eventWhereFor, requestContext } from '../services/orgAccess.js';
 import { applySeatAvailability } from '../services/venueService.js';
 import { isPromotionActive, promotionStartedAt } from '../services/promotionWindow.js';
 import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.js';
+import { PrebookError, venueCalendar } from '../services/prebookService.js';
 import { prelaunchEstimate, priceNote, publishSuggestion, tiersWithPrices } from '../services/demandRules.js';
 import { CategoryError, categoryColumns, listCategories, addCustomCategory } from '../services/categoryService.js';
 import { ScheduleError, RELEASED_STATUSES, resolveSchedule, assertVenueFree, findScheduleConflicts, occupiedInterval, toPktParts, parseTimeOfDay, venueOf } from '../services/eventScheduleService.js';
@@ -325,6 +326,30 @@ export const createCategory = async (req, res) => {
     if (error instanceof CategoryError) return res.status(error.status).json({ success: false, message: error.message, ...error.details });
     console.error('Error adding category:', error);
     return res.status(500).json({ success: false, message: 'Could not add the category' });
+  }
+};
+
+const venueDatesSchema = z.object({
+  city: z.string().trim().min(2).max(120),
+  venue: z.string().trim().min(2).max(300),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  excludeEventId: z.string().uuid().optional(),
+});
+
+/**
+ * GET /api/events/venue-dates?city&venue&from&to&excludeEventId: the times already taken at a venue, for the greyed
+ * days in the date picker. Same matching as schedule-check; other organizers' events show only their times.
+ */
+export const getVenueDates = async (req, res) => {
+  try {
+    const bookings = await venueCalendar(venueDatesSchema.parse(req.query), await companyIdFor(req.user));
+    return res.json({ success: true, data: { bookings } });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ success: false, message: 'Choose a venue and a valid date range.' });
+    if (error instanceof PrebookError) return res.status(error.status || 400).json({ success: false, message: error.message });
+    console.error('Error loading venue dates:', error);
+    return res.status(500).json({ success: false, message: 'Could not load this venue’s dates.' });
   }
 };
 

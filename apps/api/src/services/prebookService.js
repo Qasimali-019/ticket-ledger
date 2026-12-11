@@ -320,14 +320,14 @@ const MAX_CALENDAR_DAYS = 70;
 
 /**
  * What the availability calendar shows for a venue: every booking that touches the PKT days `from` to `to`
- * (inclusive). The organizer's own bookings carry their name and status; other organizers' only the time taken.
+ * (inclusive), by map place or by venue name. The organizer's own bookings carry their name and status; other organizers' only the time taken.
  */
-export async function venueCalendar({ city, placeId, space, from, to }, companyId) {
+export async function venueCalendar({ city, venue, placeId, space, from, to, excludeEventId }, companyId) {
   const start = pktInstant(from, '00:00');
   const end = pktInstant(to, '00:00');
   if (!start || !end || end < start) throw new PrebookError(400, 'Choose a valid date range.');
   if ((end - start) / DAY_MS > MAX_CALENDAR_DAYS) throw new PrebookError(400, `Ask for at most ${MAX_CALENDAR_DAYS} days at a time.`);
-  const bookings = await findVenueBookings({ city, venuePlaceId: placeId, venueSpace: space || null, from: start, to: new Date(end.getTime() + DAY_MS) });
+  const bookings = await findVenueBookings({ city, venue, venuePlaceId: placeId, venueSpace: space || null, from: start, to: new Date(end.getTime() + DAY_MS), excludeEventId });
   return bookings.map((b) => {
     const own = b.companyId === companyId;
     return {

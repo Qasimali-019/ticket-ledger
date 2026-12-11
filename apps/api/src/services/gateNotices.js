@@ -12,6 +12,7 @@
  *   GATE_POLICY_INAPP         the re-entry rule changed (from a day before the event)
  *   STAFF_ASSIGNED            they were put on an event
  *   STAFF_DUTY_REMINDER[_INAPP]  the day before and 3 hours before an event they work at
+ *   STAFF_EVENT_ENDED_INAPP   an event they worked at has ended (the app then drops it from its list)
  * Written elsewhere: STAFF_EVENT_CANCELLED / _POSTPONED / _RESCHEDULED (eventLifecycleService), STAFF_ACCESS_REVOKED,
  * STAFF_REACTIVATED, STAFF_DEACTIVATED, STAFF_REMOVED, PLATFORM_BROADCAST (an admin's message) and account notices.
  *
@@ -225,6 +226,27 @@ export async function runGateTraffic(now = new Date(), { eventId } = {}) {
     }
   }
   return out;
+}
+
+// ── End of duty (every 5 minutes) ──────────────────────────────────────────────────────────────────────
+
+/** Events that ended in the last 2 hours: their gate staff are told once, and the scanner app closes the event. */
+export async function runDutyEnded(now = new Date(), { eventId } = {}) {
+  const events = await prisma.event.findMany({
+    where: { ...(eventId ? { id: eventId } : {}), status: { in: ['PUBLISHED', 'PAUSED', 'COMPLETED'] }, postponedAt: null, date: { gte: new Date(now.getTime() - 32 * 24 * HOUR), lte: new Date(now.getTime() + 24 * HOUR) } },
+  });
+  let sent = 0;
+  for (const e of events) {
+    const { end } = eventTiming(e, now);
+    const since = now.getTime() - end.getTime();
+    if (since < 0 || since > 2 * HOUR) continue;
+    for (const s of await gateStaff(e)) {
+      const { count } = await prisma.eventReminderDelivery.createMany({ data: [{ eventId: e.id, userId: s.id, kind: `STAFF_END_${end.toISOString().slice(0, 16)}` }], skipDuplicates: true });
+      if (!count) continue;
+      sent += await tell([s.id], { type: 'STAFF_EVENT_ENDED_INAPP', title: `Event ended: ${e.name}`, message: 'Scanning is closed for this event. Thank you for working at the gate.', link: '/staff/events' });
+    }
+  }
+  return { sent };
 }
 
 // ── Duty reminders (every 10 minutes) ──────────────────────────────────────────────────────────────────

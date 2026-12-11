@@ -7,7 +7,7 @@ export const API_URL = (process.env.EXPO_PUBLIC_API_URL || '').replace(/\/+$/, '
 /** The TicketLedger website (for "Forgot Password?"), without a trailing slash. Optional. */
 export const WEB_URL = (process.env.EXPO_PUBLIC_WEB_URL || '').replace(/\/+$/, '');
 
-export const APP_VERSION = 'gate-mobile-1.0.0';
+export const APP_VERSION = 'gate-mobile-1.0.1';
 
 /** Sent on every request: the API answers login / refresh with the refresh token in the body (tokenService.js). */
 export const CLIENT_HEADER = { 'X-TL-Client': 'gate-mobile' };

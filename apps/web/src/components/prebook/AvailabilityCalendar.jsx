@@ -16,11 +16,11 @@ const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+05:00`);
 export const pktInstant = (iso, hhmm) => (iso && hhmm ? Date.parse(`${iso}T${hhmm}:00+05:00`) : NaN);
 const todayIso = () => new Date(Date.now() + 5 * HOUR).toISOString().slice(0, 10);
-const fmtTime = (ms) => new Date(ms).toLocaleTimeString('en-PK', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Karachi' });
+export const fmtTime = (ms) => new Date(ms).toLocaleTimeString('en-PK', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Karachi' });
 const fmtDay = (iso) => new Date(dayStart(iso)).toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Karachi' });
 
 /** Taken stretches of one day (bookings plus their one-hour gap), merged, and the free stretches between them. */
-function dayPlan(iso, bookings) {
+export function dayPlan(iso, bookings) {
   const start = dayStart(iso);
   const end = start + DAY;
   const taken = bookings

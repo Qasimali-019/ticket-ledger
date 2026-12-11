@@ -150,6 +150,35 @@ test('MODULE 5 - Event Management, Ticket Tiers & Multi-Criteria Discovery Tests
     cleanup.push(createdEventId);
   });
 
+  await t.test('8b. Taken dates of a venue: listed for that venue only, a clash is refused, another venue is fine', async () => {
+    const auth = { Authorization: `Bearer ${approvedOrgToken}`, 'Content-Type': 'application/json' };
+    const court = `Iqbal Stadium Test Court ${run}`;
+    const dates = async (q) => {
+      const r = await fetch(`${baseUrl}/events/venue-dates?${new URLSearchParams({ city: 'Faisalabad', venue: court, from: day(30), to: day(50), ...q })}`, { headers: auth });
+      return { status: r.status, body: await r.json() };
+    };
+    const taken = (await dates({ venue: court.toUpperCase() })).body.data.bookings;
+    assert.deepStrictEqual(taken.map((x) => [x.start, x.end]), [[`${day(40)}T11:00:00.000Z`, `${day(40)}T15:00:00.000Z`]], '4 to 8 PM in Pakistan');
+    assert.strictEqual(taken[0].own, true);
+    assert.deepStrictEqual((await dates({ excludeEventId: createdEventId })).body.data.bookings, [], 'the event being edited does not grey its own date');
+    assert.deepStrictEqual((await dates({ venue: `Other Court ${run}` })).body.data.bookings, []);
+    assert.deepStrictEqual((await dates({ from: day(41) })).body.data.bookings, []);
+    assert.strictEqual((await dates({ venue: '' })).status, 400);
+    assert.strictEqual((await fetch(`${baseUrl}/events/venue-dates?city=Faisalabad&venue=x1&from=${day(30)}&to=${day(50)}`)).status, 401, 'organizers only');
+
+    const create = async (venue, time, endTime) => {
+      const r = await fetch(`${baseUrl}/events`, { method: 'POST', headers: auth, body: JSON.stringify({ name: `Venue clash ${time} ${venue}`, description: 'Same venue, same day', type: 'KABADDI', date: day(40), time, endDate: day(40), endTime, city: 'Faisalabad', venue, tiers: [{ name: 'Standard', price: 800, totalQuantity: 10 }] }) });
+      const body = await r.json();
+      if (body.data?.event) cleanup.push(body.data.event.id);
+      return { status: r.status, body };
+    };
+    const clash = await create(court, '18:00', '21:00');
+    assert.strictEqual(clash.status, 409);
+    assert.match(clash.body.message, /booked at this venue from 4:00 PM to 8:00 PM/);
+    assert.strictEqual((await create(court, '21:00', '23:00')).status, 201, 'same venue and day, an hour later');
+    assert.strictEqual((await create(`Other Court ${run}`, '16:00', '20:00')).status, 201, 'same date and time, different venue');
+  });
+
   await t.test('9. Reject event creation without ticket tiers', async () => {
     const res = await fetch(`${baseUrl}/events`, {
       method: 'POST',

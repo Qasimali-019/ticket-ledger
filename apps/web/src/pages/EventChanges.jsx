@@ -285,7 +285,7 @@ export default function EventChanges() {
                 <div className="tl-wz-grid">
                   <div className={`tl-wz-field${fieldError.date ? ' has-error' : ''}`}>
                     <label htmlFor="lc-date">New start date</label>
-                    <input id="lc-date" type="date" className="tl-wz-input" value={form.date} onChange={set('date')} />
+                    <input id="lc-date" type="date" data-venue={form.venue} data-venue-city={form.city} data-venue-exclude={id} className="tl-wz-input" value={form.date} onChange={set('date')} />
                     {fieldError.date && <p className="tl-wz-error">{fieldError.date}</p>}
                   </div>
                   <div className="tl-wz-field">
@@ -294,7 +294,7 @@ export default function EventChanges() {
                   </div>
                   <div className={`tl-wz-field${fieldError.endDate ? ' has-error' : ''}`}>
                     <label htmlFor="lc-endDate">End date</label>
-                    <input id="lc-endDate" type="date" className="tl-wz-input" value={form.endDate} min={form.date} onChange={set('endDate')} />
+                    <input id="lc-endDate" type="date" data-venue={form.venue} data-venue-city={form.city} data-venue-exclude={id} className="tl-wz-input" value={form.endDate} min={form.date} onChange={set('endDate')} />
                     {fieldError.endDate && <p className="tl-wz-error">{fieldError.endDate}</p>}
                   </div>
                   <div className={`tl-wz-field${fieldError.endTime ? ' has-error' : ''}`}>

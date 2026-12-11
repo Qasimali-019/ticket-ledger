@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import api from '../../utils/api';
+import { dayPlan, fmtTime } from '../prebook/AvailabilityCalendar';
 import './themed-date.css';
 
 /*
@@ -10,6 +12,9 @@ import './themed-date.css';
  * Choosing sets the value through the native setter and fires a bubbling `input` event, so React's onChange
  * runs exactly as before. Typing into the field still works; Alt+Down opens the picker from the keyboard.
  * Touch screens keep the operating system's picker.
+ * A date field with `data-venue` and `data-venue-city` (and `data-venue-exclude`, the event being edited) greys the
+ * days that venue already has a booking on. They can still be picked, since another time that day may be free; the
+ * form's own venue check says so when the times clash.
  */
 
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -47,7 +52,27 @@ function monthDays(view) {
   });
 }
 
-function Calendar({ value, min, max, onPick }) {
+/** The bookings of the venue named on the field, for the days on show: null without a venue, [] until loaded. */
+function useVenueBookings(input, from, to) {
+  const { venue, venueCity: city, venueExclude: exclude } = input.dataset;
+  const ready = (venue || '').trim().length >= 2 && (city || '').trim().length >= 2;
+  const [bookings, setBookings] = useState([]);
+  useEffect(() => {
+    if (!ready) return undefined;
+    let alive = true;
+    setBookings([]);
+    api
+      .get('/events/venue-dates', { params: { venue: venue.trim(), city: city.trim(), from, to, ...(exclude ? { excludeEventId: exclude } : {}) } })
+      .then((res) => alive && setBookings(res.data.data.bookings.map((b) => ({ ...b, start: Date.parse(b.start), end: Date.parse(b.end) }))))
+      .catch(() => {}); // no greyed days; the form still checks the slot
+    return () => {
+      alive = false;
+    };
+  }, [ready, venue, city, exclude, from, to]);
+  return ready ? bookings : null;
+}
+
+function Calendar({ input, value, min, max, onPick }) {
   const selected = parseDay(value);
   const [view, setView] = useState(() => {
     const base = selected || parseDay(min) || new Date();
@@ -57,6 +82,11 @@ function Calendar({ value, min, max, onPick }) {
   const minDay = min ? min.slice(0, 10) : null;
   const maxDay = max ? max.slice(0, 10) : null;
   const move = (n) => setView((v) => new Date(v.getFullYear(), v.getMonth() + n, 1));
+  const shown = monthDays(view);
+  const bookings = useVenueBookings(input, isoDay(shown[0]), isoDay(shown[41]));
+  const [hint, setHint] = useState(null); // { day, text } of the booked day under the pointer or focus
+  useEffect(() => setHint(null), [view]);
+  const bookedText = (plan) => plan.here.map((b) => `${b.own ? `${b.name}, ` : ''}${fmtTime(b.start)} – ${fmtTime(b.end)}`).join('; ');
   return (
     <div className="tl-tdp-cal">
       <div className="tl-tdp-head">
@@ -66,13 +96,18 @@ function Calendar({ value, min, max, onPick }) {
       </div>
       <div className="tl-tdp-grid" role="grid">
         {WEEKDAYS.map((w) => <span key={w} className="tl-tdp-wd" aria-hidden="true">{w}</span>)}
-        {monthDays(view).map((d) => {
+        {shown.map((d) => {
           const key = isoDay(d);
+          const plan = bookings?.length ? dayPlan(key, bookings) : null;
+          const booked = plan?.here.length ? bookedText(plan) : null;
+          const tell = booked ? () => setHint({ day: d, text: booked }) : () => setHint(null);
           const off = (minDay && key < minDay) || (maxDay && key > maxDay);
           const cls = [
             'tl-tdp-day',
             d.getMonth() !== view.getMonth() && 'is-out',
             key === today && 'is-today',
+            booked && 'is-taken',
+            plan?.state === 'full' && 'is-full',
             selected && key === isoDay(selected) && 'is-selected',
           ].filter(Boolean).join(' ');
           return (
@@ -82,7 +117,9 @@ function Calendar({ value, min, max, onPick }) {
               className={cls}
               disabled={Boolean(off)}
               aria-pressed={Boolean(selected && key === isoDay(selected))}
-              aria-label={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+              aria-label={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (booked ? `, already booked at this venue: ${booked}` : '')}
+              onMouseEnter={bookings ? tell : undefined}
+              onFocus={bookings ? tell : undefined}
               onClick={() => onPick(key)}
             >
               {d.getDate()}
@@ -90,6 +127,14 @@ function Calendar({ value, min, max, onPick }) {
           );
         })}
       </div>
+      {bookings && (
+        <p className="tl-tdp-venue">
+          <i aria-hidden="true" />
+          {hint
+            ? <span><b>{hint.day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}:</b> {hint.text}</span>
+            : <span>Already booked at {input.dataset.venue.trim()}. Another time that day may be free.</span>}
+        </p>
+      )}
     </div>
   );
 }
@@ -223,7 +268,7 @@ export default function ThemedDateLayer() {
 
   const wide = type === 'datetime-local';
   const width = type === 'time' ? 240 : wide ? 520 : 300;
-  const height = type === 'time' ? 300 : 380;
+  const height = type === 'time' ? 300 : input.dataset.venue ? 430 : 380;
   const below = window.innerHeight - rect.bottom;
   const up = below < height + 16 && rect.top > below;
   const style = {
@@ -238,7 +283,7 @@ export default function ThemedDateLayer() {
   return createPortal(
     <div ref={boxRef} className={`tl-tdp${up ? ' is-up' : ''}${wide ? ' is-wide' : ''}`} style={style} role="dialog" aria-label={type === 'time' ? 'Choose a time' : 'Choose a date'}>
       <div className="tl-tdp-body" key={picker.id}>
-        {type !== 'time' && <Calendar value={dayPart} min={input.min} max={input.max} onPick={pickDay} />}
+        {type !== 'time' && <Calendar input={input} value={dayPart} min={input.min} max={input.max} onPick={pickDay} />}
         {type !== 'date' && <TimeColumns key={type} value={timePart} onPick={pickTime} />}
       </div>
       <div className="tl-tdp-foot">

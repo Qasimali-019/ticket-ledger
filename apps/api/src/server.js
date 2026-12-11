@@ -32,7 +32,7 @@ import { completeEndedEvents } from './services/eventTiming.js';
 import { processGateAdvice } from './services/gateAdviceJob.js';
 import { runMlJobs } from './services/ml/jobs.js';
 import { runEventReminders } from './services/eventReminderJob.js';
-import { runDutyReminders, runGateTraffic } from './services/gateNotices.js';
+import { runDutyEnded, runDutyReminders, runGateTraffic } from './services/gateNotices.js';
 
 const PORT = process.env.PORT || 5000;
 
@@ -179,7 +179,9 @@ async function startServer() {
 
   // Every 5 minutes: ticket sale phases (early bird → regular…) and events whose scheduled publication has come
   // …and events whose end has passed: marked COMPLETED, their open resale listings closed (services/eventTiming.js)
+  // …and the gate staff of events that have just ended, whose scanner app then closes the event
   const eventJobs = () => Promise.all([
+    runDutyEnded().then((r) => r.sent && console.log('[Duty ended]', JSON.stringify(r))).catch((e) => console.error('[Duty ended] failed:', e.message)),
     applyPhases().catch((e) => console.error('[Sale phases] failed:', e.message)),
     runScheduledPublishing().catch((e) => console.error('[Scheduled publishing] failed:', e.message)),
     completeEndedEvents().then((r) => r.completed && console.log('[Event end] completed', JSON.stringify(r))).catch((e) => console.error('[Event end] failed:', e.message)),
