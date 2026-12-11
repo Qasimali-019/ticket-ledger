@@ -241,6 +241,8 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
       return {
         status,
         available,
+        total: st.total,
+        mine: mineHere,
         unit,
         price,
         tier,
@@ -587,15 +589,12 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [menuOpen]);
-  // `remember`: the customer's own choice is kept for next time; a switch the page makes by itself is not
-  const chooseView = (want3d, { remember = true } = {}) => {
+  const chooseView = (want3d) => {
     setView3d(want3d);
-    if (remember) {
-      try {
-        localStorage.setItem(VIEW_KEY, want3d ? '3d' : '2d');
-      } catch {
-        // not remembered: fine
-      }
+    try {
+      localStorage.setItem(VIEW_KEY, want3d ? '3d' : '2d');
+    } catch {
+      // not remembered: fine
     }
     setPop(null);
     setTip(null);
@@ -614,15 +613,9 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
     [data, mineByKey, pending]
   );
   const open3dSection = (s) => {
-    // Standing zones keep their 2D quantity picker. Only for this visit: the next one opens in 3D again
-    if (s.booking === 'ga') {
-      chooseView(false, { remember: false });
-      requestAnimationFrame(() => openSection(s));
-      return;
-    }
     setFocusId(s.id);
     setTip(null);
-    setAnnounce(`${s.name} opened.`);
+    setAnnounce(`${s.name} opened.${s.booking === 'ga' ? ' Choose how many places you want.' : ''}`);
   };
   const select3dSeat = async (key, label) => {
     if (requireLogin({ body: { key }, label })) return false;
@@ -661,6 +654,10 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
   const info = focused ? sectionInfo(focused) : null;
   const gaHeld = focused?.booking === 'ga' ? mine.filter((m) => m.sectionId === focused.id).length : 0;
   const gaMax = focused?.booking === 'ga' ? Math.min(gaHeld + (info?.available || 0), gaHeld + MAX_TICKETS - mine.length) : 0;
+  // The quantity the server sets covers only places that are not in an unfinished checkout yet
+  const gaOpen = focused?.booking === 'ga' ? mine.filter((m) => m.sectionId === focused.id && !m.inCheckout).length : 0;
+  const stepGa = (by) => setGa(focused, gaOpen + by);
+  const places = focused?.booking === 'ga' ? { held: gaHeld, canRemove: gaOpen > 0, canAdd: gaHeld < gaMax } : null;
   const tierList = Object.values(tiers).filter((t) => layout.sections.some((s) => s.tierId === t.id));
   const popImage = data.event ? getEventVisual(data.event).imageUrl : null;
 
@@ -749,6 +746,8 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
               onSelectTable={select3dTable}
               onRemoveSeat={remove3dSeat}
               onGetTickets={getTickets}
+              places={places}
+              onStepPlaces={stepGa}
               heldKeys={heldSeatKeys}
               onShowHeld={showHeld}
               onSeatCard={setCardKey}
@@ -894,6 +893,8 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
               onSelectTable={select3dTable}
               onRemoveSeat={remove3dSeat}
               onGetTickets={getTickets}
+              places={places}
+              onStepPlaces={stepGa}
             />
           </Suspense>
         </div>
@@ -943,11 +944,11 @@ export default function VenueBooking({ adapter, isAuthenticated = true, userId =
             </button>
             {focused.booking === 'ga' && (
               <div className="tl-vb-stepper" role="group" aria-label={`Tickets for ${focused.name}`}>
-                <button type="button" onClick={() => setGa(focused, gaHeld - 1)} disabled={gaHeld <= 0 || pending.has(`ga:${focused.id}`)} aria-label="One fewer ticket">
+                <button type="button" onClick={() => stepGa(-1)} disabled={gaOpen <= 0 || pending.has(`ga:${focused.id}`)} aria-label="One fewer ticket">
                   <Minus className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <span aria-live="polite">{pending.has(`ga:${focused.id}`) ? '…' : gaHeld} <small>selected</small></span>
-                <button type="button" onClick={() => setGa(focused, gaHeld + 1)} disabled={gaHeld >= gaMax || pending.has(`ga:${focused.id}`)} aria-label="One more ticket">
+                <button type="button" onClick={() => stepGa(1)} disabled={gaHeld >= gaMax || pending.has(`ga:${focused.id}`)} aria-label="One more ticket">
                   <Plus className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>

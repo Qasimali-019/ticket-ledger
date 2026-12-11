@@ -9,6 +9,7 @@ const sql = await import('./src/services/intentAnalyticsService.js');
 const mem = await import('./test_fixtures/intentAnalytics.inmemory.js');
 const { behaviourReport } = await import('./src/services/behaviourReport.js');
 const { countInterest } = await import('./src/services/behaviourCounts.js');
+const { computeIntentByEvent, getUserBehavioralProfile } = await import('./src/services/behaviorService.js');
 test.after(() => prisma.$disconnect());
 
 const admin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' } });
@@ -146,6 +147,18 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   assert.equal(totals.views, report.summary.eventViews);
   assert.equal(totals.views, report.byEvent[0].views);
   assert.deepEqual(await countInterest([]), { views: 0, leftCheckouts: 0 });
+
+  // One person's behaviour profile: base 10 · +6 a view · +20 seat · +25 checkout · −10 left every checkout
+  const [once] = await computeIntentByEvent(users.once.id);
+  assert.deepEqual(once.signals, { views: 1, seatActions: 1, checkoutsStarted: 1, abandoned: 1, paymentsFailed: 0 });
+  assert.equal(once.score, 10 + 6 + 20 + 25 - 10);
+  const [two] = await computeIntentByEvent(users.bought.id, [ev.id]);
+  assert.deepEqual([two.signals.views, two.signals.checkoutsStarted, two.score], [2, 1, 10 + 12 + 25]);
+  const [let_go] = await computeIntentByEvent(users.hold.id);
+  assert.deepEqual([let_go.signals.abandoned, let_go.score], [0, 30], 'letting go of a seat is not a left checkout');
+  assert.deepEqual(await computeIntentByEvent(users.once.id, []), []);
+  const { stats } = await getUserBehavioralProfile(users.once.id);
+  assert.deepEqual([stats.eventsViewed, stats.seatsSelected, stats.checkoutsStarted, stats.abandonedCheckouts], [1, 1, 1, 1]);
 
   for (const c of [{}, { reason: 'HOLD_EXPIRED' }, { minScore: 60 }]) {
     const [a, b] = await Promise.all([

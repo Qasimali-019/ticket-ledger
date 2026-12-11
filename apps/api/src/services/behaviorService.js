@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
+import { activityByEvent } from './behaviourCounts.js';
 
 export const BEHAVIOR_ACTIONS = {
   EVENT_VIEW: 'event_view',
@@ -267,6 +268,9 @@ export const getUserBehavioralProfile = async (userId, sessionId = null, scope =
   // 4. Intent (rules, per event) and fraud scores
   // Purchase intent, per event and overall (rule-based; documented in computeIntentByEvent below)
   const intentByEvent = await computeIntentByEvent(userId, scopedIds);
+  // Views, seats and checkouts as counted per event (one action can write several rows)
+  const sum = (signal) => intentByEvent.reduce((n, e) => n + e.signals[signal], 0);
+  Object.assign(counts, { eventsViewed: sum('views'), seatsSelected: sum('seatActions'), checkoutsStarted: sum('checkoutsStarted'), abandonedCheckouts: sum('abandoned') });
   const overall = overallIntent(intentByEvent, counts);
   const intentScore = overall.score;
   const intentClass = overall.tier;
@@ -328,52 +332,26 @@ export const getUserBehavioralProfile = async (userId, sessionId = null, scope =
 };
 
 
-const INTENT_ACTIONS = {
-  view: [BEHAVIOR_ACTIONS.EVENT_VIEW],
-  seat: [BEHAVIOR_ACTIONS.SEAT_SELECTED, BEHAVIOR_ACTIONS.SEAT_LOCKED],
-  checkout: [BEHAVIOR_ACTIONS.CHECKOUT_STARTED],
-  abandon: [BEHAVIOR_ACTIONS.CHECKOUT_ABANDONED, BEHAVIOR_ACTIONS.CHECKOUT_CANCELLED, BEHAVIOR_ACTIONS.SEAT_HOLD_RELEASED, BEHAVIOR_ACTIONS.CHECKOUT_EXPIRED],
-  failed: [BEHAVIOR_ACTIONS.PAYMENT_FAILED],
-  bought: [BEHAVIOR_ACTIONS.PAYMENT_COMPLETED, BEHAVIOR_ACTIONS.TICKET_PURCHASED],
-};
 const intentTier = (score, purchased) => (purchased ? 'PURCHASED' : score >= 70 ? 'HIGH' : score >= 40 ? 'MODERATE' : 'LOW');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Purchase intent for every event the user has interacted with (rule-based, 0–100):
- *   base 10 · +6 per view (max +24) · +20 for holding a seat (+5 more for 3+ seat actions) · +25 for starting
+ *   base 10 · +6 per view (max +24) · +20 for holding a seat (+5 more for 3+ seats) · +25 for starting
  *   checkout · −10 if every checkout was abandoned · −5 after a failed payment · −10 if the last activity is
  *   over 14 days old. Not-yet-bought events are capped at 95; an event with a paid order scores 100 (PURCHASED).
- * Counts come from all of the user's behaviour rows (not only the latest 100), grouped by event and action.
+ * Counts come from all of the user's behaviour rows (not only the latest 100); repeated rows of one view, seat or
+ * checkout count once (behaviourCounts.js).
  */
 export async function computeIntentByEvent(userId, eventIds = null) {
   const inScope = eventIds ? { eventId: { in: eventIds } } : {};
-  const [grouped, paidOrders] = await Promise.all([
-    prisma.behaviorEvent.groupBy({
-      by: ['eventId', 'action'],
-      where: { userId, eventId: { not: null }, ...inScope },
-      _count: { _all: true },
-      _max: { createdAt: true },
-    }),
+  const [activity, paidOrders] = await Promise.all([
+    activityByEvent(userId, eventIds),
     prisma.order.findMany({ where: { userId, status: 'SUCCESSFUL', ...inScope }, select: { eventId: true } }),
   ]);
   const paid = new Set(paidOrders.map((o) => o.eventId));
-  const perEvent = new Map();
-  for (const row of grouped) {
-    const e = perEvent.get(row.eventId) || { views: 0, seatActions: 0, checkoutsStarted: 0, abandoned: 0, paymentsFailed: 0, boughtSignals: 0, actions: 0, lastActivityAt: null };
-    const n = row._count._all;
-    if (INTENT_ACTIONS.view.includes(row.action)) e.views += n;
-    else if (INTENT_ACTIONS.seat.includes(row.action)) e.seatActions += n;
-    else if (INTENT_ACTIONS.checkout.includes(row.action)) e.checkoutsStarted += n;
-    else if (INTENT_ACTIONS.abandon.includes(row.action)) e.abandoned += n;
-    else if (INTENT_ACTIONS.failed.includes(row.action)) e.paymentsFailed += n;
-    else if (INTENT_ACTIONS.bought.includes(row.action)) e.boughtSignals += n;
-    e.actions += n;
-    const at = row._max.createdAt;
-    if (at && (!e.lastActivityAt || at > e.lastActivityAt)) e.lastActivityAt = at;
-    perEvent.set(row.eventId, e);
-  }
-  for (const eventId of paid) if (!perEvent.has(eventId)) perEvent.set(eventId, { views: 0, seatActions: 0, checkoutsStarted: 0, abandoned: 0, paymentsFailed: 0, boughtSignals: 0, actions: 1, lastActivityAt: null });
+  const perEvent = new Map(activity.map(({ eventId, ...e }) => [eventId, e]));
+  for (const eventId of paid) if (!perEvent.has(eventId)) perEvent.set(eventId, { views: 0, seatActions: 0, checkoutsStarted: 0, abandoned: 0, paymentsFailed: 0, actions: 1, lastActivityAt: null });
   if (!perEvent.size) return [];
 
   const details = await prisma.event.findMany({

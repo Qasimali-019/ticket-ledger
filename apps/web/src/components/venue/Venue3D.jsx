@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOX_SEATS, DEG, bounds, polygonCentroid, rotate, rowsOf, sectionView3d, shapePolygon, tablesOf, view3dOf, widestChord } from '@venue-core';
-import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Coins, Crown, Eye, Info, Lightbulb, MapPin, Maximize2, Moon, Sparkles, Sun, TicketCheck, Trash2, Plus, X } from 'lucide-react';
+import { BOX_SEATS, DEG, bounds, pointInPolygon, polygonCentroid, rotate, rowsOf, sectionView3d, shapePolygon, tablesOf, view3dOf, widestChord } from '@venue-core';
+import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, Coins, Crown, Eye, Info, Lightbulb, MapPin, Maximize2, Minus, Moon, Sparkles, Sun, TicketCheck, Trash2, Plus, X } from 'lucide-react';
 import { SeatTicketCard } from './BookingSummary';
 import { formatPkr, generated } from './venueTheme';
 import { canvasTex, gradientTex, quad, toGeo } from './scene3dUtils';
@@ -144,6 +144,39 @@ function barrierGeometry(sec, W, y1, P) {
     for (let k = 0; k < n; k++) { const p = a.clone().lerp(b, k / n); parts.push(new THREE.BoxGeometry(0.06, h, 0.06).translate(p.x, y1 + h / 2, p.z)); }
   }
   return parts.length ? mergeGeometries(parts) : null;
+}
+
+/** A standing person, for places without seats. */
+function personGeometry(P) {
+  return mergeGeometries([
+    new THREE.CylinderGeometry(0.21, 0.13, 1.28, 8).translate(0, 0.66, 0),
+    new THREE.SphereGeometry(0.21, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(0, 1.3, 0),
+    new THREE.SphereGeometry(0.14, 8, 6).translate(0, 1.58, 0),
+  ]).scale(P, P, P);
+}
+
+/**
+ * Where the figures of a standing zone stand: up to `max` points spread over its floor (one per place in a small
+ * zone), in a fixed random order, so places fill up all over the zone. Plan coordinates.
+ */
+function standingSpots(sec, max, gap) {
+  const poly = shapePolygon(sec.shape, 32), b = bounds(poly), m = gap * 0.6;
+  const area = Math.abs(poly.reduce((n, [x, y], i) => { const [qx, qy] = poly[(i + 1) % poly.length]; return n + x * qy - qx * y; }, 0)) / 2;
+  const inside = (x, y) => [[m, 0], [-m, 0], [0, m], [0, -m]].every(([dx, dy]) => pointInPolygon([x + dx, y + dy], poly)); // off the barrier
+  const rnd = mulberry32(11);
+  let spots = [];
+  for (let d = Math.max(gap, Math.sqrt(area / max)); ; d = Math.max(gap, d * 0.94)) {
+    spots = [];
+    for (let r = 0, y = b.y + d / 2; y < b.maxY; y += d * 0.87, r++) {
+      for (let x = b.x + (r % 2 ? d : d / 2); x < b.maxX; x += d) {
+        const p = [x + (rnd() - 0.5) * d * 0.3, y + (rnd() - 0.5) * d * 0.3];
+        if (inside(...p)) spots.push(p);
+      }
+    }
+    if (spots.length >= max || d <= gap) break;
+  }
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+  return spots.slice(0, max);
 }
 
 /** Banquet chair for table sections: seat, four legs and a back. */
@@ -469,7 +502,7 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
   const sections = new Map(), terraces = [];
   const levels = [...new Set(layout.sections.map((s) => s.level || 1))].sort((a, b) => a - b);
   let base = 0;
-  const seatGeo = hall ? theatreSeatGeometry(P) : seatGeometry(P), chairGeo = chairGeometry(P), diningGeo = diningChairGeometry(P);
+  const seatGeo = hall ? theatreSeatGeometry(P) : seatGeometry(P), chairGeo = chairGeometry(P), diningGeo = diningChairGeometry(P), personGeo = personGeometry(P);
   const tableLeg = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.6 });
   const dummy = new THREE.Object3D();
   for (const level of levels) {
@@ -504,9 +537,20 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
         mesh.receiveShadow = true; mesh.computeBoundingSphere(); mesh.userData.sectionId = sec.id; scene.add(mesh);
       }
       if (hosp && seats.length) buildBoxShell(scene, sec, seats, W, lv, n, mats);
+      let crowd = null; // the figures of a standing zone, coloured by how many places are taken (see the component)
       if (booking === 'ga') {
         const bg = barrierGeometry(sec, W, base + 0.6, P);
         if (bg) { const b = new THREE.Mesh(bg, mats.metal); b.castShadow = true; scene.add(b); }
+        const spots = standingSpots(sec, Math.min(g.stats.positions, low ? 260 : 700), (0.62 * P) / S);
+        if (spots.length) {
+          crowd = new THREE.InstancedMesh(personGeo, new THREE.MeshStandardMaterial({ color: new THREE.Color(2.2, 2.2, 2.2), roughness: 0.75 }), spots.length); // brighter than 1: upright figures catch little of the light from above
+          spots.forEach(([x, y], i) => {
+            dummy.position.set(...W(x, y, base + 0.6)); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(0.92 + ((i * 7) % 10) * 0.015); dummy.updateMatrix();
+            crowd.setMatrixAt(i, dummy.matrix); crowd.setColorAt(i, new THREE.Color(COLORS.none));
+          });
+          dummy.scale.set(1, 1, 1);
+          crowd.receiveShadow = true; crowd.computeBoundingSphere(); scene.add(crowd);
+        }
       }
       // Round tables with cloths; the cloth takes the table's colour (free, yours, held, sold) when sold whole
       let tableMesh = null;
@@ -527,7 +571,7 @@ export function buildScene(host, layout, { low = false, board = null, kind = 'st
       const box = new THREE.Box3().setFromObject(terrace);
       const secTop = booking === 'seats' ? lv.h0 + (n - 1) * lv.rise + lv.parapet : base + 0.6;
       const tableByKey = new Map(tableList.map((t) => [t.key, t]));
-      sections.set(sec.id, { sec, terrace, mesh, seats, seatByKey: new Map(seats.map((s) => [s.key, s])), box, rowDepth: rs, top: secTop, hosp, tableMesh, tables: tableList, tableByKey, whole });
+      sections.set(sec.id, { sec, terrace, mesh, crowd, seats, seatByKey: new Map(seats.map((s) => [s.key, s])), box, rowDepth: rs, top: secTop, hosp, tableMesh, tables: tableList, tableByKey, whole });
     }
     base = top + (hall ? 3.5 : 2.2);
   }
@@ -680,7 +724,7 @@ const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 // ─── Component ───────────────────────────────────────────────────────────────────────────────────────────────
 export default function Venue3D({
   layout, tiers, event, focusId, stateOf, sectionInfo, mineCount, maxTickets, secondsLeft, busy,
-  onOpenSection, onBackToVenue, onSelectSeat, onSelectTable, onRemoveSeat, onGetTickets, onReady, heldKeys = [], onShowHeld, onSeatCard,
+  onOpenSection, onBackToVenue, onSelectSeat, onSelectTable, onRemoveSeat, onGetTickets, onReady, heldKeys = [], onShowHeld, onSeatCard, places, onStepPlaces,
 }) {
   const hostRef = useRef(null);
   const tipRef = useRef(null);
@@ -1045,13 +1089,25 @@ export default function Venue3D({
     const c = new THREE.Color();
     const held = [];
     for (const e of ctx.sections.values()) {
+      if (e.crowd) {
+        // Standing places have no numbers: the share of figures in each colour is the share of places in that state
+        const n = e.crowd.count, m = sectionInfo(e.sec);
+        const taken = Math.max(0, m.total - m.available - m.mine);
+        const nMine = Math.min(n, m.mine);
+        const nTaken = m.total ? Math.min(n - nMine - (m.available > 0 && n > nMine ? 1 : 0), taken ? Math.max(1, Math.round((taken / m.total) * n)) : 0) : 0;
+        for (let i = 0; i < n; i++) {
+          const st = !m.total ? 'blocked' : i < nTaken ? 'sold' : i < nTaken + nMine ? 'mine' : m.available > 0 ? 'available' : 'sold';
+          c.set(colorOf(e.sec, st)); e.crowd.setColorAt(i, c);
+        }
+        e.crowd.instanceColor.needsUpdate = true;
+      }
       if (!e.mesh) continue;
       for (const s of e.seats) { const st = stateOf(s.key, s); c.set(colorOf(e.sec, st)); e.mesh.setColorAt(s.idx, c); if (st === 'mine') held.push({ e, s }); }
       e.mesh.instanceColor.needsUpdate = true;
       if (e.tableMesh) { for (const t of e.tables) { c.set(tableColor(colorOf, stateOf, e, t)); e.tableMesh.setColorAt(t.idx, c); } e.tableMesh.instanceColor.needsUpdate = true; }
     }
     ctx.heldSeats = held; // pulsed by the render loop: held for you, not paid yet
-  }, [ready, stateOf, colorOf]);
+  }, [ready, stateOf, colorOf, sectionInfo]);
 
   // The parent decides which section is open (shared with the 2D plan)
   useEffect(() => {
@@ -1171,10 +1227,15 @@ export default function Venue3D({
   const cardKey = inSeat ? seatEntry.seat.key : null;
   useEffect(() => { onSeatCard?.(cardKey); }, [cardKey, onSeatCard]);
   const seatLabel = inSeat ? (seatEntry.seat.tableKey ? `${seatEntry.seat.row} · Seat ${seatEntry.seat.number}` : `Row ${seatEntry.seat.row} · Seat ${seatEntry.seat.number}`) : '';
-  const focusedName = focusId ? layout.sections.find((s) => s.id === focusId)?.name : '';
+  const focusedSec = focusId ? layout.sections.find((s) => s.id === focusId) : null;
+  const focusedName = focusedSec?.name || '';
+  // Inside a standing zone: a card with the number of places instead of seats to click
+  const inPlaces = view.mode === 'section' && focusedSec?.booking === 'ga' && places ? focusedSec : null;
+  const placesInfo = inPlaces ? sectionInfo(inPlaces) : null;
   const aPart = `${/^[aeiou]/i.test(words.part) ? 'an' : 'a'} ${words.part}`;
   const wholeTables = view.mode === 'section' && focusId && (() => { const sec = layout.sections.find((x) => x.id === focusId); return sec?.booking === 'tables' && tablesOf(sec).mode === 'whole'; })();
   const hint = view.mode === 'overview' ? (touch ? `Tap ${aPart} to fly in · drag to rotate · pinch to zoom` : `Hover ${aPart} for prices · click to fly in · drag to rotate`)
+    : inPlaces ? 'Standing area · choose how many places you want'
     : view.mode === 'section' ? (wholeTables ? `${touch ? 'Tap' : 'Click'} a table to reserve all its seats for 10 minutes` : `${touch ? 'Tap' : 'Click'} a coloured seat to reserve it for 10 minutes`)
       : view.mode === 'box' ? 'Hospitality box view · drag to look around' : 'Your view from this seat · drag to look around';
 
@@ -1202,7 +1263,7 @@ export default function Venue3D({
           : <>{night ? <Sun className="w-4 h-4" aria-hidden="true" /> : <Moon className="w-4 h-4" aria-hidden="true" />} {night ? 'Day match' : 'Night match'}</>}
       </button>
 
-      {!inSeat && !inBox && (
+      {!inSeat && !inBox && !inPlaces && (
         <div className={`tl-v3-legend${legendOpen ? '' : ' is-closed'}`} aria-label="Seat colours">
           <button type="button" className="tl-v3-legend-head" onClick={() => setLegendOpen((o) => !o)} aria-expanded={legendOpen}>
             <span className="tl-v3-legend-ico"><Info className="w-3.5 h-3.5" aria-hidden="true" /></span>
@@ -1268,6 +1329,34 @@ export default function Venue3D({
               </button>
             </div>
           )}
+        </SeatTicketCard>
+      )}
+
+      {/* Standing zone: how many places, in the same card as a seat */}
+      {inPlaces && (
+        <SeatTicketCard
+          className="tl-v3-seatcard is-places"
+          label={`${inPlaces.name}, standing places`}
+          section={inPlaces.name}
+          title="Standing area"
+          tierName={placesInfo.tier?.name}
+          tierColor={placesInfo.tier ? tierColor(placesInfo.tier) : COLORS.none}
+          price={placesInfo.price || '—'}
+          extra={{ label: 'Places left', value: placesInfo.available.toLocaleString('en-PK') }}
+          gates={gatesFor(inPlaces.tierId)}
+          secondsLeft={places.held ? secondsLeft : null}
+          note={placesInfo.status === 'soldout' ? 'This area is sold out.' : placesInfo.status === 'unavailable' ? 'This area is not on sale.' : 'No numbered seats: stand anywhere in this area. Places are held for you for 10 minutes.'}
+          onClose={onBackToVenue}
+          closeLabel={`Close: back to the whole ${words.venue}`}
+        >
+          <div className="tl-v3-places" role="group" aria-label={`Places in ${inPlaces.name}`}>
+            <button type="button" onClick={() => onStepPlaces(-1)} disabled={!places.canRemove || busy} aria-label="One fewer place"><Minus className="w-5 h-5" aria-hidden="true" /></button>
+            <span aria-live="polite"><b>{places.held}</b> {places.held === 1 ? 'place' : 'places'}</span>
+            <button type="button" onClick={() => onStepPlaces(1)} disabled={!places.canAdd || busy} aria-label="One more place"><Plus className="w-5 h-5" aria-hidden="true" /></button>
+          </div>
+          <div className="tl-v3-actions">
+            <button type="button" className="tl-v3-btn is-dark" onClick={onGetTickets} disabled={!mineCount || busy}><TicketCheck className="w-5 h-5" aria-hidden="true" /> Get tickets ({mineCount})</button>
+          </div>
         </SeatTicketCard>
       )}
 
