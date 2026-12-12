@@ -53,16 +53,26 @@ export default function PurchaseIntentAnalytics() {
 
   // 1. Events for the picker
   useEffect(() => {
+    // Live and past events both have intent data: on sale first, then paused, then finished
     const fetchEvents = async () => {
+      let events = [];
       try {
-        const res = await fetch(`${API_URL}/api/events?limit=20`);
-        const json = await res.json();
-        if (json.success && json.data.events.length > 0) {
-          setEventsList(json.data.events);
-          if (!selectedEventId) setSelectedEventId(json.data.events[0].id);
-        }
+        const lists = await Promise.all(['PUBLISHED', 'PAUSED', 'COMPLETED'].map(async (status) => {
+          const res = await fetch(`${API_URL}/api/events?limit=20&status=${status}`);
+          const json = await res.json().catch(() => null);
+          return json?.success ? (json.data?.events || []) : [];
+        }));
+        const seen = new Set();
+        events = lists.flat().filter((ev) => !seen.has(ev.id) && seen.add(ev.id));
       } catch (err) {
         console.error('Failed to load events list:', err);
+      }
+      setEventsList(events);
+      if (events.length > 0) {
+        if (!selectedEventId) setSelectedEventId(events[0].id);
+      } else if (!selectedEventId) {
+        // Nothing to pick: stop the spinner and say so
+        setLoading(false);
       }
     };
     fetchEvents();
@@ -214,7 +224,9 @@ export default function PurchaseIntentAnalytics() {
       {actionSuccessMsg && <Notice tone="good" icon={CheckCircle} onDismiss={() => setActionSuccessMsg(null)}>{actionSuccessMsg}</Notice>}
       {error && <Notice tone="bad" icon={AlertTriangle} onDismiss={() => setError(null)}>{error}</Notice>}
 
-      {loading && !analytics ? (
+      {!loading && !analytics && !selectedEventId ? (
+        <div className="tl-dash-state"><CalendarDays className="w-7 h-7" /><p>No events to show yet. Purchase intent appears once an event is published.</p></div>
+      ) : loading && !analytics ? (
         <div className="tl-dash-state"><RefreshCw className="w-7 h-7 tl-dash-spin" /><p>Loading purchase intent and funnel data…</p></div>
       ) : (
         <>
