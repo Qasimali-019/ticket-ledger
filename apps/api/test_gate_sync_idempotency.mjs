@@ -12,6 +12,10 @@ import bcrypt from 'bcryptjs';
 import app from './src/app.js';
 import prisma from './src/config/prisma.js';
 
+// These scans test sync, conflicts and device rules, not strict entry: typed codes would otherwise wait for the staff ID
+// check (paper). Strict entry has its own suite, test_strict_entry.mjs.
+process.env.STRICT_ENTRY = 'off';
+
 const PASSWORD = 'Password@123';
 process.env.GATE_DEVICE_AUTH = 'enforce';
 process.env.GATE_DEVICE_AUTH_DEADLINE = '2999-01-01T00:00:00Z';

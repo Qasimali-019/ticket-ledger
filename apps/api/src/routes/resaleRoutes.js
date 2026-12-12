@@ -16,6 +16,7 @@ import {
   getMyResaleEarnings,
   putMyPayoutAccount,
 } from '../controllers/resaleController.js';
+import { requireBuyerProfile } from '../services/profileCompleteness.js';
 
 const router = Router();
 
@@ -26,7 +27,7 @@ router.get('/market', optionalAuth, getMarketListings);
 router.post('/list', requireAuth, listTicketForResale);
 router.post('/cancel/:listingId', requireAuth, cancelResaleListing);
 router.get('/my-listings', requireAuth, getMyListings);
-router.post('/buy/:listingId', requireAuth, buyResaleTicket);
+router.post('/buy/:listingId', requireAuth, requireBuyerProfile, buyResaleTicket);
 router.post('/purchases/:purchaseId/confirm', requireAuth, confirmResalePurchase);
 router.get('/purchases', requireAuth, getMyResalePurchases);
 router.get('/offers', requireAuth, getMyWaitlistOffers);

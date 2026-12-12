@@ -74,7 +74,8 @@ export function eventFixture(label) {
     const passwordHash = await bcrypt.hash(PASSWORD, 10);
     const phone = `+92300${String(run + Math.floor(Math.random() * 1000)).slice(-7)}`;
     return prisma.user.create({
-      data: { name, email: `${tag}_${run}@example.com`, phone, passwordHash, role: 'CUSTOMER', status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true },
+      // idLast4: strict entry, buyers need a phone and CNIC digits to buy or receive tickets
+      data: { name, email: `${tag}_${run}@example.com`, phone, idLast4: '4321', passwordHash, role: 'CUSTOMER', status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true },
     });
   }
 

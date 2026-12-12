@@ -39,7 +39,8 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
 
     walletTickets = data.data.tickets;
     // An active ticket whose NFT was issued (on-chain or, on the sandbox server, a simulated record)
-    testTicket = walletTickets.find((t) => t.status === 'ACTIVE' && t.nft?.isMinted) || walletTickets.find((t) => t.status === 'ACTIVE') || walletTickets[0];
+    // (with a gate pass: an active ticket of an event that already ended sits in History without one)
+    testTicket = walletTickets.find((t) => t.status === 'ACTIVE' && t.nft?.isMinted && t.qr) || walletTickets.find((t) => t.status === 'ACTIVE' && t.qr) || walletTickets[0];
   });
 
   // 3. Verify Ticket Card Metadata (event, date, seat, tier, price, status, NFT tokenId, txHash)
@@ -148,23 +149,18 @@ test('MODULE 9 - Digital Ticket and QR Wallet Tests', async (t) => {
   });
 
   // 8. PDF Ticket Download using PDFKit
+  // Strict entry: a printout is a paper ticket with the holder's name and CNIC digits, ID-checked at the gate
   await t.test('8. PDF Ticket download using PDFKit streams valid PDF document', async () => {
     const res = await fetch(`${BASE_URL}/tickets/${testTicket.id}/pdf`, {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/pdf');
-
-    const buffer = await res.arrayBuffer();
-    const pdfBytes = new Uint8Array(buffer);
+    const pdfBytes = new Uint8Array(await res.arrayBuffer());
     assert.ok(pdfBytes.length > 5000, 'PDF size must be substantial (>5KB)');
-
-    // Verify PDF header magic bytes %PDF-
-    const headerString = String.fromCharCode(...pdfBytes.slice(0, 5));
-    assert.equal(headerString, '%PDF-');
+    assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');
   });
 
-  // 9. Old QR Invalidation after Nonce Rotation (Transfer or Resale)
   await t.test('9. Old QR is permanently invalidated after ticket transfer or resale', async () => {
     // Save the original QR payload
     const oldPayload = { ...testTicket.qr.payload };

@@ -18,7 +18,7 @@ import '../components/boxoffice/boxoffice.css';
 
 const errText = (e) => e?.response?.data?.message || e?.message || 'Something went wrong';
 const STEPS = [['Tickets', 'type and number'], ['Buyer', 'name and mobile'], ['Cash', 'take the money'], ['Print', 'hand them over']];
-const EMPTY_BUYER = { buyerName: '', buyerPhone: '', buyerEmail: '' };
+const EMPTY_BUYER = { buyerName: '', buyerPhone: '', buyerIdLast4: '', buyerEmail: '' };
 
 export default function BoxOfficeSell() {
   const [desks, setDesks] = useState(null);
@@ -76,8 +76,8 @@ export default function BoxOfficeSell() {
   };
   const chooseDesk = (id) => { setDeskId(id); reset(); };
 
-  const print = (tickets, buyerName) => {
-    setPrinting({ tickets, buyerName });
+  const print = (tickets, buyerName, buyerIdLast4) => {
+    setPrinting({ tickets, buyerName, buyerIdLast4 });
     // Let the sheet render, then print; it is removed after the dialog closes
     setTimeout(() => { window.print(); setTimeout(() => setPrinting(null), 500); }, 150);
   };
@@ -101,7 +101,7 @@ export default function BoxOfficeSell() {
   const reprint = async (sale) => {
     try {
       const r = await api.post(`/box-office/sales/${sale.id}/reprint`);
-      print(r.data.data.tickets, sale.buyerName);
+      print(r.data.data.tickets, sale.buyerName, r.data.data.sale?.buyerIdLast4 || sale.buyerIdLast4);
       setNotice({ tone: 'good', text: `Printing again with new claim codes. The old printout's claim codes no longer work.` });
       loadSales();
     } catch (e) {
@@ -114,6 +114,8 @@ export default function BoxOfficeSell() {
   const change = Math.max(0, cashNum - total);
   const phoneOk = buyer.buyerPhone.replace(/\D/g, '').length >= 10;
   const nameOk = buyer.buyerName.trim().length >= 2;
+  // Printed on the ticket: gate staff compare the name and these digits with the buyer's CNIC
+  const cnicOk = /^\d{4}$/.test(buyer.buyerIdLast4);
   const emailOk = !buyer.buyerEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.buyerEmail.trim());
   const roundUps = total ? [...new Set([500, 1000, 5000].map((m) => Math.ceil(total / m) * m))].filter((v) => v > total) : [];
 
@@ -205,12 +207,16 @@ export default function BoxOfficeSell() {
                     <>
                       <h2>Who is buying?</h2>
                       <p className="tl-bo-lead">The mobile number lets the organizer find the sale if the paper ticket gets lost. With an email address, the buyer also gets their claim codes by email.</p>
-                      <form className="tl-bo-form" onSubmit={(e) => { e.preventDefault(); if (nameOk && phoneOk && emailOk) setStep(2); }}>
+                      <form className="tl-bo-form" onSubmit={(e) => { e.preventDefault(); if (nameOk && phoneOk && cnicOk && emailOk) setStep(2); }}>
                         <label><span>Full name</span>
                           <input className="tl-dash-input" autoFocus required maxLength={80} value={buyer.buyerName} onChange={(e) => setBuyer({ ...buyer, buyerName: e.target.value })} placeholder="e.g. Sara Khan" autoComplete="off" />
                         </label>
                         <label><span>Mobile number</span>
                           <input className="tl-dash-input" required inputMode="tel" maxLength={20} value={buyer.buyerPhone} onChange={(e) => setBuyer({ ...buyer, buyerPhone: e.target.value })} placeholder="0300 1234567" autoComplete="off" />
+                        </label>
+                        <label><span>CNIC (last 4 digits)</span>
+                          <input className="tl-dash-input" required inputMode="numeric" maxLength={4} value={buyer.buyerIdLast4} onChange={(e) => setBuyer({ ...buyer, buyerIdLast4: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="e.g. 4521" autoComplete="off" />
+                          <em>Printed on the ticket. Staff check it against the buyer’s CNIC at the gate.</em>
                         </label>
                         <label className="is-wide"><span>Email (optional)</span>
                           <input className="tl-dash-input" type="email" maxLength={120} value={buyer.buyerEmail} onChange={(e) => setBuyer({ ...buyer, buyerEmail: e.target.value })} placeholder="name@example.com" autoComplete="off" />
@@ -218,7 +224,7 @@ export default function BoxOfficeSell() {
                         </label>
                         <div className="tl-bo-nav is-wide">
                           <button type="button" className="tl-bo-btn" onClick={() => setStep(0)}>Back</button>
-                          <button type="submit" className="tl-bo-btn is-primary" disabled={!nameOk || !phoneOk || !emailOk}>Next: take the cash</button>
+                          <button type="submit" className="tl-bo-btn is-primary" disabled={!nameOk || !phoneOk || !cnicOk || !emailOk}>Next: take the cash</button>
                         </div>
                       </form>
                     </>
@@ -231,7 +237,7 @@ export default function BoxOfficeSell() {
                       <dl className="tl-bo-sum">
                         <div><dt>Event</dt><dd>{desk.event.name}</dd></div>
                         <div><dt>Tickets</dt><dd>{qty} × {tier.name} ({pkr(tier.price)})</dd></div>
-                        <div><dt>Buyer</dt><dd>{buyer.buyerName} · {buyer.buyerPhone}</dd></div>
+                        <div><dt>Buyer</dt><dd>{buyer.buyerName} · {buyer.buyerPhone} · CNIC ••••{buyer.buyerIdLast4}</dd></div>
                         {quote.groupDiscount > 0 && <div><dt>Group discount</dt><dd>− {pkr(quote.groupDiscount)}</dd></div>}
                         {quote.serviceFee > 0 && <div><dt>Service fee</dt><dd>{pkr(quote.serviceFee)}</dd></div>}
                         {quote.tax > 0 && <div><dt>{quote.taxLabel} ({quote.taxPercent}%)</dt><dd>{pkr(quote.tax)}</dd></div>}
@@ -270,7 +276,7 @@ export default function BoxOfficeSell() {
                         <h2>Sold! {result.tickets.length} ticket{result.tickets.length === 1 ? '' : 's'} for {result.sale.buyerName}</h2>
                         <p className="tl-bo-lead" style={{ margin: '4px 0 0' }}>{pkr(result.sale.amount)} in cash{result.sale.change > 0 ? ` · change given ${pkr(result.sale.change)}` : ''} · invoice {result.sale.invoiceNumber}</p>
                         <div className="tl-bo-nav" style={{ justifyContent: 'center' }}>
-                          <button type="button" className="tl-bo-btn is-primary" onClick={() => print(result.tickets, result.sale.buyerName)}><Printer className="w-5 h-5" aria-hidden="true" /> Print tickets</button>
+                          <button type="button" className="tl-bo-btn is-primary" onClick={() => print(result.tickets, result.sale.buyerName, result.sale.buyerIdLast4)}><Printer className="w-5 h-5" aria-hidden="true" /> Print tickets</button>
                           <button type="button" className="tl-bo-btn" onClick={reset}><Plus className="w-5 h-5" aria-hidden="true" /> New sale</button>
                         </div>
                         <p className="tl-bo-say">
@@ -279,7 +285,7 @@ export default function BoxOfficeSell() {
                         </p>
                       </div>
                       <div className="tl-bo-previews">
-                        {result.tickets.map((t) => <PaperTicket key={t.ticketId} t={t} buyerName={result.sale.buyerName} />)}
+                        {result.tickets.map((t) => <PaperTicket key={t.ticketId} t={t} buyerName={result.sale.buyerName} buyerIdLast4={result.sale.buyerIdLast4} />)}
                       </div>
                     </>
                   )}
@@ -318,7 +324,7 @@ export default function BoxOfficeSell() {
           )}
         </>
       )}
-      {printing && <PrintSheet tickets={printing.tickets} buyerName={printing.buyerName} />}
+      {printing && <PrintSheet tickets={printing.tickets} buyerName={printing.buyerName} buyerIdLast4={printing.buyerIdLast4} />}
     </div>
   );
 }

@@ -72,6 +72,7 @@ const authRequest = async (path, { method = 'POST', body, bearer } = {}) => {
     err.status = res.status;
     err.code = data.code;
     err.needsVerification = Boolean(data.needsVerification);
+    err.needsDeviceCode = Boolean(data.needsDeviceCode);
     err.data = data.data;
     throw err;
   }
@@ -236,6 +237,14 @@ export function AuthProvider({ children }) {
     return data.data;
   };
 
+  // New device (strict entry): the password again plus the code emailed to the account
+  const verifyDevice = async (email, password, code) => {
+    const data = await authRequest('/verify-device', { body: { email, password, code } });
+    applySession(data.data);
+    return data.data;
+  };
+  const resendDeviceCode = async (email, password) => authRequest('/resend-device-code', { body: { email, password } });
+
   const signup = async (form) => authRequest('/signup', { body: form });
   // { usable, taken, message }: whether a new account can use this address
   const checkSignupEmail = async (email) => (await authRequest('/email-check', { body: { email } })).data;
@@ -297,6 +306,8 @@ export function AuthProvider({ children }) {
         isAuthenticated: !!user,
         role: user?.role || null,
         login,
+        verifyDevice,
+        resendDeviceCode,
         signup,
         checkSignupEmail,
         getPendingSignup,

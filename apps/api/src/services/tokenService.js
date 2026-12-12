@@ -170,3 +170,28 @@ export const revokeAllRefreshTokens = async (userId) => {
     data: { revokedAt: new Date() },
   });
 };
+
+/**
+ * Known device (strict entry, config/strictEntry.js): a signed, httpOnly cookie a customer's browser gets after typing
+ * the sign-in code sent to their email (or when it already holds a session). Signing in without it asks for a code,
+ * so a login handed to someone else doesn't simply work on their phone.
+ */
+const DEVICE_COOKIE_NAME = 'tl_device';
+const DEVICE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+export const setKnownDeviceCookie = (res, userId) => {
+  const token = jwt.sign({ userId, typ: 'device', d: crypto.randomBytes(9).toString('base64url') }, getJwtSecret(), { expiresIn: Math.floor(DEVICE_TTL_MS / 1000) });
+  res.cookie(DEVICE_COOKIE_NAME, token, { ...cookieOptions(), maxAge: DEVICE_TTL_MS });
+};
+
+/** Whether this browser was confirmed for this account. */
+export const isKnownDevice = (req, userId) => {
+  const token = readCookie(req, DEVICE_COOKIE_NAME);
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(token, getJwtSecret());
+    return decoded.typ === 'device' && decoded.userId === userId;
+  } catch {
+    return false;
+  }
+};

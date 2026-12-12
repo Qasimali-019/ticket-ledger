@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { connectSocket } from '../lib/socket';
 import {
   AlertTriangle, ArrowLeft, Armchair, Camera, Check, ChevronRight, Clock, ShieldOff, CheckCircle2, CloudOff, CloudUpload, ImageUp, Info, Keyboard, MapPin,
-  RefreshCw, ScanLine, Search, ShieldCheck, QrCode, Bell, Tag, Ticket, User, Users, Wifi, X, CalendarDays, ExternalLink, HardDrive, Zap,
+  IdCard, RefreshCw, ScanLine, Search, ShieldCheck, QrCode, Bell, Tag, Ticket, User, Users, Wifi, X, CalendarDays, ExternalLink, HardDrive, Zap,
 } from 'lucide-react';
 import { useAdminDark } from '../components/dash/DashShell';
 import Pager, { pageOf } from '../components/dash/Pager';
@@ -85,12 +85,17 @@ const VERDICT_COPY = {
  * already used (first entry shown), red = not valid (reason shown). Green clears itself; yellow and red stay
  * until staff choose what to do next.
  */
-function Verdict({ verdict, eventName, gate, online, onNext, onManual, onException }) {
+function Verdict({ verdict, eventName, gate, online, onNext, onManual, onException, onIdAnswer }) {
   const [supervisor, setSupervisor] = useState(false);
   const [reason, setReason] = useState('');
   const [sent, setSent] = useState(null); // null | 'sending' | 'sent' | error text
   const base = VERDICT_COPY[verdict.result];
-  const { title, sub, Icon } = verdict.result === 'GREEN' && verdict.direction === 'EXIT'
+  // Strict entry: paper, an every-ID event or a random pick: held until staff compare the guest's CNIC
+  const idCheck = verdict.code === 'ID_CHECK';
+  const [answering, setAnswering] = useState(false);
+  const { title, sub, Icon } = idCheck
+    ? { ...base, title: 'Check ID', sub: verdict.reason }
+    : verdict.result === 'GREEN' && verdict.direction === 'EXIT'
     ? { ...base, title: 'Exit recorded', sub: verdict.reason }
     : verdict.result === 'GREEN' && verdict.reentry ? { ...base, title: 'Re-entry approved', sub: 'Welcome back.' } : base;
   const askSupervisor = async (e) => {
@@ -134,6 +139,10 @@ function Verdict({ verdict, eventName, gate, online, onNext, onManual, onExcepti
         {verdict.result !== 'RED' && t && (
           <ul className="tl-gv-facts">
             <li><User aria-hidden="true" /><strong>{t.holderName || t.holder || 'Guest'}</strong></li>
+            {/* Strict entry: compare the name (and CNIC digits) with the guest's ID before letting them in */}
+            {t.checkId && (verdict.result === 'GREEN' || idCheck) && verdict.direction !== 'EXIT' && (
+              <li className="tl-gv-idcheck"><IdCard aria-hidden="true" /><span><strong>{idCheck ? 'Compare with their CNIC' : 'Check ID'}: name must match{t.idLast4 ? `, CNIC ends ${t.idLast4}` : ''}</strong>{t.boxOffice && <small>Box-office paper ticket: the name the buyer gave at the counter</small>}</span></li>
+            )}
             <li><Ticket aria-hidden="true" />{t.type || 'Ticket'}</li>
             <li><Armchair aria-hidden="true" />{t.seat || 'General admission'}</li>
             {t.code && <li><Tag aria-hidden="true" />Ticket {t.code}</li>}
@@ -160,7 +169,15 @@ function Verdict({ verdict, eventName, gate, online, onNext, onManual, onExcepti
               : `Ticket valid (database + signature) • ${verdict.chain?.reason || 'blockchain not checked'}`}</p>
         )}
 
-        {verdict.result === 'YELLOW' && (exceptionBox || (
+        {idCheck && onIdAnswer && (
+          <div className="tl-gv-idbtns">
+            <button type="button" className="tl-gv-idok" disabled={answering} onClick={() => { setAnswering(true); onIdAnswer(true); }} autoFocus><Check aria-hidden="true" /> ID matches: let in</button>
+            <button type="button" className="tl-gv-outline" disabled={answering} onClick={() => { setAnswering(true); onIdAnswer(false); }}><X aria-hidden="true" /> Doesn’t match</button>
+            <small>Your answer is logged under your name.</small>
+          </div>
+        )}
+
+        {verdict.result === 'YELLOW' && !idCheck && (exceptionBox || (
           supervisor
             ? <p className="tl-gv-info" role="status"><Info aria-hidden="true" /> Ask the guest to wait to one side and radio your supervisor. Do not admit them again.</p>
             : <button type="button" className="tl-gv-outline" onClick={() => setSupervisor(true)}><Users aria-hidden="true" /> Call supervisor</button>
@@ -176,7 +193,7 @@ function Verdict({ verdict, eventName, gate, online, onNext, onManual, onExcepti
           </>
         )}
 
-        <button type="button" className="tl-gv-next" onClick={onNext} autoFocus>
+        <button type="button" className="tl-gv-next" onClick={onNext} autoFocus={!idCheck}>
           <ScanLine aria-hidden="true" /> <span>Scan next ticket</span> <ChevronRight aria-hidden="true" />
         </button>
       </div>
@@ -827,11 +844,11 @@ export default function GateScanner() {
    * Decides a scan on the device and saves its record BEFORE the verdict is shown. If the record can't be saved
    * the verdict is red: nobody is admitted on a scan the device couldn't keep.
    */
-  const decideOffline = useCallback(async (code, scanId) => {
+  const decideOffline = useCallback(async (code, scanId, idAnswer = {}) => {
     const p = pack || (await loadPack(eventId, user?.id).catch(() => null));
     const row = (p?.gates || []).find((g) => g.name === gate) || null;
     const v = p
-      ? await evaluateOffline(p, code, gate, { direction: dir, gateRow: row })
+      ? await evaluateOffline(p, code, gate, { direction: dir, gateRow: row, ...idAnswer })
       : { result: 'RED', reason: 'No connection and no offline list yet. Reconnect to download it.' };
     try {
       await recordScan({ scanId, eventId, ticketId: v.ticket?.id, code, gate, gateId: row?.id, direction: dir, localResult: v.result, localReason: v.reason, recordedBy: user?.id }, { sign: signScan });
@@ -844,7 +861,8 @@ export default function GateScanner() {
     return { ...v, direction: dir, offline: true };
   }, [pack, eventId, gate, dir, refreshQueue, user?.id]);
 
-  const check = useCallback(async (raw) => {
+  // idAnswer: { idConfirmed } or { idMismatch } when staff answer an ID check (the same code is checked again)
+  const check = useCallback(async (raw, idAnswer = {}) => {
     const code = String(raw || '').trim();
     if (!code || busyRef.current || locked || revoked || !gateOk) return;
     busyRef.current = true;
@@ -855,7 +873,7 @@ export default function GateScanner() {
     const scanId = newScanId();
     try {
       if (!navigator.onLine) throw Object.assign(new Error('offline'), { offline: true });
-      const res = await deviceCall({ method: 'post', url: '/checkin/scan', data: { code, eventId, gate, gateId: gateRow?.id, direction: dir, deviceId: device, clientScanId: scanId }, timeout: 6000 });
+      const res = await deviceCall({ method: 'post', url: '/checkin/scan', data: { code, eventId, gate, gateId: gateRow?.id, direction: dir, deviceId: device, clientScanId: scanId, ...idAnswer }, timeout: 6000 });
       v = res.data.data;
       noteOnline();
       setOnline(true);
@@ -874,7 +892,7 @@ export default function GateScanner() {
         v = { result: 'RED', reason: err.response.data?.message || 'This ticket could not be checked.' };
       } else {
         setOnline(false);
-        v = await decideOffline(code, scanId);
+        v = await decideOffline(code, scanId, idAnswer);
       }
     } finally {
       busyRef.current = false;
@@ -908,7 +926,7 @@ export default function GateScanner() {
     setTimeout(() => document.getElementById(scanning ? 'gs-code-cam' : 'gs-code')?.focus(), 50);
   };
   const verdictEl = verdict && (
-    <Verdict key={verdict.shownAt} verdict={verdict} eventName={event?.name} gate={`${gate}${dir === 'EXIT' ? ' · exit' : ''}`} online={online} onNext={() => setVerdict(null)} onManual={manualLookup} onException={online && !verdict.offline && verdict.result !== 'GREEN' ? requestException : null} />
+    <Verdict key={verdict.shownAt} verdict={verdict} eventName={event?.name} gate={`${gate}${dir === 'EXIT' ? ' · exit' : ''}`} online={online} onNext={() => setVerdict(null)} onManual={manualLookup} onException={online && !verdict.offline && verdict.result !== 'GREEN' ? requestException : null} onIdAnswer={(ok) => check(lastCodeRef.current, ok ? { idConfirmed: true } : { idMismatch: true })} />
   );
 
   const submitManual = (e) => {

@@ -211,6 +211,9 @@
 .tl-gv-first { margin: 2px -6px 0; padding: 10px; border-radius: 8px; background: #fef3c7; }
 .tl-gv-first strong { display: block; font-size: 14px; }
 .tl-gv-first small { display: block; font-size: 13px; color: #6b5a2b; }
+.tl-gv-idcheck { margin: 2px -6px 0; padding: 10px; border-radius: 8px; background: #dbeafe; color: #1e3a8a; }
+.tl-gv-idcheck strong { display: block; font-size: 14px; }
+.tl-gv-idcheck small { display: block; font-size: 13px; color: #1e40af; }
 .tl-gv-ok { display: flex; align-items: center; gap: 8px; margin: 12px 18px 0; padding: 10px 12px; border-radius: 8px; background: #dcfce7; font-size: 13px; font-weight: 700; color: #14532d; text-align: left; }
 .tl-gv-ok svg { width: 20px; height: 20px; color: #16a34a; flex-shrink: 0; }
 .tl-gv-reason { display: flex; align-items: flex-start; gap: 10px; margin: 14px 18px 0; padding: 12px 14px; border: 1px solid #fca5a5; border-radius: 8px; background: #fef2f2; font-size: 14px; font-weight: 700; color: #b91c1c; text-align: left; }
@@ -251,3 +254,10 @@
 .tl-gs .tl-pager p, .tl-gs .tl-pager-page { color: var(--gs-dim); }
 .tl-gs .tl-pager .tl-aov-pill { border-color: var(--gs-line); background: #fff; color: var(--gs-ink); }
 .tl-gs .tl-pager .tl-aov-pill:hover:not(:disabled) { border-color: var(--gs-green); }
+
+/* Strict entry: the staff's answer to an ID check (GateScanner Verdict) */
+.tl-gv-idbtns { display: grid; gap: 8px; margin-top: 4px; }
+.tl-gv-idbtns small { text-align: center; font-size: 12px; color: #6b7280; }
+.tl-gv-idok { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border: 0; border-radius: 12px; background: #16a34a; color: #fff; font-size: 17px; font-weight: 800; cursor: pointer; }
+.tl-gv-idok svg { width: 20px; height: 20px; }
+.tl-gv-idok:disabled, .tl-gv-idbtns .tl-gv-outline:disabled { opacity: 0.6; cursor: wait; }

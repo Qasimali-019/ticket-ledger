@@ -5,6 +5,8 @@ import prisma from '../config/prisma.js';
 import { withPasswordRules } from '../config/auth.js';
 import { uploadFile } from '../utils/storage.js';
 import behaviorService, { BEHAVIOR_ACTIONS } from '../services/behaviorService.js';
+import { strictEntry } from '../config/strictEntry.js';
+import { eventTiming, TIMING_SELECT } from '../services/eventTiming.js';
 
 // Schemas
 const updateProfileSchema = z.object({
@@ -15,7 +17,28 @@ const updateProfileSchema = z.object({
     .regex(/^[A-Za-z][A-Za-z .'-]*$/, "City can only contain letters, spaces and . ' -").optional(),
   salutation: z.enum(['Mr', 'Ms', 'Mx', 'Mrs', 'Dr', 'Prof', '']).optional(),
   organisation: z.string().trim().max(120, 'Organisation must be 120 characters or fewer').optional(),
+  // Last 4 digits of the CNIC, shown to gate staff with the name ('' removes it)
+  idLast4: z.string().trim().regex(/^(\d{4})?$/, 'Enter the last 4 digits of your CNIC').optional(),
 });
+
+/**
+ * Strict entry: gate staff compare the ticket's name and CNIC digits with the guest's ID, so they can't be changed
+ * while the account holds a ticket for an event that hasn't ended (otherwise a buyer given the login could put
+ * their own name on it). Adding the CNIC digits for the first time is allowed. Returns the refusal or null.
+ */
+async function identityChangeRefusal(userId, validated) {
+  if (!strictEntry()) return null;
+  const current = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, idLast4: true } });
+  const nameChange = validated.name !== undefined && validated.name.trim() !== current.name.trim();
+  const idChange = validated.idLast4 !== undefined && Boolean(current.idLast4) && (validated.idLast4 || null) !== current.idLast4;
+  if (!nameChange && !idChange) return null;
+  const held = await prisma.ticket.findMany({
+    where: { userId, status: 'ACTIVE', order: { status: { in: ['SUCCESSFUL', 'PARTIALLY_REFUNDED'] } }, event: { status: { not: 'CANCELLED' } } },
+    select: { event: { select: TIMING_SELECT } },
+  });
+  if (!held.some((t) => !eventTiming(t.event).ended)) return null;
+  return `Your ${nameChange ? 'name' : 'CNIC digits'} can’t be changed while you hold tickets for upcoming events: gate staff check them against your ID. Contact support if it is wrong.`;
+}
 
 const updateWalletSchema = z.object({
   walletAddress: z.string()
@@ -55,6 +78,7 @@ export const getProfile = async (req, res) => {
         avatarUrl: true,
         salutation: true,
         organisation: true,
+        idLast4: true,
         createdAt: true,
         company: {
           select: {
@@ -127,6 +151,9 @@ export const updateProfile = async (req, res) => {
   try {
     const validated = updateProfileSchema.parse(req.body);
     const userId = req.user.id;
+    const identityBlock = await identityChangeRefusal(userId, validated);
+    if (identityBlock) return res.status(409).json({ success: false, code: 'IDENTITY_LOCKED', message: identityBlock });
+    if (validated.idLast4 !== undefined) validated.idLast4 = validated.idLast4 || null;
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },
@@ -147,6 +174,7 @@ export const updateProfile = async (req, res) => {
         avatarUrl: true,
         salutation: true,
         organisation: true,
+        idLast4: true,
       },
     });
 
@@ -353,6 +381,7 @@ export const updateNotifications = async (req, res) => {
         avatarUrl: true,
         salutation: true,
         organisation: true,
+        idLast4: true,
       },
     });
 

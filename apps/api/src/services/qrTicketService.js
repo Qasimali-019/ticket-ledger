@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import { drawStandardTicketPdf, drawTicketPdf, loadEventPhoto } from './ticketPdf.js';
 import prisma from '../config/prisma.js';
-import { passFor } from './qrPassService.js';
+import { passFor, signPass } from './qrPassService.js';
 
 // Legacy HMAC payloads (the gate uses the Ed25519 passes in qrPassService.js). No hardcoded fallback; read per call
 // because ES module imports run before dotenv.config().
@@ -231,7 +231,8 @@ export const buildTicketPDF = async (ticket, res, { format = 'a4' } = {}) => {
   // Prepare everything before streaming, so a failure can still return a JSON error
   // The same signed pass the wallet shows, plus the manual code for when the camera fails
   const pass = await passFor(ticket);
-  const qrBuffer = await generateQRBuffer(pass.code);
+  // Paper can't rotate: the printout carries the fixed signed pass, which the gate admits only with an ID check
+  const qrBuffer = await generateQRBuffer(signPass(ticket));
   const photo = await loadEventPhoto(ticket.event);
 
   doc.pipe(res);

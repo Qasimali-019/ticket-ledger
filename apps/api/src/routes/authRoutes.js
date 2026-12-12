@@ -3,6 +3,8 @@ import {
   checkSignupEmail,
   signup,
   login,
+  verifyDevice,
+  resendDeviceCode,
   verifyOtp,
   resendOtp,
   refresh,
@@ -25,6 +27,8 @@ const router = express.Router();
 router.post('/signup', authRateLimiter, signup);
 router.post('/email-check', emailCheckRateLimiter, checkSignupEmail);
 router.post('/login', authRateLimiter, login);
+router.post('/verify-device', codeCheckRateLimiter, verifyDevice);
+router.post('/resend-device-code', authRateLimiter, resendDeviceCode);
 router.get('/pending-signup', codeCheckRateLimiter, getPendingSignup);
 router.patch('/pending-signup', authRateLimiter, updatePendingSignup);
 router.post('/verify-otp', codeCheckRateLimiter, verifyOtp);

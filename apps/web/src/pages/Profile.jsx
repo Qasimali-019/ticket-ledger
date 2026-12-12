@@ -117,6 +117,8 @@ export default function Profile() {
   // Form states matching Eventfrog fields
   const [salutation, setSalutation] = useState('Mr');
   const [organisation, setOrganisation] = useState('');
+  // Last 4 digits of the CNIC: gate staff check them with the name on the ticket
+  const [idLast4, setIdLast4] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
@@ -166,6 +168,7 @@ export default function Profile() {
         setCity(p.city || 'Lahore');
         setSalutation(p.salutation || 'Mr');
         setOrganisation(p.organisation || '');
+        setIdLast4(p.idLast4 || '');
         setAvatarUrl(mediaUrl(p.avatarUrl));
 
         setNotifications({
@@ -288,8 +291,9 @@ export default function Profile() {
           phone,
           city,
           salutation,
+          idLast4: idLast4.trim(),
           // Organization members don't edit this here: it shows the organization they belong to
-          ...(memberOrg ? {} : { organisation: organisation.trim() }),
+          ...(memberOrg || isCustomer ? {} : { organisation: organisation.trim() }),
         }),
       });
       const data = await res.json();
@@ -438,7 +442,12 @@ export default function Profile() {
   };
   // Same rule as the server (services/profileCompleteness.js), from what is saved
   const strictProfile = ['ORGANIZER', 'GATE_STAFF'].includes(profile?.role);
-  const profileChecks = profile ? [
+  // Customers: what buying needs (strict entry: name, phone and CNIC digits, checked at the gate)
+  const profileChecks = profile && profile.role === 'CUSTOMER' ? [
+    ['First and last name', (profile.name || '').trim().split(/\s+/).filter(Boolean).length >= 2],
+    ['Phone number', (profile.phone || '').replace(/\D/g, '').length >= 10],
+    ['CNIC (last 4 digits)', /^\d{4}$/.test(profile.idLast4 || '')],
+  ] : profile ? [
     ['Profile picture', Boolean(profile.avatarUrl)],
     ['Salutation', Boolean(profile.salutation)],
     ['First and last name', (profile.name || '').trim().split(/\s+/).filter(Boolean).length >= 2],
@@ -457,7 +466,7 @@ export default function Profile() {
     dialog.confirm({
       tone: 'success',
       title: 'Your profile is complete',
-      message: 'You can now send your request for approval. Go back to where you left off?',
+      message: profile.role === 'CUSTOMER' ? 'You can now get your tickets. Go back to where you left off?' : 'You can now send your request for approval. Go back to where you left off?',
       confirmLabel: 'Go back',
       cancelLabel: 'Stay here',
     }).then((go) => { if (go) navigate(returnTo); });
@@ -739,10 +748,11 @@ export default function Profile() {
                     </div>
                   </div>
 
-                  {/* Organisation */}
+                  {/* Organisation: organizers and admins only (optional); customers buy as themselves */}
+                  {!isCustomer && (
                   <div className="space-y-1.5">
                     <label className="block font-bold text-slate-800">
-                      Organisation
+                      Organisation (optional)
                     </label>
                     {memberOrg ? (
                       <>
@@ -771,6 +781,7 @@ export default function Profile() {
                       />
                     )}
                   </div>
+                  )}
 
                   {/* First name* */}
                   <div className="space-y-1.5">
@@ -830,6 +841,28 @@ export default function Profile() {
                       placeholder="+92 300 1234567"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
                     />
+                  </div>
+
+                  {/* CNIC last 4 digits: shown to gate staff with the name for the ID check */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="tl-profile-cnic4" className="block font-bold text-slate-800">
+                      CNIC (last 4 digits)*
+                    </label>
+                    <input
+                      id="tl-profile-cnic4"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={4}
+                      value={idLast4}
+                      onChange={(e) => setIdLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="e.g. 4521"
+                      aria-describedby="tl-profile-cnic4-note"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#008459]/20 focus:border-[#008459] transition"
+                    />
+                    <p id="tl-profile-cnic4-note" className="text-[11px] text-slate-500">
+                      Needed to buy tickets: gate staff check your name and these digits against your ID. They can’t be changed while you hold tickets for upcoming events.
+                    </p>
                   </div>
 
                   {/* City in Pakistan */}

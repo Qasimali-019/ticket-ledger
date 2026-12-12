@@ -14,7 +14,7 @@ export const seatText = (s) => (s ? [s.section && `Section ${s.section}`, s.row 
  * One printed box-office ticket: the gate half (QR + manual code) and the claim half (claim QR + code). Used on screen
  * as a preview and, inside <PrintSheet>, as the page that is printed.
  */
-export function PaperTicket({ t, buyerName }) {
+export function PaperTicket({ t, buyerName, buyerIdLast4 }) {
   return (
     <article className="tl-bo-paper">
       <div className="tl-bo-paper-gate">
@@ -24,7 +24,9 @@ export function PaperTicket({ t, buyerName }) {
           <p>{whenText(t.event)}</p>
           <p>{[t.event?.venue, t.event?.city].filter(Boolean).join(', ')}</p>
           <p className="tl-bo-paper-seat"><b>{t.seat?.tierName}</b> · {seatText(t.seat)}</p>
-          <p className="tl-bo-paper-small">{pkr(t.price)}{buyerName ? ` · ${buyerName}` : ''} · sold at {t.soldAt}</p>
+          <p className="tl-bo-paper-small">{pkr(t.price)} · sold at {t.soldAt}</p>
+          {/* Strict entry: the gate admits this paper only after staff check the CNIC against these details */}
+          {buyerName && <p className="tl-bo-paper-holder"><b>{buyerName}</b>{buyerIdLast4 ? ` · CNIC ••••${buyerIdLast4}` : ''} · ID checked at the gate</p>}
         </div>
         <div className="tl-bo-paper-qr">
           <img src={t.gateQr} alt="Gate QR code" />
@@ -48,11 +50,11 @@ export function PaperTicket({ t, buyerName }) {
 }
 
 /** Renders the tickets into a print-only sheet at the end of <body>; call window.print() while it is mounted. */
-export function PrintSheet({ tickets, buyerName }) {
+export function PrintSheet({ tickets, buyerName, buyerIdLast4 }) {
   if (!tickets?.length) return null;
   return createPortal(
     <div className="tl-bo-print" aria-hidden="true">
-      {tickets.map((t) => <PaperTicket key={t.ticketId} t={t} buyerName={buyerName} />)}
+      {tickets.map((t) => <PaperTicket key={t.ticketId} t={t} buyerName={buyerName} buyerIdLast4={buyerIdLast4} />)}
     </div>,
     document.body,
   );

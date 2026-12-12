@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { strictEntry } from '../config/strictEntry.js';
 
 /**
  * Profile completeness. Organizers and gate staff need every profile field, including a profile picture,
@@ -25,8 +26,12 @@ export const profileStatus = (user) => {
   };
 };
 
-const PROFILE_SELECT = { id: true, role: true, name: true, phone: true, city: true, salutation: true, avatarUrl: true };
-export const loadProfileStatus = async (userId) => profileStatus(await prisma.user.findUnique({ where: { id: userId }, select: PROFILE_SELECT }));
+const PROFILE_SELECT = { id: true, role: true, name: true, phone: true, city: true, salutation: true, avatarUrl: true, idLast4: true };
+// `buyer`: what is still needed before buying or receiving a ticket (strict entry), for every role
+export const loadProfileStatus = async (userId) => {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: PROFILE_SELECT });
+  return { ...profileStatus(user), buyer: { ...buyerStatus(user), required: strictEntry() } };
+};
 
 /**
  * Route guard for approval requests: organizers and gate staff with an incomplete profile get 403
@@ -43,6 +48,45 @@ export const requireCompleteProfile = async (req, res, next) => {
       message: `Complete your profile before requesting approval. Missing: ${status.missing.map((m) => m.label.toLowerCase()).join(', ')}.`,
       missing: status.missing,
     });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/*
+ * Buyers (strict entry, config/strictEntry.js): gate staff compare the name and CNIC digits on a ticket with the
+ * guest's ID, so whoever buys or receives a ticket (any role) needs a full name, a phone and the CNIC's last 4 digits.
+ */
+export const BUYER_FIELDS = [
+  { key: 'name', label: 'First and last name', ok: (u) => (u.name || '').trim().split(/\s+/).filter(Boolean).length >= 2 },
+  { key: 'phone', label: 'Phone number', ok: (u) => (u.phone || '').replace(/\D/g, '').length >= 10 },
+  { key: 'idLast4', label: 'CNIC (last 4 digits)', ok: (u) => /^\d{4}$/.test(u.idLast4 || '') },
+];
+
+export const buyerStatus = (user) => {
+  const missing = BUYER_FIELDS.filter((f) => !f.ok(user || {}));
+  return { complete: missing.length === 0, missing: missing.map((f) => ({ key: f.key, label: f.label })) };
+};
+
+/** The 403 body for a buyer whose profile is missing something, or null when it is complete (or strict entry is off). */
+export const buyerProfileRefusal = async (userId) => {
+  if (!strictEntry() || !userId) return null;
+  const status = buyerStatus(await prisma.user.findUnique({ where: { id: userId }, select: { name: true, phone: true, idLast4: true } }));
+  if (status.complete) return null;
+  return {
+    success: false,
+    code: 'PROFILE_INCOMPLETE',
+    purpose: 'BUY',
+    message: `Complete your profile before getting tickets: gate staff check your name and CNIC. Missing: ${status.missing.map((m) => m.label.toLowerCase()).join(', ')}.`,
+    missing: status.missing,
+  };
+};
+
+/** Route guard: buying a ticket (booking, resale) or receiving one (transfer, gift, box-office claim). */
+export const requireBuyerProfile = async (req, res, next) => {
+  try {
+    const refusal = await buyerProfileRefusal(req.user?.id);
+    return refusal ? res.status(403).json(refusal) : next();
   } catch (err) {
     return next(err);
   }

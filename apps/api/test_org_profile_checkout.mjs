@@ -82,7 +82,8 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
   const hash = await bcrypt.hash(PASSWORD, 10);
   const userIds = [];
   const account = async (name, role = 'CUSTOMER') => {
-    const u = await prisma.user.create({ data: { name: `Test ${name}`, email: mail(name), passwordHash: hash, role, status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true } });
+    // Strict entry: buyers need a phone and CNIC digits (profileCompleteness.requireBuyerProfile)
+    const u = await prisma.user.create({ data: { name: `Test ${name}`, email: mail(name), passwordHash: hash, role, status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true, phone: '03001234567', idLast4: '1234' } });
     userIds.push(u.id);
     return u;
   };
@@ -455,7 +456,7 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     assert.equal((await call('POST', '/bookings/gifts', fan3Token, { ticketIds: [mine[1].id], email: fan2.email })).status, 409, 'already waiting');
     assert.equal((await call('POST', `/gifts/${token}/claim`, fanToken)).status, 403, 'only the invited email');
 
-    const newcomer = await prisma.user.create({ data: { name: 'Test Friend', email: friend, passwordHash: hash, status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true } });
+    const newcomer = await prisma.user.create({ data: { name: 'Test Friend', email: friend, passwordHash: hash, status: 'ACTIVE', emailVerifiedAt: new Date(), isVerified: true, phone: '03001234567', idLast4: '5678' } });
     userIds.push(newcomer.id);
     const claimed = await call('POST', `/gifts/${token}/claim`, await login(friend));
     assert.equal(claimed.status, 200, claimed.body?.message);

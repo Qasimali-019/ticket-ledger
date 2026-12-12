@@ -5,7 +5,10 @@ import bcrypt from 'bcryptjs';
 import app from './src/app.js';
 import prisma from './src/config/prisma.js';
 import { getLastSentEmail } from './src/services/emailService.js';
-import { signPass } from './src/services/qrPassService.js';
+import { signRotatingPass as signPass } from './src/services/qrPassService.js';
+
+// Random ID checks (1 in 10 phone tickets) would make green scans unpredictable here; test_strict_entry.mjs covers them
+process.env.ID_SPOT_CHECK_PERCENT = '0';
 
 test('Gate staff invites, ownership checks and staff access', async (t) => {
   const server = http.createServer(app);

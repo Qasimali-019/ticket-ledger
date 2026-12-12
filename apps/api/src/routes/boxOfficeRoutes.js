@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticateJWT, loadOrgContext, requirePermission } from '../middlewares/auth.js';
 import { codeCheckRateLimiter } from '../middlewares/rateLimit.js';
 import * as bo from '../services/boxOfficeService.js';
+import { requireBuyerProfile } from '../services/profileCompleteness.js';
 
 /*
  * Box office (services/boxOfficeService.js)
@@ -26,7 +27,7 @@ const send = (fn) => async (req, res) => {
 
 // ---------------------------------------------------------------- claim (buyers)
 router.get('/claim/:code', codeCheckRateLimiter, send((req) => bo.previewClaim(req.params.code)));
-router.post('/claim/:code', codeCheckRateLimiter, authenticateJWT, send((req) => bo.claimTicket(req.user, req.params.code)));
+router.post('/claim/:code', codeCheckRateLimiter, authenticateJWT, requireBuyerProfile, send((req) => bo.claimTicket(req.user, req.params.code)));
 
 // ---------------------------------------------------------------- sales agents
 const desk = [authenticateJWT, loadOrgContext, requirePermission('boxoffice.sell', { allowPlatformAdmin: false })];
@@ -36,6 +37,7 @@ const saleBody = z.object({
   quantity: z.coerce.number().int().min(1).max(10),
   buyerName: z.string().max(80).optional(),
   buyerPhone: z.string().max(30).optional(),
+  buyerIdLast4: z.string().max(8).optional(),
   buyerEmail: z.string().max(120).optional().nullable(),
   cashReceived: z.union([z.coerce.number().min(0), z.literal('')]).optional().nullable(),
 });

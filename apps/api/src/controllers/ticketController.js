@@ -10,6 +10,8 @@ import {
   buildTicketPDF,
 } from '../services/qrTicketService.js';
 import { passFor } from '../services/qrPassService.js';
+import { freeMoveHistory, freeMoveState } from '../services/freeMoveRules.js';
+import { strictEntry, strictEntryInfo } from '../config/strictEntry.js';
 import { evaluate } from '../services/checkinService.js';
 
 /**
@@ -301,6 +303,9 @@ export const getCustomerWallet = async (req, res) => {
     // Tickets still waiting for their NFT are minted by the background job; nudge it for this customer
     if (tickets.some((t) => t.status !== 'CANCELLED' && mintView(t).status === 'PENDING')) nftService.retryDueMintsLater({ userId });
 
+    // Free moves left per ticket (one gift, closed 24 h before the event, none after a resale: freeMoveRules.js)
+    const moveHistory = await freeMoveHistory(tickets.map((t) => t.id));
+
     const walletTickets = await Promise.all(
       tickets.map(async (t) => {
         const { tokenId, txHash, contractAddress } = t;
@@ -358,6 +363,8 @@ export const getCustomerWallet = async (req, res) => {
             code: pass.code,
             manualCode: pass.manualCode,
             qrVersion: pass.qrVersion,
+            // Strict entry: the rotating passes (one per 30 s); the wallet draws the one for the current time
+            live: pass.live,
             nonce: t.qrNonce,
             payload: createSignedQRPayload({
               id: t.id,
@@ -371,6 +378,8 @@ export const getCustomerWallet = async (req, res) => {
           checkedInAt: t.checkedInAt,
           gate: t.gate,
           activeResaleListing: t.resaleListings?.[0] || null,
+          // Whether it can still be transferred or gifted for free (resale is in states.actions)
+          freeMove: freeMoveState(t, moveHistory[t.id]),
           refund: refundView(t),
           createdAt: t.createdAt,
           received: t.order.userId !== userId, // came by transfer or resale: the order is the first buyer's
@@ -389,6 +398,9 @@ export const getCustomerWallet = async (req, res) => {
         totalTickets: walletTickets.length,
         // The customer's custodial wallet (created with their first on-chain ticket; the key never leaves the server)
         walletAddress: (await prisma.custodialWallet.findUnique({ where: { userId: req.user.id }, select: { address: true } }))?.address || null,
+        // Rotating QR / no printing / ID check, and whether the holder added their CNIC's last 4 digits for it
+        strictEntry: strictEntryInfo(),
+        idLast4Set: Boolean((await prisma.user.findUnique({ where: { id: req.user.id }, select: { idLast4: true } }))?.idLast4),
         tickets: walletTickets,
       },
     });
@@ -412,7 +424,7 @@ export const downloadTicketPDF = async (req, res) => {
       include: {
         event: true,
         seat: { include: { tier: true } },
-        user: { select: { id: true, name: true, email: true, walletAddress: true } },
+        user: { select: { id: true, name: true, email: true, walletAddress: true, idLast4: true } },
         order: { select: { status: true } },
       },
     });
@@ -427,6 +439,12 @@ export const downloadTicketPDF = async (req, res) => {
     // The PDF carries the gate QR: never for a ticket whose order was not paid (same rule as GET /:id/qr)
     if (!['SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(ticket.order?.status)) {
       return res.status(409).json({ success: false, code: 'TICKET_NOT_PAID', message: 'This ticket has not been paid for yet. It can be downloaded once the payment is confirmed.' });
+    }
+
+    // Strict entry: a printed ticket is a paper ticket: it carries the holder's name and CNIC digits, and the gate
+    // admits it only after staff check the ID (checkinService.idGate). Without the digits there is nothing to check.
+    if (strictEntry() && !ticket.user?.idLast4) {
+      return res.status(409).json({ success: false, code: 'ADD_CNIC', message: 'Add the last 4 digits of your CNIC to your profile first: they are printed on the ticket and checked at the gate.' });
     }
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -481,6 +499,7 @@ export const getTicketQR = async (req, res) => {
         code: pass.code,
         manualCode: pass.manualCode,
         qrVersion: pass.qrVersion,
+        live: pass.live,
         qrCodeDataUrl,
         checkedInAt: ticket.checkedInAt,
         gate: ticket.gate,

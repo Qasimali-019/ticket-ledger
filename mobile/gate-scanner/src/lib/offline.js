@@ -80,22 +80,26 @@ const reentriesLeft = (event, entries) => {
  * ticket's presence (inside / outside, number of entries) so its own later scans are decided correctly.
  * opts: { direction: 'ENTRY' | 'EXIT', gateRow: the pack's gate (or null) }
  */
-export async function evaluateOffline(pack, raw, gate, { direction = 'ENTRY', gateRow = null } = {}) {
+export async function evaluateOffline(pack, raw, gate, { direction = 'ENTRY', gateRow = null, idConfirmed = false, idMismatch = false } = {}) {
   const eventId = pack.event.id;
   const text = String(raw || '').trim();
   let ticket = null;
   let version = null;
+  let paper = false; // a fixed QR (printout, box-office paper) or a typed code: always an ID check
 
   if (isManualCode(text)) {
     const code = normaliseManualCode(text);
     ticket = pack.tickets.find((t) => t.manualCode === code) || null;
     if (!ticket) return { result: 'RED', reason: 'No ticket has this code' };
     version = ticket.qrVersion;
+    paper = true;
   } else {
-    // TL2.<ticket>.<event>.<qrVersion>.<tokenRef>.<sig> (current) or TL1.<ticket>.<event>.<qrVersion>.<sig> (older)
+    // TL3.<ticket>.<event>.<qrVersion>.<tokenRef>.<step>.<sig> (rotating, strict entry), TL2.<ticket>.<event>.<qrVersion>.<tokenRef>.<sig>
+    // or TL1.<ticket>.<event>.<qrVersion>.<sig> (older, fixed)
     const parts = text.split('.');
+    const v3 = parts.length === 7 && parts[0] === 'TL3';
     const v2 = parts.length === 6 && parts[0] === 'TL2';
-    if (!v2 && !(parts.length === 5 && parts[0] === 'TL1')) return { result: 'RED', reason: 'Not a TicketLedger pass' };
+    if (!v3 && !v2 && !(parts.length === 5 && parts[0] === 'TL1')) return { result: 'RED', reason: 'Not a TicketLedger pass' };
     const [, ticketId, passEvent, v] = parts;
     const sig = parts[parts.length - 1];
     const ok = verifySignature(pack, parts.slice(0, -1).join('.'), sig);
@@ -104,9 +108,26 @@ export async function evaluateOffline(pack, raw, gate, { direction = 'ENTRY', ga
     ticket = pack.tickets.find((t) => t.id === ticketId) || null;
     if (!ticket) return { result: 'RED', reason: 'Invalid ticket (not in this event’s list)' };
     version = Number(v);
+    // Strict entry (same rule as the server's checkinService.qrFreshness): the rotating QR must be about now;
+    // a fixed QR (screenshot or printout) only for a box-office paper ticket
+    const rules = pack.strictEntry;
+    if (v3) {
+      const period = (rules?.rotationSeconds || 30) * 1000;
+      const off = Number(parts[5]) - Math.floor(Date.now() / period);
+      const tolerance = rules?.toleranceSteps ?? 2;
+      const view0 = { id: ticket.id, type: ticket.type, seat: ticket.seat, holder: ticket.holder, holderName: ticket.holderName };
+      if (off < -tolerance) return { result: 'RED', code: 'QR_EXPIRED', reason: 'Expired QR (a screenshot, photo or printout). Ask the guest to open the ticket in the TicketLedger app.', ticket: view0 };
+      if (off > tolerance) return { result: 'RED', code: 'QR_CLOCK', reason: 'QR is ahead of time: check this phone’s clock, or ask the guest to set automatic time.', ticket: view0 };
+    } else {
+      paper = true;
+    }
   }
 
-  const view = { id: ticket.id, type: ticket.type, seat: ticket.seat, holder: ticket.holder };
+  // Strict entry: staff compare the name (and the CNIC's last 4 digits) with the guest's ID
+  const view = { id: ticket.id, type: ticket.type, seat: ticket.seat, holder: ticket.holder, holderName: ticket.holderName, idLast4: ticket.idLast4 || null, boxOffice: Boolean(ticket.boxOffice), checkId: Boolean(pack.strictEntry?.on) };
+  // Strict entry (same rule as the server's checkinService.idGate): paper always, every ticket when the event asks,
+  // phones when picked for the random check; admitted only after the staff's "ID matches" tap
+  const idWhy = !pack.strictEntry?.on || direction === 'EXIT' ? null : paper ? 'PAPER' : pack.event.idCheckAll ? 'EVENT' : ticket.idSpot ? 'SPOT' : null;
   if (version !== ticket.qrVersion) return { result: 'RED', reason: 'Old QR: this ticket was transferred', ticket: view };
   if (ticket.status === 'CANCELLED') return { result: 'RED', reason: 'Ticket refunded / cancelled', ticket: view };
   // Event timing (same rule as the server, services/eventTiming.js): no entry after the end or before gates open
@@ -140,12 +161,31 @@ export async function evaluateOffline(pack, raw, gate, { direction = 'ENTRY', ga
       return { result: 'YELLOW', reason: used.at ? `Already scanned at ${timeOf(used.at)}${used.gate ? `, ${used.gate}` : ''}` : 'Already scanned', ticket: view, firstScan: used };
     }
     if (reentriesLeft(pack.event, used.entries) > 0) {
+      const held = idHold(idWhy, { idConfirmed, idMismatch }, view);
+      if (held) return held;
       await markUsedLocally(eventId, ticket.id, { ...used, inside: true, entries: (used.entries || 1) + 1 });
-      return { result: 'GREEN', reason: 'Re-entry allowed', reentry: true, ticket: view };
+      return { result: 'GREEN', reason: idWhy ? `Re-entry allowed · ${ID_CHECKED_PREFIX}` : 'Re-entry allowed', reentry: true, ticket: view };
     }
     return { result: 'YELLOW', reason: pack.event.reentryPolicy === 'LIMITED' ? 'Re-entry limit reached' : `Left at ${timeOf(used.exitAt)}: no re-entry for this event`, ticket: view, firstScan: used };
   }
 
+  const held = idHold(idWhy, { idConfirmed, idMismatch }, view);
+  if (held) return held;
   await markUsedLocally(eventId, ticket.id, { at: now, gate, inside: true, entries: 1 });
-  return { result: 'GREEN', reason: 'Entry allowed', ticket: view };
+  return { result: 'GREEN', reason: idWhy ? `Entry allowed · ${ID_CHECKED_PREFIX}` : 'Entry allowed', ticket: view };
+}
+
+// The server reads this in front of an offline admission's reason as "staff confirmed the ID" (checkinService)
+export const ID_CHECKED_PREFIX = 'ID checked by staff';
+const ID_CHECK_REASON = {
+  PAPER: 'Paper ticket or typed code: check the guest’s CNIC before letting them in.',
+  EVENT: 'This event checks every ID: compare the guest’s CNIC with the ticket.',
+  SPOT: 'Random ID check: compare the guest’s CNIC with the ticket.',
+};
+/** An entry that needs the ID check: held (yellow) until staff answer, refused on "Doesn't match". null = go ahead. */
+function idHold(why, { idConfirmed, idMismatch }, view) {
+  if (!why) return null;
+  if (idMismatch) return { result: 'RED', code: 'ID_MISMATCH', reason: 'ID did not match the ticket holder: entry refused', ticket: view };
+  if (idConfirmed) return null;
+  return { result: 'YELLOW', code: 'ID_CHECK', idCheck: why, reason: ID_CHECK_REASON[why], ticket: view };
 }

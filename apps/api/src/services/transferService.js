@@ -5,6 +5,7 @@ import { eventTiming, moveRefusal } from './eventTiming.js';
 import { notifyAdmins } from './notificationService.js';
 import { sendEmailNotification } from './emailService.js';
 import { walletAddressFor } from './walletService.js';
+import { freeMoveRefusal } from './freeMoveRules.js';
 
 /*
  * Ticket ownership moves (scope 6.8): peer-to-peer transfer invitations, gifts and resale all end here.
@@ -105,6 +106,11 @@ export async function moveOwnership({ ticketId, fromUserId, toUserId, price = 0,
     const busy = await prisma.resalePurchase.findFirst({ where: { listing: { ticketId }, status: { in: ['PENDING_PAYMENT', 'PAID', 'TRANSFERRING'] } }, select: { id: true } });
     if (busy) return fail(new TransferError(409, 'Someone is buying this ticket on resale right now.', 'RESALE_IN_PROGRESS'));
   }
+  // Free moves (transfer invitations, gifts): limited per ticket and closed shortly before the event (freeMoveRules.js)
+  if (transferType === 'DIRECT_TRANSFER') {
+    const block = await freeMoveRefusal(ticket, fromUserId);
+    if (block) return fail(new TransferError(409, block.message, block.code));
+  }
   const plan = await chainPlan(ticket);
   if (plan instanceof TransferError) {
     // Not ready yet (NFT still minting): an invitation stays open so the recipient can accept a bit later
@@ -171,6 +177,8 @@ export async function requestTransfer(user, { ticketId, recipientEmail }) {
   const ticket = await prisma.ticket.findUnique({ where: { id: ticketId }, include: ticketInclude });
   const refusal = transferRefusal(ticket, user.id);
   if (refusal) throw refusal;
+  const block = await freeMoveRefusal(ticket, user.id);
+  if (block) throw new TransferError(409, block.message, block.code);
   let request;
   try {
     request = await prisma.ticketTransferRequest.create({ data: { ticketId, fromUserId: user.id, toUserId: recipient.id, expiresAt: new Date(Date.now() + INVITE_HOURS * 3600 * 1000) } });

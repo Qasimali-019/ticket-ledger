@@ -88,6 +88,9 @@ const scanSchema = z.object({
   deviceId: z.string().trim().max(80).optional(),
   // The scanner's id for this scan: a repeated request returns the first result
   clientScanId: z.string().trim().min(8).max(80).optional(),
+  // Strict entry: the staff's answer to an ID check ("ID matches" / "Doesn't match"), sent with the same code again
+  idConfirmed: z.boolean().optional(),
+  idMismatch: z.boolean().optional(),
 });
 
 /** POST /api/checkin/scan: validate one QR / manual code and admit it (entry) or record the exit. */
@@ -324,7 +327,7 @@ export const deleteGate = sup('Could not remove the gate', async (req, res, even
   res.json({ success: true, message: out.deleted ? 'Gate removed.' : 'This gate has scans, so it was closed instead (its history stays in the reports).', data: out });
 });
 export const setPolicy = sup('Could not change the re-entry policy', async (req, res, event) => {
-  const body = z.object({ reentryPolicy: z.enum(['NONE', 'UNLIMITED', 'LIMITED']), maxReentries: z.coerce.number().int().min(1).max(50).nullable().optional() }).parse(req.body || {});
+  const body = z.object({ reentryPolicy: z.enum(['NONE', 'UNLIMITED', 'LIMITED']), maxReentries: z.coerce.number().int().min(1).max(50).nullable().optional(), idCheckAll: z.boolean().optional() }).parse(req.body || {});
   res.json({ success: true, message: 'Re-entry policy saved.', data: await gates.setPolicy(req, event, body) });
 });
 export const setStaffGates = sup('Could not change gate assignments', async (req, res, event) => {

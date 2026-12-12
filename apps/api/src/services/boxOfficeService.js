@@ -5,6 +5,7 @@ import { getIO } from '../config/socket.js';
 import nftService from './nftService.js';
 import { sha256 } from './tokenService.js';
 import { signPass, assignManualCode } from './qrPassService.js';
+import { strictEntry } from '../config/strictEntry.js';
 import { generateQRDataUrl } from './qrTicketService.js';
 import { applyPhases, assertOnSale, capacityLeft } from './eventToolsService.js';
 import { expireStaleHolds, MAX_TICKETS_PER_BOOKING } from './venueService.js';
@@ -248,6 +249,9 @@ export async function sell(user, input) {
   if (buyerName.length < 2) throw new BoxOfficeError(400, 'Enter the buyer’s name.', 'BUYER_NAME');
   const buyerPhone = normalisePhone(input.buyerPhone);
   if (!buyerPhone) throw new BoxOfficeError(400, 'Enter the buyer’s mobile number, e.g. 0300 1234567.', 'BUYER_PHONE');
+  // Strict entry: printed on the paper ticket; gate staff compare it with the buyer's CNIC
+  const buyerIdLast4 = String(input.buyerIdLast4 || '').replace(/\D/g, '');
+  if (strictEntry() && !/^\d{4}$/.test(buyerIdLast4)) throw new BoxOfficeError(400, 'Enter the last 4 digits of the buyer’s CNIC: they are printed on the ticket and checked at the gate.', 'BUYER_CNIC');
   const buyerEmail = input.buyerEmail ? String(input.buyerEmail).trim().toLowerCase() : null;
   if (buyerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) throw new BoxOfficeError(400, 'That email address doesn’t look right (or leave it empty).', 'BUYER_EMAIL');
 
@@ -309,7 +313,7 @@ export async function sell(user, input) {
           ticketIds.push(t.id);
         }
         await tx.ticketTier.update({ where: { id: tier.id }, data: { availableQuantity: { decrement: qty } } });
-        const sale = await tx.boxOfficeSale.create({ data: { companyId: agent.companyId, eventId: event.id, agentId: agent.id, orderId: order.id, buyerName, buyerPhone, buyerEmail, ticketCount: qty, amount: price.total } });
+        const sale = await tx.boxOfficeSale.create({ data: { companyId: agent.companyId, eventId: event.id, agentId: agent.id, orderId: order.id, buyerName, buyerPhone, buyerEmail, buyerIdLast4: buyerIdLast4 || null, ticketCount: qty, amount: price.total } });
         await tx.order.update({ where: { id: order.id }, data: { paymentTxId: `CASH-${sale.id.slice(0, 8).toUpperCase()}` } });
         const codes = {};
         for (const ticketId of ticketIds) {
@@ -344,7 +348,7 @@ export async function sell(user, input) {
     }).catch((e) => console.warn('[Box office email]', e.message));
   }
   return {
-    sale: { id: result.sale.id, createdAt: result.sale.createdAt, buyerName, buyerPhone, buyerEmail, ticketCount: qty, amount: price.total, cashReceived, change: money(cashReceived - price.total), invoiceNumber: result.order.invoiceNumber },
+    sale: { id: result.sale.id, createdAt: result.sale.createdAt, buyerName, buyerPhone, buyerEmail, buyerIdLast4: buyerIdLast4 || null, ticketCount: qty, amount: price.total, cashReceived, change: money(cashReceived - price.total), invoiceNumber: result.order.invoiceNumber },
     price: { ...price, taxLabel: company?.taxLabel || 'Tax' },
     event: eventView(event),
     tickets,
@@ -405,7 +409,7 @@ export async function reprint(user, saleId, ctx = null) {
     await tx.auditLog.create({ data: { userId: user.id, companyId: sale.companyId, action: 'BOX_OFFICE_REPRINT', targetType: 'BoxOfficeSale', targetId: sale.id, details: { tickets: open.length } } });
   });
   const event = await prisma.event.findUnique({ where: { id: sale.eventId } });
-  return { sale: { id: sale.id, buyerName: sale.buyerName, buyerPhone: sale.buyerPhone, ticketCount: sale.ticketCount, amount: Number(sale.amount), createdAt: sale.createdAt }, event: eventView(event), tickets: await printable(open.map((c) => c.ticketId), codes, sale.agent.label) };
+  return { sale: { id: sale.id, buyerName: sale.buyerName, buyerPhone: sale.buyerPhone, buyerIdLast4: sale.buyerIdLast4, ticketCount: sale.ticketCount, amount: Number(sale.amount), createdAt: sale.createdAt }, event: eventView(event), tickets: await printable(open.map((c) => c.ticketId), codes, sale.agent.label) };
 }
 
 // ---------------------------------------------------------------------------------------------- claim (buyer)

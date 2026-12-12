@@ -393,11 +393,11 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
   }, []);
 
   /** Decides a scan on the phone and saves its record BEFORE the verdict; if it can't be saved the verdict is red. */
-  const decideOffline = useCallback(async (code, scanId) => {
+  const decideOffline = useCallback(async (code, scanId, idAnswer = {}) => {
     const p = pack || (await loadPack(eventId, user?.id).catch(() => null));
     const row = (p?.gates || []).find((g) => g.name === gate) || null;
     const v = p
-      ? await evaluateOffline(p, code, gate, { direction: dir, gateRow: row })
+      ? await evaluateOffline(p, code, gate, { direction: dir, gateRow: row, ...idAnswer })
       : { result: 'RED', reason: 'No connection and no offline list yet. Reconnect to download it.' };
     try {
       await recordScan({ scanId, eventId, ticketId: v.ticket?.id, code, gate, gateId: row?.id, direction: dir, localResult: v.result, localReason: v.reason, recordedBy: user?.id }, { sign: signScan });
@@ -409,7 +409,8 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
     return { ...v, direction: dir, offline: true };
   }, [pack, eventId, gate, dir, refreshQueue, user?.id]);
 
-  const check = useCallback(async (raw) => {
+  // idAnswer: { idConfirmed } or { idMismatch } when staff answer an ID check (the same code is checked again)
+  const check = useCallback(async (raw, idAnswer = {}) => {
     const code = String(raw || '').trim();
     if (!code || busyRef.current || locked || revoked || !gateOk || !device) return null;
     busyRef.current = true;
@@ -418,7 +419,7 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
     const scanId = newScanId(); // sent online and reused by the offline record, so the server sees one scan
     let v;
     try {
-      const res = await deviceCall({ method: 'post', url: '/checkin/scan', data: { code, eventId, gate, gateId: gateRow?.id, direction: dir, deviceId: device, clientScanId: scanId }, timeout: 6000 });
+      const res = await deviceCall({ method: 'post', url: '/checkin/scan', data: { code, eventId, gate, gateId: gateRow?.id, direction: dir, deviceId: device, clientScanId: scanId, ...idAnswer }, timeout: 6000 });
       v = res.data.data;
       noteOnline();
       setOnline(true);
@@ -436,7 +437,7 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
         v = { result: 'RED', reason: err.response.data?.message || 'This ticket could not be checked.' };
       } else {
         setOnline(false);
-        v = await decideOffline(code, scanId);
+        v = await decideOffline(code, scanId, idAnswer);
       }
     } finally {
       busyRef.current = false;
@@ -454,6 +455,9 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
     show(shown);
     return shown;
   }, [locked, revoked, gateOk, device, deviceCall, eventId, gate, gateRow?.id, dir, loseAccess, decideOffline, show, pack, user?.id]);
+
+  /** Strict entry: the staff's answer to an ID check; the last code is checked again with it. */
+  const answerIdCheck = useCallback((matches) => check(lastCodeRef.current, matches ? { idConfirmed: true } : { idMismatch: true }), [check]);
 
   /** Ask a supervisor to admit someone the scanner turned away. */
   const requestException = useCallback(async (reason) => {
@@ -474,7 +478,7 @@ export function useGateScanner({ user, eventId, event, uploadOnly = false }) {
   return {
     device, pack, packError, online, locked, revoked, deviceAuth, storeError,
     gates, gate, gateOk, chooseGate, direction: dir, directionFixed: gateRow?.type === 'EXIT' || gateRow?.type === 'ENTRY', setDirection,
-    check, checking, verdict, dismissVerdict, requestException,
+    check, checking, verdict, dismissVerdict, requestException, answerIdCheck,
     counts, syncNote, syncNow, retryFailed, stats, refreshPack, reEnroll: () => enroll(), historyVersion,
     configuredGates: configured,
   };

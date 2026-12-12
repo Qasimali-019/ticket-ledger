@@ -172,7 +172,7 @@ function EventApp({ user, event, events, chooseEvent, notice, noticeDone }) {
       <View style={{ flex: 1 }}>{screen}</View>
       <TabBar tab={detail ? 'history' : tab} onChange={app.setTab} badge={{ account: scanner.counts?.unsynced || 0 }} />
 
-      <ResultScreen key={scanner.verdict?.shownAt || 'none'} verdict={scanner.verdict} onClose={scanner.dismissVerdict} onAskSupervisor={scanner.requestException} />
+      <ResultScreen key={scanner.verdict?.shownAt || 'none'} verdict={scanner.verdict} onClose={scanner.dismissVerdict} onAskSupervisor={scanner.requestException} onIdAnswer={scanner.answerIdCheck} />
 
       <Sheet visible={gatesOpen} title="Choose your gate" onClose={() => setGatesOpen(false)}>
         {gates.length ? gates.map((g) => (

@@ -16,6 +16,10 @@ import { setIO } from './src/config/socket.js';
 import { installSocketAuth } from './src/services/socketAccess.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from './src/services/notificationService.js';
 
+// These scans test sync, conflicts and device rules, not strict entry: typed codes would otherwise wait for the staff ID
+// check (paper). Strict entry has its own suite, test_strict_entry.mjs.
+process.env.STRICT_ENTRY = 'off';
+
 const PASSWORD = 'Password@123';
 const FUTURE = '2999-01-01T00:00:00Z';
 const PAST = '2000-01-01T00:00:00Z';

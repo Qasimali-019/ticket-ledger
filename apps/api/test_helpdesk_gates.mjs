@@ -11,6 +11,10 @@ import app from './src/app.js';
 import prisma from './src/config/prisma.js';
 import { escalateOverdue } from './src/services/supportService.js';
 
+// These scans test sync, conflicts and device rules, not strict entry: typed codes would otherwise wait for the staff ID
+// check (paper). Strict entry has its own suite, test_strict_entry.mjs.
+process.env.STRICT_ENTRY = 'off';
+
 const PASSWORD = 'Password@123';
 // This suite drives scanners that never enrolled a device token (as deployed before device enrollment), so it pins
 // the migration mode; enrolled devices, enforcement and the deadline are covered in test_gate_device_auth.mjs.

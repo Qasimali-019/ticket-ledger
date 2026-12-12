@@ -244,6 +244,8 @@ export function drawTicketPdf(doc, ticket, { qrBuffer, photo, manualCode }) {
   doc.moveTo(colA, sY + 66).lineTo(M + inner - 30, sY + 66).lineWidth(0.6).stroke(C.line);
   label(doc, 'Ticket holder', colA, sY + 78);
   doc.font('Helvetica-Bold').fontSize(14).fillColor(C.ink).text(ticket.user?.name || 'Ticket holder', colA, sY + 92, { width: colB - colA - 20, lineBreak: false, ellipsis: true });
+  // Strict entry: the gate compares this name and these digits with the guest's CNIC
+  if (ticket.user?.idLast4) doc.font('Helvetica').fontSize(9).fillColor(C.ink).text(`CNIC ••••${ticket.user.idLast4} · ID checked at entry`, colA, sY + 110, { width: colB - colA - 20, lineBreak: false, ellipsis: true });
   label(doc, 'Paid', colB, sY + 78);
   doc.font('Helvetica-Bold').fontSize(14).text(`PKR ${Number(ticket.price || 0).toLocaleString('en-PK')}`, colB, sY + 92, { lineBreak: false });
   doc.moveTo(colB - 18, sY + 76).lineTo(colB - 18, sY + 112).lineWidth(0.6).stroke(C.line);
@@ -403,7 +405,7 @@ export function drawStandardTicketPdf(doc, ticket, { qrBuffer, photo, manualCode
   });
 
   doc.font('Helvetica').fontSize(4.8).fillColor('#c5d6ca')
-    .text(`${ticket.user?.name || 'Ticket holder'}  •  PKR ${Number(ticket.price || 0).toLocaleString('en-PK')}  •  Transfers and resale only on TicketLedger`, x, 128, { width: w, lineBreak: false, ellipsis: true });
+    .text(`${ticket.user?.name || 'Ticket holder'}${ticket.user?.idLast4 ? ` (CNIC ••••${ticket.user.idLast4})` : ''}  •  PKR ${Number(ticket.price || 0).toLocaleString('en-PK')}  •  Transfers and resale only on TicketLedger`, x, 128, { width: w, lineBreak: false, ellipsis: true });
 }
 
 // Shared with the invoice PDF (services/invoiceService.js)

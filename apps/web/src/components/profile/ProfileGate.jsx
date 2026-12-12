@@ -50,7 +50,10 @@ export default function ProfileGate() {
       const go = await dialog.confirm({
         tone: 'warning',
         title: 'Complete your profile first',
-        message: `Organizers and gate staff need a complete profile, including a profile picture, before requesting any approval.${missing.length ? ` Still missing: ${listOf(missing)}.` : ''}`,
+        // Strict entry: buying or receiving a ticket needs a full name, phone and CNIC digits (checked at the gate)
+        message: e.detail?.purpose === 'BUY'
+          ? `Gate staff check the name and CNIC on your ticket against your ID, so add them before getting tickets.${missing.length ? ` Still missing: ${listOf(missing)}.` : ''}`
+          : `Organizers and gate staff need a complete profile, including a profile picture, before requesting any approval.${missing.length ? ` Still missing: ${listOf(missing)}.` : ''}`,
         confirmLabel: 'Complete profile',
         cancelLabel: 'Later',
       });
@@ -79,11 +82,13 @@ export default function ProfileGate() {
       api.get('/users/profile-status')
         .then((r) => {
           const s = r.data?.data;
-          if (!alive || !s || s.complete) return;
+          // Customers: with strict entry, a name, phone and CNIC digits are needed before buying (s.buyer)
+          const buying = !strict && s?.buyer?.required && !s.buyer.complete;
+          if (!alive || !s || (s.complete && !buying)) return;
           if (strict) {
             try { sessionStorage.setItem(key, '1'); } catch { /* storage unavailable */ }
           } else markSeen(key);
-          setNudge({ missing: s.missing, required: strict });
+          setNudge(buying ? { missing: s.buyer.missing, required: false, buying: true } : { missing: s.missing, required: strict });
         })
         .catch(() => {});
     }, 2500);
@@ -105,7 +110,9 @@ export default function ProfileGate() {
         <p>
           {nudge.required
             ? `A complete profile with a picture is required before you can request event or organization approval. Missing: ${listOf(nudge.missing)}.`
-            : `Add ${listOf(nudge.missing)} so organizers and support can recognise you. It is optional.`}
+            : nudge.buying
+              ? `Add ${listOf(nudge.missing)} before buying tickets: gate staff check the name and CNIC on your ticket against your ID.`
+              : `Add ${listOf(nudge.missing)} so organizers and support can recognise you. It is optional.`}
         </p>
         <div className="tl-pnudge-actions">
           <button type="button" className="tl-pnudge-go" onClick={() => { close(); navigate(PROFILE_FORM); }}>Complete profile</button>

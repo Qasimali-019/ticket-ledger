@@ -19,7 +19,10 @@ import {
   setPendingSignupCookie,
   clearPendingSignupCookie,
   readPendingSignupUserId,
+  isKnownDevice,
+  setKnownDeviceCookie,
 } from '../services/tokenService.js';
+import { newDeviceCode } from '../config/strictEntry.js';
 import {
   BLOCKED_STATUSES,
   OTP_RESEND_COOLDOWN_MS,
@@ -101,6 +104,16 @@ const resendOtpSchema = z.object({
   email: emailSchema,
   purpose: z.enum(['VERIFY_EMAIL', 'RESET_PASSWORD']).optional().default('VERIFY_EMAIL'),
 });
+
+// New device: the password again plus the code from the email
+const verifyDeviceSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Password is required'),
+  code: codeSchema,
+});
+
+/** Customers signing in on a browser that never confirmed a code for them (strict entry, config/strictEntry.js). */
+const needsDeviceCode = (req, user) => newDeviceCode() && user.role === 'CUSTOMER' && !isMobileClient(req) && !isKnownDevice(req, user.id);
 
 const forgotPasswordSchema = z.object({ email: emailSchema });
 
@@ -420,6 +433,8 @@ export const verifyOtp = async (req, res) => {
     });
 
     clearPendingSignupCookie(res);
+    // The code reached this browser through the account's inbox: it is a known device for the sign-in that follows
+    setKnownDeviceCookie(res, user.id);
     return res.status(200).json({ success: true, message: 'Email verified successfully.', data: { user: await buildAuthUser(user.id) } });
   } catch (error) {
     return handleError(res, error, 'Verification');
@@ -490,11 +505,61 @@ export const login = async (req, res) => {
       });
     }
 
+    // New phone or browser: a code to the account's email first, so a login handed to someone else isn't enough
+    if (needsDeviceCode(req, user)) {
+      if ((await otpCooldownRemaining(user.id, 'NEW_DEVICE')) === 0) await issueOtp(user, 'NEW_DEVICE');
+      return res.status(403).json({
+        success: false,
+        needsDeviceCode: true,
+        message: `New device: we've sent a 6-digit sign-in code to ${user.email}.`,
+        data: { email: user.email, ...(await getOtpTiming(user.id, 'NEW_DEVICE')) },
+      });
+    }
+
     trackLogin(req, user.id, 'PASSWORD', user.email);
     const session = await startSession(res, user.id, req);
     return res.status(200).json({ success: true, message: 'Logged in successfully.', data: session });
   } catch (error) {
     return handleError(res, error, 'Login');
+  }
+};
+
+/**
+ * POST /api/auth/verify-device — finishes a sign-in on a new device: password and the emailed code. The browser is
+ * then remembered (tl_device cookie) and no code is asked there again.
+ */
+export const verifyDevice = async (req, res) => {
+  try {
+    const { email, password, code } = verifyDeviceSchema.parse(withCodeAlias(req.body));
+    const user = await prisma.user.findUnique({ where: { email } });
+    const isMatch = user ? await bcrypt.compare(password, user.passwordHash) : false;
+    if (!isMatch) return res.status(401).json({ success: false, message: MESSAGES.INVALID_CREDENTIALS });
+    if (isBlocked(user)) return suspendedResponse(res);
+    if (user.status !== 'ACTIVE') return res.status(403).json({ success: false, message: 'Please verify your email first.' });
+    const result = await consumeOtp(user.id, 'NEW_DEVICE', code);
+    if (!result.ok) return res.status(400).json({ success: false, message: result.message });
+    setKnownDeviceCookie(res, user.id);
+    trackLogin(req, user.id, 'PASSWORD', user.email);
+    const session = await startSession(res, user.id, req);
+    return res.status(200).json({ success: true, message: 'Device confirmed. Logged in successfully.', data: session });
+  } catch (error) {
+    return handleError(res, error, 'Verify device');
+  }
+};
+
+/** POST /api/auth/resend-device-code — a new sign-in code (password needed, so nobody can flood an inbox). */
+export const resendDeviceCode = async (req, res) => {
+  try {
+    const { email, password } = loginSchema.parse(req.body);
+    const user = await prisma.user.findUnique({ where: { email } });
+    const isMatch = user ? await bcrypt.compare(password, user.passwordHash) : false;
+    if (!isMatch) return res.status(401).json({ success: false, message: MESSAGES.INVALID_CREDENTIALS });
+    const waitSeconds = await otpCooldownRemaining(user.id, 'NEW_DEVICE');
+    if (waitSeconds > 0) return res.status(429).json({ success: false, message: `Please wait ${waitSeconds} seconds before asking for another code.`, data: { retryAfter: waitSeconds } });
+    await issueOtp(user, 'NEW_DEVICE');
+    return res.status(200).json({ success: true, message: `A new code was sent to ${user.email}.`, data: await getOtpTiming(user.id, 'NEW_DEVICE') });
+  } catch (error) {
+    return handleError(res, error, 'Resend device code');
   }
 };
 
@@ -516,6 +581,8 @@ export const refresh = async (req, res) => {
       return user ? suspendedResponse(res) : res.status(401).json({ success: false, message: 'Session expired.' });
     }
 
+    // A browser already signed in counts as a known device (no code asked here after strict entry is switched on)
+    if (newDeviceCode() && user.role === 'CUSTOMER' && !isMobileClient(req) && !isKnownDevice(req, userId)) setKnownDeviceCookie(res, userId);
     return res.status(200).json({ success: true, data: { user, token: signAccessToken(user), ...(res.locals.refreshToken ? { refreshToken: res.locals.refreshToken } : {}) } });
   } catch (error) {
     return handleError(res, error, 'Refresh');
@@ -577,6 +644,7 @@ export const resetPassword = async (req, res) => {
       },
     });
     await revokeAllRefreshTokens(user.id);
+    setKnownDeviceCookie(res, user.id); // the reset code came through the account's inbox, as a device code would
 
     return res.status(200).json({ success: true, message: 'Your password has been reset. You can now log in.' });
   } catch (error) {

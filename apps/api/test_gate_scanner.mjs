@@ -11,8 +11,11 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import app from './src/app.js';
 import prisma from './src/config/prisma.js';
-import { signPass } from './src/services/qrPassService.js';
+import { signRotatingPass as signPass } from './src/services/qrPassService.js';
 import { createDynamicQRPayload, verifyOfflineHMAC } from './src/services/qrTicketService.js';
+
+// Random ID checks (1 in 10 phone tickets) would make green scans unpredictable here; test_strict_entry.mjs covers them
+process.env.ID_SPOT_CHECK_PERCENT = '0';
 
 const PASSWORD = 'Password@123';
 

@@ -71,8 +71,12 @@ const checkin = await import('./src/services/checkinService.js');
 const { processNftSyncTasks } = await import('./src/services/nftSyncService.js');
 const { createRefunds } = await import('./src/services/refundService.js');
 const { verifyToken } = await import('./src/services/chainVerifyService.js');
-const { signPass } = await import('./src/services/qrPassService.js');
+const { signPass, signRotatingPass } = await import('./src/services/qrPassService.js');
+const { stepAt } = await import('./src/config/strictEntry.js');
 const { setSafepayFetchForTesting } = await import('./src/services/payments/safepayProvider.js');
+
+// Random ID checks (1 in 10 phone tickets) would make green scans unpredictable here; test_strict_entry.mjs covers them
+process.env.ID_SPOT_CHECK_PERCENT = '0';
 
 test.after(async () => { await prisma.$disconnect(); stopChain(); });
 
@@ -154,7 +158,7 @@ test('purchase -> genuine NFT minted to the buyer\'s individual custodial wallet
 // ---- scope 6.7: gate with database + blockchain -----------------------------------------------------------------
 test('gate: valid ticket admitted GREEN with the NFT verified on-chain, then marked used on-chain', async () => {
   const t = await reload(minted.id);
-  const r = await scan(signPass(t));
+  const r = await scan(signRotatingPass(t, stepAt(SCAN_AT.getTime())));
   assert.equal(r.result, 'GREEN', r.reason);
   assert.equal(r.chain.status, 'VERIFIED');
   assert.equal(r.chain.verified, true);
@@ -166,12 +170,12 @@ test('gate: valid ticket admitted GREEN with the NFT verified on-chain, then mar
 });
 
 test('gate: the same ticket again is YELLOW (already scanned), never admitted twice', async () => {
-  const r = await scan(signPass(await reload(minted.id)));
+  const r = await scan(signRotatingPass(await reload(minted.id), stepAt(SCAN_AT.getTime())));
   assert.equal(r.result, 'YELLOW', r.reason);
 });
 
 test('gate: a forged or modified QR is RED', async () => {
-  const good = signPass(await reload(minted.id));
+  const good = signRotatingPass(await reload(minted.id), stepAt(SCAN_AT.getTime()));
   const forged = good.replace(/\.(\d+)\.31337-/, '.9.31337-');
   assert.equal((await scan(forged)).result, 'RED');
   assert.equal((await scan(`${good.slice(0, -2)}xx`)).result, 'RED');
@@ -180,7 +184,7 @@ test('gate: a forged or modified QR is RED', async () => {
 test('gate: two scans of one ticket at the same moment admit it once', async () => {
   const t = await newTicket(users.alice);
   await nftService.mintTicketNFT(t.id);
-  const code = signPass(await reload(t.id));
+  const code = signRotatingPass(await reload(t.id), stepAt(SCAN_AT.getTime()));
   const results = await Promise.all([scan(code), scan(code)]);
   assert.equal(results.filter((r) => r.result === 'GREEN').length, 1, JSON.stringify(results.map((r) => [r.result, r.reason])));
 });
@@ -190,7 +194,7 @@ test('gate: wrong on-chain owner is RED', async () => {
   await nftService.mintTicketNFT(t.id);
   // The database claims Bob holds it, but the NFT is still in Alice's wallet
   await prisma.ticket.update({ where: { id: t.id }, data: { userId: users.bob.id } });
-  const r = await scan(signPass(await reload(t.id)));
+  const r = await scan(signRotatingPass(await reload(t.id), stepAt(SCAN_AT.getTime())));
   assert.equal(r.result, 'RED');
   assert.equal(r.code, 'NFT_OWNER_MISMATCH');
 });
@@ -199,7 +203,7 @@ test('gate: a token that does not exist on-chain is RED', async () => {
   const t = await newTicket(users.alice);
   await nftService.mintTicketNFT(t.id);
   await prisma.ticket.update({ where: { id: t.id }, data: { tokenId: 999999 } });
-  const r = await scan(signPass(await reload(t.id)));
+  const r = await scan(signRotatingPass(await reload(t.id), stepAt(SCAN_AT.getTime())));
   assert.equal(r.result, 'RED');
   assert.equal(r.code, 'NFT_MISSING');
 });
@@ -211,7 +215,7 @@ test('gate: blockchain unreachable -> admitted on the database + signature, clea
   nftService.contract = new ethers.Contract(chain.address, chain.abi, new ethers.JsonRpcProvider('http://127.0.0.1:9', 31337, { staticNetwork: true }));
   nftService.gateCache?.clear();
   try {
-    const r = await scan(signPass(await reload(t.id)));
+    const r = await scan(signRotatingPass(await reload(t.id), stepAt(SCAN_AT.getTime())));
     assert.equal(r.result, 'GREEN', r.reason);
     assert.equal(r.chain.verified, false);
     assert.equal(r.chain.status, 'UNVERIFIED');
@@ -223,7 +227,7 @@ test('gate: blockchain unreachable -> admitted on the database + signature, clea
 
 test('gate: NFT not minted yet -> decided on the database, marked not verified', async () => {
   const t = await newTicket(users.alice);
-  const r = await scan(signPass(t));
+  const r = await scan(signRotatingPass(t, stepAt(SCAN_AT.getTime())));
   assert.equal(r.result, 'GREEN', r.reason);
   assert.equal(r.chain.verified, false);
   assert.match(r.chain.reason, /not minted yet/);
@@ -232,7 +236,7 @@ test('gate: NFT not minted yet -> decided on the database, marked not verified',
 test('gate: unpaid ticket is RED', async () => {
   const t = await newTicket(users.alice);
   await prisma.order.update({ where: { id: t.orderId }, data: { status: 'PENDING' } });
-  assert.equal((await scan(signPass(t))).code, 'UNPAID');
+  assert.equal((await scan(signRotatingPass(t, stepAt(SCAN_AT.getTime())))).code, 'UNPAID');
 });
 
 // ---- scope 6.8: peer-to-peer transfer --------------------------------------------------------------------------
@@ -241,7 +245,7 @@ test('transfer: invitation, then acceptance moves the NFT on-chain first, then t
   moving = await newTicket(users.alice);
   await nftService.mintTicketNFT(moving.id);
   const before = await reload(moving.id);
-  const oldPass = signPass(before);
+  const oldPass = signRotatingPass(before, stepAt(SCAN_AT.getTime()));
   const req = await transfers.requestTransfer(users.alice, { ticketId: moving.id, recipientEmail: users.bob.email });
   // Nothing moved yet
   assert.equal((await reload(moving.id)).userId, users.alice.id);
@@ -255,7 +259,7 @@ test('transfer: invitation, then acceptance moves the NFT on-chain first, then t
   const h = await prisma.ticketTransferHistory.findFirst({ where: { ticketId: moving.id }, orderBy: { createdAt: 'desc' } });
   assert.equal(h.txHash, out.txHash);
   assert.equal((await checkin.evaluate(oldPass, EVENT_ID, { at: SCAN_AT })).code, 'OLD_QR');
-  assert.equal((await checkin.evaluate(signPass(after), EVENT_ID, { at: SCAN_AT })).result, 'GREEN');
+  assert.equal((await checkin.evaluate(signRotatingPass(after, stepAt(SCAN_AT.getTime())), EVENT_ID, { at: SCAN_AT })).result, 'GREEN');
 });
 
 test('transfer: declined, expired and repeated invitations', async () => {

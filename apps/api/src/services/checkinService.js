@@ -4,6 +4,8 @@ import prisma from '../config/prisma.js';
 import { entryRefusal, eventTiming } from './eventTiming.js';
 import { getIO } from '../config/socket.js';
 import { verifyPass, normaliseManualCode, looksLikeManualCode, ensureManualCodes, getPublicKey, tokenRefOf } from './qrPassService.js';
+import crypto from 'node:crypto';
+import { idSpotCheckPercent, rotationTolerance, stepAt, strictEntry, strictEntryInfo } from '../config/strictEntry.js';
 import { announceConflicts, classifyConflict, conflictReason, recordConflict } from './scanConflictService.js';
 
 /**
@@ -37,12 +39,54 @@ export class GateError extends Error {
 }
 
 const ticketInclude = {
-  event: { select: { id: true, name: true, status: true, reentryPolicy: true, maxReentries: true, date: true, time: true, startsAt: true, endsAt: true } },
+  event: { select: { id: true, name: true, status: true, reentryPolicy: true, maxReentries: true, date: true, time: true, startsAt: true, endsAt: true, idCheckAll: true } },
   order: { select: { status: true } },
   seat: { select: { section: true, row: true, seatNumber: true, kind: true, tierId: true, tier: { select: { name: true } } } },
-  user: { select: { name: true } },
+  user: { select: { name: true, idLast4: true, boxOfficeCompanyId: true } },
   checkedInBy: { select: { name: true } },
+  boxOfficeClaim: { select: { status: true, sale: { select: { buyerName: true, buyerIdLast4: true } } } },
 };
+
+/** A paper ticket the box office printed for a cash buyer: still held by the organization's custody account. */
+const isPaperTicket = (t) => Boolean(t?.user?.boxOfficeCompanyId);
+/** Who should be standing at the gate: the account holder, or the cash buyer named on a box-office sale. */
+const holderNameOf = (t) => ((isPaperTicket(t) ? t.boxOfficeClaim?.sale?.buyerName : t?.user?.name) || '').trim();
+/** The CNIC digits staff compare: the account holder's, or the ones the box office took from the cash buyer. */
+const idLast4Of = (t) => (isPaperTicket(t) ? t.boxOfficeClaim?.sale?.buyerIdLast4 : t?.user?.idLast4) || null;
+
+/**
+ * Random ID check for phone tickets: decided per ticket and entry (so scanning again gives the same answer and staff
+ * can't skip it by rescanning), from a keyed hash the guest can't predict.
+ */
+export const spotCheckFor = (ticket) => {
+  const pct = idSpotCheckPercent();
+  if (pct <= 0 || !ticket?.id) return false;
+  if (pct >= 100) return true;
+  const key = process.env.QR_HMAC_SECRET || process.env.JWT_SECRET || 'tl-spot-check';
+  const h = crypto.createHmac('sha256', key).update(`${ticket.id}:${ticket.entryCount || 0}`).digest();
+  return h.readUInt16BE(0) % 100 < pct;
+};
+
+const ID_CHECK_REASON = {
+  PAPER: 'Paper ticket or typed code: check the guest’s CNIC before letting them in.',
+  EVENT: 'This event checks every ID: compare the guest’s CNIC with the ticket.',
+  SPOT: 'Random ID check: compare the guest’s CNIC with the ticket.',
+};
+/** Text an offline scanner puts in front of its reason when staff confirmed the ID (read back by the sync). */
+export const ID_CHECKED_PREFIX = 'ID checked by staff';
+
+/**
+ * Strict entry: an entry the checks allow still needs the staff's "ID matches" tap for a paper ticket (fixed QR or
+ * typed code), on events that check every ID, and for the random share of phone tickets. Exits never do.
+ */
+function idGate(verdict, { paper, ticket, direction, idConfirmed, idMismatch }) {
+  if (!strictEntry() || direction === 'EXIT' || verdict.result !== 'GREEN') return verdict;
+  if (idMismatch) return { result: 'RED', code: 'ID_MISMATCH', reason: 'ID did not match the ticket holder: entry refused', ticket };
+  const why = paper ? 'PAPER' : ticket.event?.idCheckAll ? 'EVENT' : spotCheckFor(ticket) ? 'SPOT' : null;
+  if (!why) return verdict;
+  if (idConfirmed) return { ...verdict, idChecked: true, reason: `${verdict.reason} · ${ID_CHECKED_PREFIX}` };
+  return { result: 'YELLOW', code: 'ID_CHECK', idCheck: why, reason: ID_CHECK_REASON[why], ticket };
+}
 
 const firstName = (name) => (name || '').trim().split(/\s+/)[0] || 'Guest';
 const seatLabel = (seat) => {
@@ -56,8 +100,12 @@ const ticketView = (t) => t && {
   id: t.id,
   type: t.seat?.tier?.name || 'Ticket',
   seat: seatLabel(t.seat),
-  holder: firstName(t.user?.name),
-  holderName: (t.user?.name || '').trim() || 'Guest',
+  holder: firstName(holderNameOf(t)),
+  holderName: holderNameOf(t) || 'Guest',
+  // Strict entry: staff compare the name (and the CNIC's last 4 digits) with the guest's ID
+  idLast4: idLast4Of(t),
+  boxOffice: isPaperTicket(t),
+  checkId: strictEntry(),
   // Short code printed under the QR (TL-XXXX-XXXX), or the start of the ticket id
   code: t.manualCode || `TL-${String(t.id).slice(0, 8).toUpperCase()}`,
   checkedInAt: t.checkedInAt || null,
@@ -79,15 +127,22 @@ export function reentriesLeft(event, entryCount) {
  * { result: 'GREEN'|'YELLOW'|'RED', reason, ticket?, firstScan?, reentry? }.
  * opts: { direction = 'ENTRY', gate: EventGate row (or null), gateNames: names of gates admitting this ticket }
  */
-export async function evaluate(raw, eventId, { direction = 'ENTRY', gate = null, gates = [], at = new Date() } = {}, db = prisma) {
+export async function evaluate(raw, eventId, opts = {}, db = prisma) {
+  const verdict = await evaluateChecks(raw, eventId, opts, db);
+  return idGate(verdict, { paper: verdict.paper, ticket: verdict.ticket, direction: opts.direction || 'ENTRY', idConfirmed: opts.idConfirmed, idMismatch: opts.idMismatch });
+}
+
+async function evaluateChecks(raw, eventId, { direction = 'ENTRY', gate = null, gates = [], at = new Date() } = {}, db = prisma) {
   const text = String(raw || '').trim();
   let ticket = null;
   let qrVersion = null;
+  let paper = false; // a fixed QR (printout, box-office paper) or a typed code
 
   if (looksLikeManualCode(text)) {
     ticket = await db.ticket.findUnique({ where: { manualCode: normaliseManualCode(text) }, include: ticketInclude });
     if (!ticket) return { result: 'RED', code: 'NOT_FOUND', reason: 'No ticket has this code' };
     qrVersion = ticket.qrVersion; // codes are replaced on transfer, so a matching code is the current one
+    paper = true;
   } else {
     // 1. Signature
     const pass = verifyPass(text);
@@ -99,6 +154,10 @@ export async function evaluate(raw, eventId, { direction = 'ENTRY', gate = null,
     // A TL2 pass names the NFT it was issued with: a different token than the ticket's is refused ('0' = issued
     // before the NFT was minted, still valid)
     if (pass.tokenRef && pass.tokenRef !== '0' && pass.tokenRef !== tokenRefOf(ticket)) return { result: 'RED', code: 'TOKEN_MISMATCH', reason: 'QR names a different NFT than this ticket', ticket };
+    // 2b. Strict entry: a rotating QR must be live (a screenshot expires); a fixed one is a printout (ID check below)
+    const fresh = qrFreshness(pass, ticket, at);
+    if (fresh) return { ...fresh, ticket };
+    paper = !pass.rotating;
   }
 
   // 3. Right event
@@ -148,7 +207,7 @@ export async function evaluate(raw, eventId, { direction = 'ENTRY', gate = null,
       };
     }
     // Outside after an exit: re-entry per the event's policy
-    if (reentriesLeft(ticket.event, ticket.entryCount) > 0) return { result: 'GREEN', reason: 'Re-entry allowed', ticket, qrVersion, reentry: true };
+    if (reentriesLeft(ticket.event, ticket.entryCount) > 0) return { result: 'GREEN', reason: 'Re-entry allowed', ticket, qrVersion, reentry: true, paper };
     return {
       result: 'YELLOW',
       code: ticket.event?.reentryPolicy === 'LIMITED' ? 'REENTRY_LIMIT' : 'NO_REENTRY',
@@ -158,7 +217,21 @@ export async function evaluate(raw, eventId, { direction = 'ENTRY', gate = null,
     };
   }
   // 9. Good
-  return { result: 'GREEN', reason: 'Entry allowed', ticket, qrVersion };
+  return { result: 'GREEN', reason: 'Entry allowed', ticket, qrVersion, paper };
+}
+
+/**
+ * Strict entry (config/strictEntry.js): a rotating TL3 pass must belong to the scanner's 30-second step, give or take
+ * the tolerance (judged at the scan time, so an offline scan uploaded later is judged when it happened). null = fine.
+ */
+export function qrFreshness(pass, ticket, at = new Date()) {
+  if (pass.rotating) {
+    const off = pass.step - stepAt(new Date(at).getTime());
+    if (off < -rotationTolerance()) return { result: 'RED', code: 'QR_EXPIRED', reason: 'Expired QR (a screenshot, photo or printout). Ask the guest to open the ticket in the TicketLedger app.' };
+    if (off > rotationTolerance()) return { result: 'RED', code: 'QR_CLOCK', reason: 'QR is ahead of time: the guest’s phone clock is wrong. Ask them to set automatic time and reopen the ticket.' };
+    return null;
+  }
+  return null; // a fixed QR is a printed ticket: allowed, but only with the staff's ID check (idGate)
 }
 
 const LEGACY_RESULT = { GREEN: 'VALID_FIRST_SCAN', YELLOW: 'ALREADY_SCANNED', RED: 'INVALID_SCAN' };
@@ -371,9 +444,10 @@ async function replay(row, extra = {}) {
  * One online scan: checks, admits atomically, logs, broadcasts. With clientScanId and the device, a repeated
  * request (e.g. the response was lost) returns the first result instead of scanning again.
  */
-export async function scan({ code, eventId, staffId, gate, gateId, direction = 'ENTRY', deviceId, deviceRecordId = null, clientScanId = null, supervisor = false, scannedAt = new Date() }) {
+export async function scan({ code, eventId, staffId, gate, gateId, direction = 'ENTRY', deviceId, deviceRecordId = null, clientScanId = null, supervisor = false, scannedAt = new Date(), idConfirmed = false, idMismatch = false }) {
   const g = await resolveGate({ eventId, gateId, gate, direction, staffId, supervisor });
-  const opts = { direction, gate: g.row, gates: g.gates, at: scannedAt };
+  // idConfirmed / idMismatch: the staff's answer to an ID check (the scan is sent again with it)
+  const opts = { direction, gate: g.row, gates: g.gates, at: scannedAt, idConfirmed, idMismatch };
   // Online blockchain check (scope 6.7), done before the transaction so network latency never holds row locks:
   // a ticket the database would admit is checked on-chain (token exists, fingerprint, owner = holder's wallet,
   // not invalidated / used). A missing, invalidated or wrongly owned token is refused; an unreachable chain or a
@@ -438,7 +512,9 @@ export async function syncOffline({ scans, eventId, staffId, deviceId, deviceRec
       // The gate as configured now; a gate removed since the scan is kept by name only
       const row = allGates.find((g) => g.id === s.gateId) || allGates.find((g) => g.name === s.gate) || null;
       const gate = row?.name || s.gate || null;
-      const opts = { direction, gate: row, gates: allGates, at: scannedAt };
+      // An offline admission after the staff's "ID matches" tap carries ID_CHECKED_PREFIX in its reason
+      const idConfirmed = s.localResult === 'GREEN' && String(s.localReason || '').includes(ID_CHECKED_PREFIX);
+      const opts = { direction, gate: row, gates: allGates, at: scannedAt, idConfirmed };
       const out = await onceForScan(deviceRecordId, clientScanId, async (tx) => {
         let verdict = await evaluate(s.code, eventId, opts, tx);
         let conflict = false;
@@ -491,7 +567,7 @@ export async function syncOffline({ scans, eventId, staffId, deviceId, deviceRec
 
 /** Offline pack: public key, gates, re-entry policy and every paid ticket of the event with what the scanner needs. */
 export async function eventPack(eventId, { staffId = null } = {}) {
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, companyId: true, name: true, status: true, date: true, time: true, startsAt: true, endsAt: true, venue: true, city: true, reentryPolicy: true, maxReentries: true } });
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, companyId: true, name: true, status: true, date: true, time: true, startsAt: true, endsAt: true, venue: true, city: true, reentryPolicy: true, maxReentries: true, idCheckAll: true } });
   const timing = eventTiming(event);
   const tickets = await prisma.ticket.findMany({
     where: { eventId, order: { status: 'SUCCESSFUL' } },
@@ -506,7 +582,8 @@ export async function eventPack(eventId, { staffId = null } = {}) {
       entryCount: true,
       lastExitAt: true,
       seat: { select: { section: true, row: true, seatNumber: true, kind: true, tierId: true, tier: { select: { name: true } } } },
-      user: { select: { name: true } },
+      user: { select: { name: true, idLast4: true, boxOfficeCompanyId: true } },
+      boxOfficeClaim: { select: { status: true, sale: { select: { buyerName: true, buyerIdLast4: true } } } },
     },
   });
   await ensureManualCodes(tickets);
@@ -520,6 +597,8 @@ export async function eventPack(eventId, { staffId = null } = {}) {
     // Entry allowed from gatesOpen until end (the offline scanner applies the same rule as the server)
     entryWindow: { gatesOpen: timing.gatesOpen.toISOString(), start: timing.start.toISOString(), end: timing.end.toISOString(), ended: timing.ended },
     publicKey: getPublicKey(),
+    // Rotating QR rules for the offline check (the same as qrFreshness)
+    strictEntry: strictEntryInfo(),
     generatedAt: new Date().toISOString(),
     gates: gates.map((g) => ({ id: g.id, name: g.name, type: g.type, allowedTierIds: g.allowedTierIds, active: g.active })),
     // Gates this staff member is limited to (empty: every gate)
@@ -532,7 +611,12 @@ export async function eventPack(eventId, { staffId = null } = {}) {
       type: t.seat?.tier?.name || 'Ticket',
       tierId: t.seat?.tierId || null,
       seat: seatLabel(t.seat),
-      holder: firstName(t.user?.name),
+      holder: firstName(holderNameOf(t)),
+      holderName: holderNameOf(t) || 'Guest',
+      idLast4: idLast4Of(t),
+      boxOffice: isPaperTicket(t),
+      // Strict entry: this ticket's next entry is picked for a random ID check (same rule as the server's idGate)
+      idSpot: spotCheckFor(t),
       checkedInAt: t.checkedInAt,
       gate: t.gate,
       isInside: t.isInside,

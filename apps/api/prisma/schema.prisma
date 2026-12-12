@@ -28,6 +28,7 @@ enum AccountStatus {
 enum OtpPurpose {
   VERIFY_EMAIL
   RESET_PASSWORD
+  NEW_DEVICE // signing in on a new browser (strict entry, config/strictEntry.js)
 }
 
 enum InviteStatus {
@@ -293,6 +294,8 @@ model User {
   id                     String          @id @default(uuid())
   email                  String          @unique
   phone                  String? // not unique: one number may be used by several accounts (e.g. customer + organizer)
+  // Last 4 digits of the holder's CNIC: shown to gate staff with the name for the ID check (strict entry)
+  idLast4                String?         @db.VarChar(4)
   passwordHash           String
   name                   String
   role                   Role            @default(CUSTOMER)
@@ -332,7 +335,7 @@ model User {
   ticketsCheckedIn         Ticket[]                @relation("TicketCheckIns")
   behaviorEvents           BehaviorEvent[]
   notifications            Notification[]
-  pushDevices            PushDevice[]
+  pushDevices              PushDevice[]
   wishlistItems            WishlistItem[]
   auditLogs                AuditLog[]
   resaleListings           ResaleListing[]         @relation("SellerListings")
@@ -564,6 +567,8 @@ model Event {
   refundReminderSentAt  DateTime?
   // Re-entry after leaving through an exit scan: NONE, UNLIMITED, or LIMITED to maxReentries
   reentryPolicy         ReentryPolicy        @default(NONE)
+  // Strict entry: every entry needs the staff's "ID matches" tap (otherwise paper tickets always, phones at random)
+  idCheckAll            Boolean              @default(false)
   maxReentries          Int?
   // Checkout rules: tickets one customer may hold for this event (null = no limit beyond 10 per order),
   // an automatic group discount, and whether customers may move to another seat of the same ticket type
@@ -591,25 +596,25 @@ model Event {
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
-  discountCodes    DiscountCode[]
-  gates            EventGate[]
+  discountCodes     DiscountCode[]
+  gates             EventGate[]
   gateTrafficAlerts GateTrafficAlert[]
-  announcements    EventAnnouncement[]
-  gateExceptions   GateException[]
-  galleryImages    EventGalleryImage[]
-  venueLayouts     VenueLayout[]
-  tiers            TicketTier[]
-  seats            Seat[]
-  orders           Order[]
-  tickets          Ticket[]
-  wishlistItems    WishlistItem[]
-  behaviorEvents   BehaviorEvent[]
-  waitlist         Waitlist[]
-  staffInvites     StaffInvite[]
-  staffAssignments StaffEventAssignment[]
-  salesAgents      SalesAgent[]
-  refunds          Refund[]
-  scheduleChanges  EventScheduleChange[]
+  announcements     EventAnnouncement[]
+  gateExceptions    GateException[]
+  galleryImages     EventGalleryImage[]
+  venueLayouts      VenueLayout[]
+  tiers             TicketTier[]
+  seats             Seat[]
+  orders            Order[]
+  tickets           Ticket[]
+  wishlistItems     WishlistItem[]
+  behaviorEvents    BehaviorEvent[]
+  waitlist          Waitlist[]
+  staffInvites      StaffInvite[]
+  staffAssignments  StaffEventAssignment[]
+  salesAgents       SalesAgent[]
+  refunds           Refund[]
+  scheduleChanges   EventScheduleChange[]
 
   @@unique([prebookDraftId, prebookRowKey])
   @@index([city])
@@ -2409,20 +2414,22 @@ model SalesAgent {
 
 // One in-person sale: an order paid in cash, for one buyer
 model BoxOfficeSale {
-  id          String           @id @default(uuid())
-  companyId   String
-  eventId     String
-  agentId     String
-  agent       SalesAgent       @relation(fields: [agentId], references: [id], onDelete: Restrict)
-  orderId     String           @unique
-  order       Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  buyerName   String
-  buyerPhone  String
-  buyerEmail  String?
-  ticketCount Int
-  amount      Decimal          @db.Decimal(10, 2) // cash the agent collected
-  createdAt   DateTime         @default(now())
-  claims      BoxOfficeClaim[]
+  id           String           @id @default(uuid())
+  companyId    String
+  eventId      String
+  agentId      String
+  agent        SalesAgent       @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  orderId      String           @unique
+  order        Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  buyerName    String
+  buyerPhone   String
+  // Last 4 digits of the buyer's CNIC: printed on the paper ticket and shown at the gate for the ID check
+  buyerIdLast4 String?          @db.VarChar(4)
+  buyerEmail   String?
+  ticketCount  Int
+  amount       Decimal          @db.Decimal(10, 2) // cash the agent collected
+  createdAt    DateTime         @default(now())
+  claims       BoxOfficeClaim[]
 
   @@index([agentId, createdAt])
   @@index([eventId])

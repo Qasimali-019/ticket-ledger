@@ -7,6 +7,10 @@ import { categoryName } from '../home/homeData';
 import { formatEventDate, formatEventTime } from '../../utils/eventTime';
 import { getEventVisual } from '../../utils/eventMedia';
 import { inHistory, refundNote, stageOf } from './bookings';
+import LiveQr from './LiveQr';
+
+// Why a ticket can't be given away for free (freeMove.code from the server's freeMoveRules.js)
+const FREE_MOVE_LABEL = { FREE_MOVE_USED: 'Gift used', RESALE_TICKET: 'Resale ticket: no gifts', FREE_MOVES_CLOSED: 'Transfers closed' };
 
 // The pass's status colours (passes.css) by states.stage.status
 const STATUS_CLASS = { VALID: 'active', POSTPONED: 'pending', CHECKED_IN: 'scanned', ATTENDED: 'scanned', EXPIRED: 'expired', REFUND_PENDING: 'pending', REFUND_DELAYED: 'expired', REFUNDED: 'scanned', CANCELLED: 'cancelled', MOVED: 'transferred' };
@@ -82,6 +86,7 @@ function MoreMenu({ items, className = '', compact = false, trigger = null, trig
 export default function WalletPass({
   ticket: t, downloading, verifying, verifyResult, payloadOpen,
   onDownload, onTransfer, onResale, onHistory, onVerify, onTogglePayload, onDetails,
+  strict = false, onQrRunningLow,
 }) {
   const ev = t.event || {};
   // Valid for entry = unused AND the event has not ended (server: states.entry); moving it needs the event not started
@@ -91,6 +96,8 @@ export default function WalletPass({
   const isActive = t.status === 'ACTIVE' && !expired && !unpaid;
   const canMove = isActive && (t.states?.actions ? t.states.actions.canTransfer : true);
   const moveBlocked = t.states?.actions?.reason;
+  // Free transfer / gift: once per ticket, closed 24 h before the event, never after a resale (resale stays open)
+  const freeBlocked = canMove && t.freeMove && !t.freeMove.allowed ? t.freeMove : null;
   const isScanned = t.status === 'SCANNED';
   const stage = stageOf(t);
   const past = inHistory(t);
@@ -162,8 +169,8 @@ export default function WalletPass({
             {stage.status === 'ATTENDED' && t.checkedInAt && <span>Checked in {new Date(t.checkedInAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}{t.gate ? `, ${t.gate}` : ''}</span>}
           </div>
         ) : (<>
-        <div className="tl-pass-qr">
-          {t.qr?.qrCodeDataUrl && !unpaid && <img src={t.qr.qrCodeDataUrl} alt={`Entry QR code for ${ev.name}`} />}
+        <div className={`tl-pass-qr${t.qr?.live && !unpaid ? ' is-live' : ''}`}>
+          {t.qr && !unpaid && <LiveQr qr={t.qr} alt={`Entry QR code for ${ev.name}`} onRunningLow={onQrRunningLow} />}
           {unpaid && (
             <div className="tl-pass-qr-cover is-locked">
               <Lock className="w-8 h-8" aria-hidden="true" />
@@ -188,7 +195,7 @@ export default function WalletPass({
         {t.qr?.manualCode && !unpaid && (
           <p className="tl-pass-code" aria-label={`Manual entry code ${t.qr.manualCode}`}>{t.qr.manualCode}</p>
         )}
-        <p className="tl-pass-scan">{unpaid ? 'Not valid until paid' : stage.status === 'POSTPONED' ? 'Postponed: new date to come' : isActive ? 'Scan at entry' : canReenter ? 'Checked in: keep this QR to come back in' : isScanned ? 'Checked in' : expired ? t.states.entry.label : 'Not valid for entry'}</p>
+        <p className="tl-pass-scan">{unpaid ? 'Not valid until paid' : stage.status === 'POSTPONED' ? 'Postponed: new date to come' : isActive ? (strict ? 'Scan at entry · bring your CNIC (printouts are ID-checked)' : 'Scan at entry') : canReenter ? 'Checked in: keep this QR to come back in' : isScanned ? 'Checked in' : expired ? t.states.entry.label : 'Not valid for entry'}</p>
         <div className="tl-pass-badges">
           <p className="tl-pass-refresh">
             <Sun className="w-4 h-4" aria-hidden="true" /> Turn screen brightness up
@@ -206,7 +213,8 @@ export default function WalletPass({
         </div>
       ) : (
       <div className="tl-pass-actions">
-        {/* Two PDF formats: the full A4 pass, or the standard 3.5 × 2 in ticket */}
+        {/* Two PDF formats: the full A4 pass, or the standard 3.5 × 2 in ticket. With strict entry a printout carries
+            the name and CNIC digits and is only let in after staff check the ID */}
         <MoreMenu
           className="tl-pass-download"
           triggerClass="tl-pass-btn tl-pass-btn--primary"
@@ -223,7 +231,9 @@ export default function WalletPass({
             { label: 'Standard ticket (3.5 × 2 in)', icon: <Ticket className="w-4 h-4" aria-hidden="true" />, onClick: () => onDownload('standard') },
           ]}
         />
-        {canMove ? (
+        {freeBlocked ? (
+          <span className="tl-pass-locked" title={freeBlocked.message}><Lock className="w-4 h-4" aria-hidden="true" /> {FREE_MOVE_LABEL[freeBlocked.code] || 'Can’t transfer'}</span>
+        ) : canMove ? (
           <button type="button" className="tl-pass-btn tl-pass-btn--outline" onClick={onTransfer}>
             <Send className="w-5 h-5" aria-hidden="true" /> Transfer<span className="tl-pass-phone-only">&nbsp;ticket</span>
           </button>

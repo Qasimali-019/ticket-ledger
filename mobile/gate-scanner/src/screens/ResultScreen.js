@@ -19,7 +19,7 @@ const ACTION = {
   RED: () => 'Do not let in',
 };
 
-export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
+export default function ResultScreen({ verdict, onClose, onAskSupervisor, onIdAnswer }) {
   const insets = useSafeAreaInsets();
   // A new screen per verdict (the app keys it by the verdict), so every field below starts empty
   const [progress] = useState(() => new Animated.Value(1));
@@ -28,6 +28,7 @@ export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState('');
   const [sendError, setSendError] = useState('');
+  const [answering, setAnswering] = useState(false);
 
   useEffect(() => {
     if (verdict?.result !== 'GREEN') return undefined;
@@ -40,7 +41,9 @@ export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
   const t = TONE[verdict.result] || TONE.RED;
   const ticket = verdict.ticket || {};
   const name = ticket.holderName || ticket.holder || null;
-  const title = verdict.entry?.label || (verdict.result === 'GREEN' ? 'Entry Granted' : verdict.result === 'YELLOW' ? 'Already Used' : 'Rejected');
+  // Strict entry: paper, an every-ID event or a random pick: held until staff compare the guest's CNIC
+  const idCheck = verdict.code === 'ID_CHECK';
+  const title = idCheck ? 'Check ID' : verdict.entry?.label || (verdict.result === 'GREEN' ? 'Entry Granted' : verdict.result === 'YELLOW' ? 'Already Used' : 'Rejected');
 
   const send = async () => {
     setSending(true);
@@ -70,7 +73,7 @@ export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
           <View style={{ alignItems: 'center', gap: 8 }} accessible accessibilityLiveRegion="assertive" accessibilityLabel={`${title}. ${ACTION[verdict.result](verdict)}. ${verdict.reason || ''}`}>
             <Text style={[r.title, { color: t.fg }]}>{title}</Text>
             <View style={[r.action, { backgroundColor: t.bg, borderColor: t.line }]}>
-              <Text style={[r.actionText, { color: t.fg }]}>{ACTION[verdict.result](verdict)}</Text>
+              <Text style={[r.actionText, { color: t.fg }]}>{idCheck ? 'Look at their CNIC first' : ACTION[verdict.result](verdict)}</Text>
             </View>
             {verdict.reason ? <Text style={r.reason}>{verdict.reason}</Text> : null}
           </View>
@@ -89,6 +92,18 @@ export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
                 </View>
               </View>
             </Card>
+          ) : null}
+
+          {/* Strict entry: compare the name (and CNIC digits) with the guest's ID before letting them in */}
+          {ticket.checkId && (verdict.result === 'GREEN' || idCheck) && verdict.direction !== 'EXIT' ? (
+            <View style={r.idCheck} accessible accessibilityLabel={`Check ID. Name must match${ticket.idLast4 ? `, CNIC ends ${ticket.idLast4}` : ''}`}>
+              <Ionicons name="id-card-outline" size={28} color="#BFDBFE" />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={r.idTitle}>Check ID: name must match</Text>
+                {ticket.idLast4 ? <Text style={r.idDigits}>CNIC ends {ticket.idLast4}</Text> : null}
+                {ticket.boxOffice ? <Text style={r.idNote}>Box-office paper ticket: the name the buyer gave at the counter</Text> : null}
+              </View>
+            </View>
           ) : null}
 
           <View style={r.tags}>
@@ -110,8 +125,15 @@ export default function ResultScreen({ verdict, onClose, onAskSupervisor }) {
                 <Animated.View style={[r.bar, { backgroundColor: t.fg, width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
               </View>
             ) : null}
+            {idCheck && onIdAnswer ? (
+              <>
+                <PrimaryButton title="ID matches: let in" icon="checkmark" loading={answering} onPress={() => { setAnswering(true); onIdAnswer(true); }} />
+                <GhostButton title="Doesn’t match" icon="close" onPress={() => { if (!answering) { setAnswering(true); onIdAnswer(false); } }} borderColor={C.red} color={C.red} />
+                <Text style={r.idNote}>Your answer is logged under your name.</Text>
+              </>
+            ) : null}
             <PrimaryButton title="Scan Next" icon="scan" onPress={onClose} />
-            {verdict.result !== 'GREEN' && !sent && !verdict.offline ? (
+            {verdict.result !== 'GREEN' && !idCheck && !sent && !verdict.offline ? (
               <GhostButton title="Ask Supervisor" icon="hand-left-outline" onPress={() => setAskOpen(true)} borderColor={t.line} />
             ) : null}
           </View>
@@ -149,6 +171,10 @@ const r = StyleSheet.create({
   avatar: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center' },
   name: { color: C.text, fontSize: 22, fontWeight: '800' },
   code: { color: C.sub, fontSize: 16 },
+  idCheck: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(147, 197, 253, 0.55)', borderRadius: 18, padding: 14, backgroundColor: 'rgba(30, 58, 138, 0.45)' },
+  idTitle: { color: '#DBEAFE', fontSize: 17, fontWeight: '800' },
+  idDigits: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', letterSpacing: 1 },
+  idNote: { color: '#BFDBFE', fontSize: 13 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
   tag: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: 'rgba(8, 24, 36, 0.7)', maxWidth: '100%' },
   tagText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },

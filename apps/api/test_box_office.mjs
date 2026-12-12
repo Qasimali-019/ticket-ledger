@@ -93,11 +93,13 @@ test('a manager gives an agent a quota; the agent sees their desk', async () => 
 test('a cash sale: best seats, held by the box-office account (not the agent), one claim code per ticket', async () => {
   const q = await bo.quote(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2 });
   assert.equal(q.subtotal, 3000);
-  await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerPhone: '0300 1112233', cashReceived: 100 }), (e) => e.code === 'CASH_SHORT');
+  await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerIdLast4: '4521', buyerPhone: '0300 1112233', cashReceived: 100 }), (e) => e.code === 'CASH_SHORT');
   await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerPhone: '12' }), (e) => e.code === 'BUYER_PHONE');
-  await assert.rejects(bo.sell(buyer, { agentId: desk.agentId, tierId: tier.id, quantity: 1, buyerName: 'X Y', buyerPhone: '03001112233' }), (e) => e.status === 404, 'only the agent sells from their desk');
+  // Strict entry: the CNIC's last 4 digits are printed on the paper ticket and checked at the gate
+  await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerPhone: '0300 1112233' }), (e) => e.code === 'BUYER_CNIC');
+  await assert.rejects(bo.sell(buyer, { agentId: desk.agentId, tierId: tier.id, quantity: 1, buyerName: 'X Y', buyerIdLast4: '4521', buyerPhone: '03001112233' }), (e) => e.status === 404, 'only the agent sells from their desk');
 
-  const s = await bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerPhone: '0300 1112233', cashReceived: q.total + 500 });
+  const s = await bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 2, buyerName: 'Sara Khan', buyerIdLast4: '4521', buyerPhone: '0300 1112233', cashReceived: q.total + 500 });
   assert.equal(s.sale.change, 500);
   assert.equal(s.tickets.length, 2);
   assert.deepEqual(s.tickets.map((t) => t.seat.seatNumber), ['1', '2'], 'best seats first (row order, numeric)');
@@ -124,7 +126,7 @@ test('a cash sale: best seats, held by the box-office account (not the agent), o
 });
 
 test('the quota is enforced', async () => {
-  await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 3, buyerName: 'Too Many', buyerPhone: '03002223344' }), (e) => e.code === 'QUOTA' && /Only 2/.test(e.message));
+  await assert.rejects(bo.sell(agentUser, { agentId: desk.agentId, tierId: tier.id, quantity: 3, buyerName: 'Too Many', buyerIdLast4: '4521', buyerPhone: '03002223344' }), (e) => e.code === 'QUOTA' && /Only 2/.test(e.message));
 });
 
 test('anyone can look at a code (no buyer details); the seller can’t claim; the buyer claims it into their wallet', async () => {

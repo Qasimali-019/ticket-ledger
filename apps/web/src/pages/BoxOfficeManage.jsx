@@ -81,8 +81,8 @@ export default function BoxOfficeManage() {
     return () => document.removeEventListener('keydown', onKey);
   }, [form, cashFor, saving]);
 
-  const print = (tickets, buyerName) => {
-    setPrinting({ tickets, buyerName });
+  const print = (tickets, buyerName, buyerIdLast4) => {
+    setPrinting({ tickets, buyerName, buyerIdLast4 });
     setTimeout(() => { window.print(); setTimeout(() => setPrinting(null), 500); }, 150);
   };
 
@@ -169,7 +169,7 @@ export default function BoxOfficeManage() {
   const reprint = async (s) => {
     try {
       const r = await api.post(`/box-office/sales/${s.id}/reprint`, {}, { params: scope });
-      print(r.data.data.tickets, s.buyerName);
+      print(r.data.data.tickets, s.buyerName, r.data.data.sale?.buyerIdLast4);
       flash('good', 'Printing again with new claim codes. The old claim codes no longer work.');
       loadSales();
     } catch (err) {
@@ -418,7 +418,7 @@ export default function BoxOfficeManage() {
           </form>
         </div>
       )}
-      {printing && <PrintSheet tickets={printing.tickets} buyerName={printing.buyerName} />}
+      {printing && <PrintSheet tickets={printing.tickets} buyerName={printing.buyerName} buyerIdLast4={printing.buyerIdLast4} />}
     </div>
   );
 }

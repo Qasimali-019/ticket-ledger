@@ -96,6 +96,7 @@
 .tl-bo-paper-brand span { font-weight: 700; color: #16a34a; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
 .tl-bo-paper-seat { margin-top: 8px !important; font-size: 15px !important; color: #04140a !important; }
 .tl-bo-paper-small { font-size: 11.5px !important; color: #5b6b61 !important; }
+.tl-bo-paper-holder { margin-top: 4px; font-size: 12.5px !important; color: #0b1510 !important; }
 .tl-bo-paper-qr { display: grid; justify-items: center; gap: 4px; text-align: center; }
 .tl-bo-paper-qr img { width: 150px; height: 150px; }
 .tl-bo-paper-qr code { font: 800 14px 'JetBrains Mono', monospace; letter-spacing: 0.04em; }

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { eventTiming, moveRefusal, TIMING_SELECT } from './eventTiming.js';
+import { freeMoveRefusal } from './freeMoveRules.js';
+import { buyerProfileRefusal } from './profileCompleteness.js';
 import { sha256 } from './tokenService.js';
 import { sendEmailNotification } from './emailService.js';
 import { moveOwnership, TransferError } from './transferService.js';
@@ -60,6 +62,9 @@ export async function sendGifts(user, { ticketIds, recipients, email, name, mess
     if (t.status !== 'ACTIVE' || !['SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(t.order.status)) throw new GiftError(409, 'Only paid, unused tickets can be sent.');
     const timing = moveRefusal(t.event, 'sent');
     if (timing) throw new GiftError(409, timing);
+    // Free moves: limited per ticket, closed shortly before the event (checked again when the gift is claimed)
+    const block = await freeMoveRefusal(t, user.id);
+    if (block) throw new GiftError(409, block.message);
   }
   const pending = await prisma.ticketGift.findFirst({ where: { ticketId: { in: ids }, status: 'PENDING' }, select: { id: true } });
   if (pending) throw new GiftError(409, 'One of these tickets is already waiting to be claimed. Cancel that gift first.');
@@ -85,12 +90,15 @@ export async function sendGifts(user, { ticketIds, recipients, email, name, mess
     let deliveryError = null;
     if (recipient?.status === 'ACTIVE') {
       try {
+        // Strict entry: someone without a name, phone and CNIC digits on their profile claims it once they add them
+        const incomplete = await buyerProfileRefusal(recipient.id);
+        if (incomplete) throw new GiftError(403, incomplete.message);
         await deliverGift(gift, recipient);
         delivered = true;
         await prisma.notification.create({ data: { userId: recipient.id, type: 'TICKET_RECEIVED', title: kind === 'GROUP' ? `${user.name} added you to their group` : `🎁 ${user.name} sent you a ticket`, message: `${ticket.event.name} · ${ticket.seat?.tier?.name || 'Ticket'}. It's in your ticket wallet now${message ? `. "${message}"` : ''}.`, link: '/wallet' } }).catch(() => {});
       } catch (e) {
         deliveryError = e.message;
-        await prisma.notification.create({ data: { userId: recipient.id, type: 'TICKET_GIFT_WAITING', title: `${user.name} sent you a ticket`, message: `${ticket.event.name}: claim it from My bookings.`, link: '/my-bookings' } }).catch(() => {});
+        await prisma.notification.create({ data: { userId: recipient.id, type: 'TICKET_GIFT_WAITING', title: `${user.name} sent you a ticket`, message: `${ticket.event.name}: claim it from My bookings${e.status === 403 ? ' after adding your full name, phone and CNIC (last 4 digits) to your profile' : ''}.`, link: '/my-bookings' } }).catch(() => {});
       }
     }
     if (!recipient || recipient.status !== 'ACTIVE') {

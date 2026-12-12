@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import prisma from '../config/prisma.js';
+import { passBatchSteps, ROTATION_SECONDS, stepAt, strictEntry } from '../config/strictEntry.js';
 
 /**
  * Signed gate passes.
@@ -20,6 +21,7 @@ import prisma from '../config/prisma.js';
 
 export const PASS_PREFIX = 'TL2';
 export const LEGACY_PASS_PREFIX = 'TL1';
+export const ROTATING_PASS_PREFIX = 'TL3';
 
 /** `<chainId>-<tokenId>` for a ticket whose NFT is on-chain, else '0' (never a simulated token id). */
 export const tokenRefOf = (ticket) => (ticket && ticket.mintSimulated === false && ticket.tokenId != null && ticket.contractAddress
@@ -67,20 +69,45 @@ export const signPass = (ticket) => {
 };
 
 /**
- * Checks a scanned string's format and signature. Returns { ok: true, ticketId, eventId, qrVersion, tokenRef }
- * (tokenRef null for a TL1 pass) or { ok: false, reason }.
+ * The rotating pass for one 30-second step (strict entry, config/strictEntry.js):
+ * `TL3.<ticketId>.<eventId>.<qrVersion>.<tokenRef>.<step>.<signature>`. The gate refuses it once its step is more
+ * than about a minute from the scanner's clock, so a screenshot or printout stops working.
+ */
+export const signRotatingPass = (ticket, step = stepAt()) => {
+  const payload = `${ROTATING_PASS_PREFIX}.${ticket.id}.${ticket.eventId}.${ticket.qrVersion}.${tokenRefOf(ticket)}.${step}`;
+  const sig = crypto.sign(null, Buffer.from(payload), loadKeys().privateKey).toString('base64url');
+  return `${payload}.${sig}`;
+};
+
+/**
+ * The wallet's batch of rotating passes: the current step (and the one before, for a clock a little behind) through
+ * `passBatchSteps()` steps ahead. The wallet shows the one for its clock, corrected by `serverTime`.
+ */
+export const rotatingPasses = (ticket, now = Date.now()) => {
+  const first = stepAt(now) - 1;
+  const codes = [];
+  for (let s = first; s <= first + passBatchSteps(); s += 1) codes.push({ step: s, code: signRotatingPass(ticket, s) });
+  return { rotationSeconds: ROTATION_SECONDS, serverTime: new Date(now).toISOString(), codes };
+};
+
+/**
+ * Checks a scanned string's format and signature. Returns { ok: true, ticketId, eventId, qrVersion, tokenRef, step }
+ * (tokenRef null for a TL1 pass, step only for a rotating TL3 pass) or { ok: false, reason }.
  */
 export const verifyPass = (raw) => {
   const text = String(raw || '').trim();
   const parts = text.split('.');
-  const v2 = parts.length === 6 && parts[0] === PASS_PREFIX;
+  const v3 = parts.length === 7 && parts[0] === ROTATING_PASS_PREFIX;
+  const v2 = (parts.length === 6 && parts[0] === PASS_PREFIX) || v3;
   const v1 = parts.length === 5 && parts[0] === LEGACY_PASS_PREFIX;
   if (!v1 && !v2) return { ok: false, reason: 'Not a TicketLedger pass' };
   const [, ticketId, eventId, version] = parts;
   const tokenRef = v2 ? parts[4] : null;
+  const step = v3 ? Number(parts[5]) : null;
   const sig = parts[parts.length - 1];
   const qrVersion = Number(version);
   if (!ticketId || !eventId || !Number.isInteger(qrVersion) || qrVersion < 1 || !sig || (v2 && !/^(0|\d+-\d+)$/.test(tokenRef))) return { ok: false, reason: 'Not a TicketLedger pass' };
+  if (v3 && (!/^\d{1,12}$/.test(parts[5]) || !Number.isSafeInteger(step))) return { ok: false, reason: 'Not a TicketLedger pass' };
   let valid = false;
   try {
     valid = crypto.verify(null, Buffer.from(parts.slice(0, -1).join('.')), loadKeys().publicKey, Buffer.from(sig, 'base64url'));
@@ -88,7 +115,7 @@ export const verifyPass = (raw) => {
     valid = false;
   }
   if (!valid) return { ok: false, reason: 'Invalid ticket (signature check failed)' };
-  return { ok: true, ticketId, eventId, qrVersion, tokenRef };
+  return { ok: true, ticketId, eventId, qrVersion, tokenRef, step, rotating: v3 };
 };
 
 // ---------- Manual codes: TL-XXXX-XXXX (no 0/O/1/I/L, so they read back without mistakes) ----------
@@ -128,8 +155,13 @@ export const ensureManualCodes = async (tickets) => {
   return tickets;
 };
 
-/** The data passed to the wallet / PDF for a ticket. */
-export const passFor = async (ticket) => {
+/**
+ * The data passed to the wallet / PDF for a ticket. With strict entry the wallet gets rotating passes (`live`) and
+ * `code` is the current one; `staticCode` (the TL2 pass) is only for the box office's paper tickets.
+ */
+export const passFor = async (ticket, { now = Date.now() } = {}) => {
   if (!ticket.manualCode) await ensureManualCodes([ticket]);
-  return { code: signPass(ticket), manualCode: ticket.manualCode, qrVersion: ticket.qrVersion, tokenRef: tokenRefOf(ticket) };
+  const base = { manualCode: ticket.manualCode, qrVersion: ticket.qrVersion, tokenRef: tokenRefOf(ticket) };
+  if (!strictEntry()) return { ...base, code: signPass(ticket), live: null };
+  return { ...base, code: signRotatingPass(ticket, stepAt(now)), live: rotatingPasses(ticket, now) };
 };

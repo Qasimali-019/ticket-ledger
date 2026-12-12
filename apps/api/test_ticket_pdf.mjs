@@ -52,3 +52,18 @@ test('PDF endpoint: format option and refusal for unpaid tickets (like the QR en
   assert.ok(guard > 0 && guard < pdf.indexOf('buildTicketPDF('), 'checked before any PDF is built');
   assert.match(pdf, /TICKET_NOT_PAID/);
 });
+
+test('PDF endpoint: strict entry prints a paper ticket only with the holder\'s CNIC digits, and its QR is the fixed pass', () => {
+  const src = fs.readFileSync(new URL('./src/controllers/ticketController.js', import.meta.url), 'utf8');
+  const pdf = src.slice(src.indexOf('export const downloadTicketPDF'), src.indexOf('export const getTicketQR'));
+  const guard = pdf.indexOf('if (strictEntry() && !ticket.user?.idLast4)');
+  assert.ok(guard > 0 && guard < pdf.indexOf('buildTicketPDF('), 'checked before any PDF is built');
+  assert.match(pdf, /ADD_CNIC/);
+  const build = fs.readFileSync(new URL('./src/services/qrTicketService.js', import.meta.url), 'utf8');
+  assert.match(build, /generateQRBuffer\(signPass\(ticket\)\)/);
+});
+
+test('the A4 pass prints the CNIC digits next to the holder', async () => {
+  const pdf = await render('A4', drawTicketPdf, { ...ticket, user: { name: 'Test Holder', idLast4: '4521' } });
+  assert.match(pdf, /34353231/); // "4521" (pdfkit writes text as hex)
+});

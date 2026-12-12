@@ -317,7 +317,7 @@ const EMPTY_GATE = { name: '', type: 'ENTRY_EXIT', allowedTierIds: [], capacityP
 function Gates({ data, eventId, run }) {
   const [form, setForm] = useState(EMPTY_GATE);
   const [editing, setEditing] = useState(null);
-  const [policy, setPolicy] = useState({ reentryPolicy: data.event.reentryPolicy, maxReentries: data.event.maxReentries || 1 });
+  const [policy, setPolicy] = useState({ reentryPolicy: data.event.reentryPolicy, maxReentries: data.event.maxReentries || 1, idCheckAll: Boolean(data.event.idCheckAll) });
   const base = `/checkin/manage/events/${eventId}`;
   const start = (g) => {
     setEditing(g ? g.id : 'new');
@@ -391,8 +391,8 @@ function Gates({ data, eventId, run }) {
         )}
       </DashCard>
 
-      <DashCard title="Re-entry policy" sub="After an exit scan, can the guest come back in with the same ticket?" icon={Undo2}>
-        <form className="flex flex-wrap gap-3 items-end" onSubmit={(e) => { e.preventDefault(); run(() => api.put(`${base}/policy`, { reentryPolicy: policy.reentryPolicy, maxReentries: policy.reentryPolicy === 'LIMITED' ? Number(policy.maxReentries) : null })); }}>
+      <DashCard title="Entry rules" sub="Re-entry after an exit scan, and how often staff check the guest’s CNIC." icon={Undo2}>
+        <form className="flex flex-wrap gap-3 items-end" onSubmit={(e) => { e.preventDefault(); run(() => api.put(`${base}/policy`, { reentryPolicy: policy.reentryPolicy, maxReentries: policy.reentryPolicy === 'LIMITED' ? Number(policy.maxReentries) : null, idCheckAll: policy.idCheckAll })); }}>
           <label className="grid gap-1 text-xs"><span className="font-bold">Policy</span>
             <select className="tl-dash-select" value={policy.reentryPolicy} onChange={(e) => setPolicy({ ...policy, reentryPolicy: e.target.value })}>
               <option value="NONE">No re-entry</option>
@@ -403,7 +403,14 @@ function Gates({ data, eventId, run }) {
           {policy.reentryPolicy === 'LIMITED' && (
             <label className="grid gap-1 text-xs"><span className="font-bold">Re-entries allowed</span><input className="tl-dash-input" type="number" min={1} max={50} value={policy.maxReentries} onChange={(e) => setPolicy({ ...policy, maxReentries: e.target.value })} /></label>
           )}
-          <button type="submit" className="tl-st-btn tl-st-btn--green tl-st-btn--sm"><Save className="w-3.5 h-3.5 inline" /> Save policy</button>
+          {/* Strict entry: paper tickets are always ID-checked and phone tickets at random; this checks everyone */}
+          <label className="grid gap-1 text-xs"><span className="font-bold">ID check</span>
+            <select className="tl-dash-select" value={policy.idCheckAll ? 'ALL' : 'PAPER'} onChange={(e) => setPolicy({ ...policy, idCheckAll: e.target.value === 'ALL' })}>
+              <option value="PAPER">Paper tickets + random phone checks</option>
+              <option value="ALL">Every ticket (high-demand events)</option>
+            </select>
+          </label>
+          <button type="submit" className="tl-st-btn tl-st-btn--green tl-st-btn--sm"><Save className="w-3.5 h-3.5 inline" /> Save rules</button>
         </form>
       </DashCard>
     </div>

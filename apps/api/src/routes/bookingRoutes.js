@@ -13,20 +13,21 @@ import {
 } from '../controllers/bookingController.js';
 import { getMyRefunds, getMyEventNotices } from '../controllers/lifecycleController.js';
 import * as extras from '../controllers/ticketExtrasController.js';
+import { requireBuyerProfile } from '../services/profileCompleteness.js';
 
 const router = Router();
 
 // All booking endpoints require authentication
 router.use(requireAuth);
 
-router.post('/initiate', initiateBooking);
+router.post('/initiate', requireBuyerProfile, initiateBooking);
 // Check a discount code for the held seats before paying
 router.post('/discount/quote', quoteBookingDiscount);
 // Full price of held seats before paying: discount (code or group), service fee, tax, total
 router.post('/quote', quoteBookingDiscount);
 router.post('/confirm', confirmBooking);
 // Several events, one payment
-router.post('/cart/checkout', checkoutCart);
+router.post('/cart/checkout', requireBuyerProfile, checkoutCart);
 router.post('/cart/confirm', confirmCart);
 router.post('/cancel', cancelBooking);
 router.get('/my-bookings', getMyBookings);
@@ -37,7 +38,7 @@ router.get('/event-notices', getMyEventNotices);
 router.get('/gifts', extras.myGifts);
 router.post('/gifts', extras.sendGifts);
 router.post('/gifts/:id/cancel', extras.cancelGift);
-router.post('/gifts/:id/claim', extras.claimWaiting);
+router.post('/gifts/:id/claim', requireBuyerProfile, extras.claimWaiting);
 // Booking changes: move a ticket to another free seat of the same type (when the event allows it)
 router.get('/tickets/:ticketId/seat-options', extras.seatOptions);
 router.post('/tickets/:ticketId/change-seat', extras.changeSeat);

@@ -20,7 +20,7 @@ const audit = (db, { req, companyId, action, targetType, targetId, details }) =>
 
 /** The event, if the user supervises its gates (Super Admin, or a member with gate.supervise covering it). */
 export async function supervisedEvent(req, eventId) {
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, name: true, companyId: true, reentryPolicy: true, maxReentries: true, status: true } });
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, name: true, companyId: true, reentryPolicy: true, maxReentries: true, status: true, idCheckAll: true } });
   if (!event) throw new GateError(404, 'Event not found.');
   if (!(await canAccessEvent(req.user, event, { permission: 'gate.supervise', req }))) throw new GateError(403, "You don't supervise this event's gates (gate.supervise).", 'NOT_SUPERVISOR');
   return event;
@@ -122,15 +122,17 @@ export async function deleteGate(req, event, gateId) {
   return { deleted: true };
 }
 
-export async function setPolicy(req, event, { reentryPolicy, maxReentries }) {
+export async function setPolicy(req, event, { reentryPolicy, maxReentries, idCheckAll }) {
   if (reentryPolicy === 'LIMITED' && !(maxReentries >= 1)) throw new GateError(400, 'Set how many re-entries are allowed (at least 1).');
   const data = { reentryPolicy, maxReentries: reentryPolicy === 'LIMITED' ? maxReentries : null };
+  // Strict entry: every entry needs the staff's "ID matches" tap (otherwise paper always, phones at random)
+  const idData = typeof idCheckAll === 'boolean' ? { idCheckAll } : {};
   await prisma.$transaction(async (tx) => {
-    await tx.event.update({ where: { id: event.id }, data });
-    await audit(tx, { req, companyId: event.companyId, action: 'GATE_REENTRY_POLICY_CHANGED', targetType: 'Event', targetId: event.id, details: { eventName: event.name, before: { reentryPolicy: event.reentryPolicy, maxReentries: event.maxReentries }, after: data } });
+    await tx.event.update({ where: { id: event.id }, data: { ...data, ...idData } });
+    await audit(tx, { req, companyId: event.companyId, action: 'GATE_REENTRY_POLICY_CHANGED', targetType: 'Event', targetId: event.id, details: { eventName: event.name, before: { reentryPolicy: event.reentryPolicy, maxReentries: event.maxReentries, idCheckAll: event.idCheckAll }, after: { ...data, ...idData } } });
   });
   await reentryChanged(event, data);
-  return data;
+  return { ...data, ...idData };
 }
 
 // ── Gate staff ─────────────────────────────────────────────────────────────────────────────────────────

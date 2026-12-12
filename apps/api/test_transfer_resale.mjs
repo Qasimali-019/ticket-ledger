@@ -25,6 +25,7 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
   let originalPrice = 0;
   let oldTicketNonce = null;
   let oldTicketPass = null; // the signed pass Customer A held before the resale
+  let oldTicketRecord = null; // the ticket as Customer A held it (for the live QR at the scan time)
   t.after(() => fixture.retire());
 
   // 1. Authenticate Customer A
@@ -107,7 +108,8 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
     originalPrice = Number(testTicketA.price);
     oldTicketNonce = testTicketA.qr.nonce;
     const { signPass } = await import('./src/services/qrPassService.js');
-    oldTicketPass = signPass(await prisma.ticket.findUnique({ where: { id: testTicketA.id } }));
+    oldTicketRecord = await prisma.ticket.findUnique({ where: { id: testTicketA.id } });
+    oldTicketPass = signPass(oldTicketRecord);
 
     assert.ok(testTicketA.id);
     assert.ok(activeEventId);
@@ -201,8 +203,9 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
   });
 
   // 9. Customer B transfers the ticket back to Customer A: an invitation, which moves nothing until A accepts
-  await t.test('9. Customer B invites Customer A by email; the ticket moves only when A accepts', async () => {
-    const previousNonce = testTicketB.qrNonce;
+  // Strict entry (freeMoveRules.js): a ticket bought on resale is never moved free again, so a resale buyer can't pass
+  // it on outside the 110% cap. The invitation flow itself (invite -> accept -> new QR) is in test_strict_entry.mjs.
+  await t.test('9. Customer B bought on resale, so a free transfer to Customer A is refused; the ticket stays with B', async () => {
     const res = await fetch(`${BASE_URL}/tickets/transfer`, {
       method: 'POST',
       headers: {
@@ -215,57 +218,28 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
       }),
     });
     const data = await res.json();
-    assert.equal(res.status, 201);
-    assert.equal(data.success, true);
-    assert.equal(data.data.status, 'PENDING');
-    assert.equal(data.data.recipient.email, customerAUser.email);
-    const requestId = data.data.id;
-
-    // Not moved yet: B still holds it with the same QR
-    let ticket = await prisma.ticket.findUnique({ where: { id: testTicketB.id } });
+    assert.equal(res.status, 409);
+    assert.equal(data.code, 'RESALE_TICKET');
+    const ticket = await prisma.ticket.findUnique({ where: { id: testTicketB.id } });
     assert.equal(ticket.userId, customerBUser.id);
-    assert.equal(ticket.qrNonce, previousNonce);
-
-    // A sees the invitation and accepts it
-    const inbox = await (await fetch(`${BASE_URL}/tickets/transfers`, { headers: { Authorization: `Bearer ${customerAToken}` } })).json();
-    assert.ok(inbox.data.incoming.some((r) => r.id === requestId && r.status === 'PENDING'));
-    const acceptRes = await fetch(`${BASE_URL}/tickets/transfers/${requestId}/accept`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${customerAToken}` },
-    });
-    const accepted = await acceptRes.json();
-    assert.equal(acceptRes.status, 200);
-    assert.equal(accepted.data.ticketId, testTicketB.id);
-    assert.equal(accepted.data.simulated, true, 'sandbox: the NFT move is simulated (on-chain transfer: test_nft_chain_e2e)');
-
-    ticket = await prisma.ticket.findUnique({ where: { id: testTicketB.id } });
-    assert.equal(ticket.userId, customerAUser.id);
-    assert.notEqual(ticket.qrNonce, previousNonce, 'a new QR is issued');
-    assert.equal(ticket.qrVersion, testTicketB.qrVersion + 1);
-
-    // An answered invitation cannot be accepted twice
-    const again = await fetch(`${BASE_URL}/tickets/transfers/${requestId}/accept`, { method: 'POST', headers: { Authorization: `Bearer ${customerAToken}` } });
-    assert.equal(again.status, 409);
+    assert.equal(ticket.qrVersion, testTicketB.qrVersion, 'QR unchanged');
   });
 
   // 10. Verify ticket transfer audit history (complete provenance chain)
   await t.test('10. Verify complete Ticket Provenance / Transfer History', async () => {
     const res = await fetch(`${BASE_URL}/tickets/${testTicketA.id}/transfer-history`, {
-      headers: { Authorization: `Bearer ${customerAToken}` },
+      headers: { Authorization: `Bearer ${customerBToken}` },
     });
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.success, true);
-    assert.ok(data.data.totalTransfers >= 2);
+    assert.ok(data.data.totalTransfers >= 1);
 
     const history = data.data.history;
-    const directTransfer = history.find((h) => h.transferType === 'DIRECT_TRANSFER');
     const p2pResale = history.find((h) => h.transferType === 'P2P_RESALE');
-
-    assert.ok(directTransfer, 'Direct transfer record must exist in history');
     assert.ok(p2pResale, 'P2P Resale record must exist in history');
-    assert.equal(directTransfer.toUserId, customerAUser.id);
     assert.equal(p2pResale.toUserId, customerBUser.id);
+    assert.ok(!history.some((h) => h.transferType === 'DIRECT_TRANSFER'), 'no free move after the resale');
   });
 
   // 11. Verify personal transfer history for user
@@ -286,7 +260,11 @@ test('MODULE 11 - Ticket Transfer, Controlled Resale & Anti-Scalping Tests', asy
     const { evaluate } = await import('./src/services/checkinService.js');
     // Scanned while the gates are open (a minute after the start), so only the QR itself decides
     const event = await prisma.event.findUnique({ where: { id: activeEventId } });
-    const verdict = await evaluate(oldTicketPass, activeEventId, { at: new Date(new Date(event.startsAt).getTime() + 60 * 1000) });
+    // Strict entry: the previous owner's live QR (TL3) for that moment, so the version decides, not the QR's age
+    const { signRotatingPass } = await import('./src/services/qrPassService.js');
+    const { stepAt } = await import('./src/config/strictEntry.js');
+    const at = new Date(new Date(event.startsAt).getTime() + 60 * 1000);
+    const verdict = await evaluate(signRotatingPass(oldTicketRecord, stepAt(at.getTime())), activeEventId, { at });
     assert.equal(verdict.result, 'RED');
     assert.match(verdict.reason, /Old QR/);
 

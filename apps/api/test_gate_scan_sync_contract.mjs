@@ -13,6 +13,10 @@ import app from './src/app.js';
 import prisma from './src/config/prisma.js';
 import * as M from '../web/src/lib/gateScanModel.js';
 
+// These scans test sync, conflicts and device rules, not strict entry: typed codes would otherwise wait for the staff ID
+// check (paper). Strict entry has its own suite, test_strict_entry.mjs.
+process.env.STRICT_ENTRY = 'off';
+
 const PASSWORD = 'Password@123';
 
 test('Scanner scan store ↔ /api/checkin/sync contract', async (t) => {

@@ -17,6 +17,7 @@ import '../components/account/passes.css';
 import { useDialog } from '../components/ui/DialogProvider';
 import ResaleFeeLine from '../components/account/ResaleFeeLine';
 import WalletDialog, { WdRows, WdSection } from '../components/account/WalletDialog';
+import { currentGateCode, stampLive } from '../lib/liveQr';
 import {
   AlertTriangle, ArrowRightLeft, Calendar, CalendarDays, CheckCircle2, ExternalLink, FileText, History, MapPin, RefreshCw, RotateCcw, Send, ShieldCheck, Ticket as TicketIcon, X,
 } from 'lucide-react';
@@ -203,6 +204,9 @@ export default function DigitalWallet() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
+  // Strict entry (rotating QR, no printing, ID check) and whether the CNIC's last 4 digits are on the profile
+  const [strictInfo, setStrictInfo] = useState(null);
+  const [idLast4Set, setIdLast4Set] = useState(true);
   const [detailsTicket, setDetailsTicket] = useState(null);
   const [expandedPayloadId, setExpandedPayloadId] = useState(null);
   const [qrVerifyResult, setQrVerifyResult] = useState(null);
@@ -251,7 +255,11 @@ export default function DigitalWallet() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to fetch tickets');
 
-      const loadedTickets = data.data?.tickets || [];
+      // The arrival time lets the rotating QR correct this phone's clock by the server's (lib/liveQr.js)
+      const receivedAt = Date.now();
+      const loadedTickets = (data.data?.tickets || []).map((t) => stampLive(t, receivedAt));
+      setStrictInfo(data.data?.strictEntry || null);
+      setIdLast4Set(data.data?.idLast4Set !== false);
       // Sort: ACTIVE tickets first, then SCANNED, then RESOLD
       loadedTickets.sort((a, b) => {
         if (a.status === 'ACTIVE' && b.status !== 'ACTIVE') return -1;
@@ -313,7 +321,7 @@ export default function DigitalWallet() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ payload: ticket.qr.code }),
+        body: JSON.stringify({ payload: currentGateCode(ticket.qr) || ticket.qr.code }),
       });
       const data = await res.json();
       setQrVerifyResult({
@@ -506,6 +514,16 @@ export default function DigitalWallet() {
       <div className="space-y-5 tl-wallet-notes">
         <TransferInbox token={token} onChange={fetchWallet} />
 
+        {strictInfo?.on && !idLast4Set && tickets.some((t) => t.status === 'ACTIVE') && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-3">
+            <ShieldCheck className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <strong>Bring your CNIC to the gate.</strong> Staff check the name on your ticket against your ID. Add your CNIC’s last 4 digits in your{' '}
+              <Link to="/profile" className="underline font-semibold">profile</Link> so they can match it quickly.
+            </div>
+          </div>
+        )}
+
         {successMessage && (
           <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs flex items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-2">
@@ -578,6 +596,8 @@ export default function DigitalWallet() {
                   onHistory={() => handleOpenTicketHistory(t)}
                   onVerify={() => handleSimulateGateScan(t)}
                   onTogglePayload={() => setExpandedPayloadId(expandedPayloadId === t.id ? null : t.id)}
+                  strict={Boolean(strictInfo?.on)}
+                  onQrRunningLow={fetchWallet}
                 />
               ))}
             </div>

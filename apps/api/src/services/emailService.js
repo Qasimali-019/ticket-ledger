@@ -143,6 +143,13 @@ const OTP_EMAIL_COPY = {
     subject: (code) => `🔑 ${code} is your TicketLedger password reset code`,
     text: (code) => `Your TicketLedger password reset code is: ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`,
   },
+  NEW_DEVICE: {
+    badge: 'New Sign-in',
+    title: 'Confirm This Device',
+    intro: 'Someone signed in to your TicketLedger account on a new phone or browser. If it was you, enter the code below to finish signing in. If it wasn’t, change your password: your tickets stay safe until the code is used.',
+    subject: (code) => `🔐 ${code} is your TicketLedger sign-in code`,
+    text: (code) => `Your TicketLedger sign-in code for a new device is: ${code}. It expires in 10 minutes. If you did not just sign in, change your password.`,
+  },
 };
 
 export const sendOtpEmail = async ({ to, name, otpCode, purpose = 'VERIFY_EMAIL' }) => {

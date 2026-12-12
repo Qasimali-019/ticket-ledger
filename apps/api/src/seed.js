@@ -26,6 +26,7 @@ export async function seedUsers() {
     {
       name: 'Syed Hamza (Super Admin)',
       email: 'admin@ticketledger.pk',
+      idLast4: '1001', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234560',
       role: 'SUPER_ADMIN',
       status: 'ACTIVE',
@@ -35,6 +36,7 @@ export async function seedUsers() {
     {
       name: 'Tariq Events Lahore (Organizer)',
       email: 'organizer@ticketledger.pk',
+      idLast4: '1002', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234561',
       role: 'ORGANIZER',
       status: 'ACTIVE',
@@ -44,6 +46,7 @@ export async function seedUsers() {
     {
       name: 'Bilal Khan (Gaddafi Gate Staff)',
       email: 'staff@ticketledger.pk',
+      idLast4: '1003', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234562',
       role: 'GATE_STAFF',
       status: 'ACTIVE',
@@ -53,6 +56,7 @@ export async function seedUsers() {
     {
       name: 'Ali Raza (Customer)',
       email: 'customer@ticketledger.pk',
+      idLast4: '1004', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234563',
       role: 'CUSTOMER',
       status: 'ACTIVE',
@@ -62,6 +66,7 @@ export async function seedUsers() {
     {
       name: 'Kamran Frozen (Frozen Customer)',
       email: 'frozen@ticketledger.pk',
+      idLast4: '1005', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234564',
       role: 'CUSTOMER',
       status: 'SUSPENDED',
@@ -71,6 +76,7 @@ export async function seedUsers() {
     {
       name: 'Scalper Blacklisted (Blacklisted)',
       email: 'blacklisted@ticketledger.pk',
+      idLast4: '1006', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234565',
       role: 'CUSTOMER',
       status: 'BANNED',
@@ -80,6 +86,7 @@ export async function seedUsers() {
     {
       name: 'Fahad Sports & Music (Pending Org)',
       email: 'pending_organizer@ticketledger.pk',
+      idLast4: '1007', // strict entry: CNIC digits for the gate ID check (needed to buy)
       phone: '+923001234566',
       role: 'ORGANIZER',
       status: 'ACTIVE',
@@ -99,6 +106,7 @@ export async function seedUsers() {
         data: {
           name: u.name,
           phone: u.phone,
+          idLast4: u.idLast4,
           role: u.role,
           status: u.status,
           walletAddress: u.walletAddress,

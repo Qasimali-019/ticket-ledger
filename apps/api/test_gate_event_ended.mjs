@@ -6,8 +6,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import prisma from './src/config/prisma.js';
 import { evaluate } from './src/services/checkinService.js';
-import { signPass } from './src/services/qrPassService.js';
+import { signRotatingPass as signPass } from './src/services/qrPassService.js';
+import { stepAt } from './src/config/strictEntry.js';
 import { eventFixture } from './test_fixtures/eventFixture.js';
+
+// Random ID checks (1 in 10 phone tickets) would make green scans unpredictable here; test_strict_entry.mjs covers them
+process.env.ID_SPOT_CHECK_PERCENT = '0';
 
 const fixture = eventFixture('Ended Gate Test Event');
 
@@ -45,7 +49,7 @@ test('scanning a ticket of an ended event gives RED EVENT_ENDED', async (t) => {
 
   await t.test('an offline scan made while the event was on is judged at its scan time', async () => {
     const during = new Date(ended.event.startsAt.getTime() + 60 * 60 * 1000);
-    const verdict = await evaluate(signPass(ended.ticket), ended.event.id, { at: during });
+    const verdict = await evaluate(signPass(ended.ticket, stepAt(during.getTime())), ended.event.id, { at: during });
     assert.notEqual(verdict.code, 'EVENT_ENDED');
   });
 

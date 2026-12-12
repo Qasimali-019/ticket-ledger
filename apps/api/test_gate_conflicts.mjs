@@ -10,7 +10,12 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import app from './src/app.js';
 import prisma from './src/config/prisma.js';
-import { signPass } from './src/services/qrPassService.js';
+import { signRotatingPass } from './src/services/qrPassService.js';
+import { stepAt } from './src/config/strictEntry.js';
+
+// These scans test sync, conflicts and device rules, not strict entry: typed codes would otherwise wait for the staff ID
+// check (paper). Strict entry has its own suite, test_strict_entry.mjs.
+process.env.STRICT_ENTRY = 'off';
 
 const PASSWORD = 'Password@123';
 process.env.GATE_DEVICE_AUTH = 'enforce';
@@ -155,7 +160,7 @@ test('Offline scan conflicts', async (t) => {
 
   await t.test('a ticket transferred before sync (old QR admitted offline): TICKET_INVALIDATED', async () => {
     const tk = await ticket();
-    const oldPass = signPass(tk);
+    const oldPass = signRotatingPass(tk, stepAt(Date.now() - 600000)); // the live QR shown when it was scanned offline
     await prisma.ticket.update({ where: { id: tk.id }, data: { qrVersion: { increment: 1 } } });
     const r = await sync(A, [scanItem(A, oldPass)]);
     assert.equal(r.body.data.results[0].conflictType, 'TICKET_INVALIDATED');
