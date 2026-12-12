@@ -805,27 +805,13 @@ export default function CreateEvent() {
                 </div>
               </div>
               <div className="tl-wz-grid">
-                <Field id="ev-name" label={profile.nameLabel} error={err('name')} wide>
-                  <input id="ev-name" className="tl-wz-input" type="text" value={eventData.name} onChange={update('name')} placeholder={profile.namePlaceholder} aria-invalid={Boolean(err('name'))} />
-                </Field>
-                <Field id="ev-type" label="Event category" error={err('type')}>
-                  <CategoryField
-                    id="ev-type"
-                    value={{ type: eventData.type, customCategoryId: eventData.customCategoryId || null }}
-                    error={err('type')}
-                    onChange={({ type, customCategoryId }) => {
-                      setEventData((prev) => ({ ...prev, type, customCategoryId: customCategoryId || '' }));
-                      if (fieldErrors.type) setFieldErrors((prev) => ({ ...prev, type: undefined }));
-                    }}
-                  />
-                </Field>
                 <Field id="ev-city" label="City in Pakistan">
                   <input id="ev-city" className="tl-wz-input" list="ev-city-list" value={eventData.city} maxLength={60} autoComplete="off" onChange={update('city')} disabled={scheduleLocked} placeholder="Type or pick a city" />
                   <datalist id="ev-city-list">
                     {CITIES.map((city) => <option key={city} value={city} />)}
                   </datalist>
                 </Field>
-                <Field id="ev-venue" label={profile.venueLabel} error={err('venue')} wide>
+                <Field id="ev-venue" label={profile.venueLabel} error={err('venue')}>
                   <input id="ev-venue" disabled={scheduleLocked} className="tl-wz-input" type="text" value={eventData.venue} onChange={update('venue')} placeholder={profile.venuePlaceholder} aria-invalid={Boolean(err('venue'))} />
                   {eventData.venue.trim() && (
                     <p className="tl-lp-typed">
@@ -836,22 +822,14 @@ export default function CreateEvent() {
                     </p>
                   )}
                 </Field>
-                <div className="tl-wz-field is-wide">
-                  <LocationPicker
-                    value={location}
-                    onChange={setLocation}
-                    venue={eventData.venue.trim()}
-                    city={eventData.city}
-                  />
-                </div>
                 <Field id="ev-date" label="Start date" error={err('date')}>
-                  <input id="ev-date" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} value={eventData.date} min={isEdit ? undefined : todayIso()} onChange={update('date')} aria-invalid={Boolean(err('date'))} />
+                  <input id="ev-date" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} data-venue-block-booked="true" value={eventData.date} min={isEdit ? undefined : todayIso()} onChange={update('date')} aria-invalid={Boolean(err('date'))} />
                 </Field>
                 <Field id="ev-time" label="Start time (PKT)" error={err('time')}>
                   <input id="ev-time" disabled={scheduleLocked} className="tl-wz-input" type="time" value={toTimeInput(eventData.time)} onChange={update('time')} aria-invalid={Boolean(err('time'))} />
                 </Field>
                 <Field id="ev-endDate" label="End date" error={err('endDate')}>
-                  <input id="ev-endDate" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} value={eventData.endDate} min={eventData.date || undefined} onChange={update('endDate')} aria-invalid={Boolean(err('endDate'))} />
+                  <input id="ev-endDate" disabled={scheduleLocked} className="tl-wz-input" type="date" data-venue={eventData.venue} data-venue-city={eventData.city} data-venue-exclude={isEdit ? editId : undefined} data-venue-block-booked="true" value={eventData.endDate} min={eventData.date || undefined} onChange={update('endDate')} aria-invalid={Boolean(err('endDate'))} />
                 </Field>
                 <Field id="ev-endTime" label="End time (PKT)" error={err('endTime')}>
                   <input id="ev-endTime" disabled={scheduleLocked} className="tl-wz-input" type="time" value={toTimeInput(eventData.endTime)} onChange={update('endTime')} aria-invalid={Boolean(err('endTime'))} />
@@ -890,6 +868,28 @@ export default function CreateEvent() {
                   ) : (
                     <p className="tl-wz-hint">Running past midnight? Set the end date to the next day. Events at the same venue need at least one hour between them.</p>
                   )}
+                </div>
+                <Field id="ev-name" label={profile.nameLabel} error={err('name')}>
+                  <input id="ev-name" className="tl-wz-input" type="text" value={eventData.name} onChange={update('name')} placeholder={profile.namePlaceholder} aria-invalid={Boolean(err('name'))} />
+                </Field>
+                <Field id="ev-type" label="Event category" error={err('type')}>
+                  <CategoryField
+                    id="ev-type"
+                    value={{ type: eventData.type, customCategoryId: eventData.customCategoryId || null }}
+                    error={err('type')}
+                    onChange={({ type, customCategoryId }) => {
+                      setEventData((prev) => ({ ...prev, type, customCategoryId: customCategoryId || '' }));
+                      if (fieldErrors.type) setFieldErrors((prev) => ({ ...prev, type: undefined }));
+                    }}
+                  />
+                </Field>
+                <div className="tl-wz-field is-wide">
+                  <LocationPicker
+                    value={location}
+                    onChange={setLocation}
+                    venue={eventData.venue.trim()}
+                    city={eventData.city}
+                  />
                 </div>
                 {duplicates.length > 0 && (
                   <div className="tl-wz-field is-wide">

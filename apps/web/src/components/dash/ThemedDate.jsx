@@ -84,6 +84,7 @@ function Calendar({ input, value, min, max, onPick }) {
   const move = (n) => setView((v) => new Date(v.getFullYear(), v.getMonth() + n, 1));
   const shown = monthDays(view);
   const bookings = useVenueBookings(input, isoDay(shown[0]), isoDay(shown[41]));
+  const blockBooked = input.dataset.venueBlockBooked === 'true';
   const [hint, setHint] = useState(null); // { day, text } of the booked day under the pointer or focus
   useEffect(() => setHint(null), [view]);
   const bookedText = (plan) => plan.here.map((b) => `${b.own ? `${b.name}, ` : ''}${fmtTime(b.start)} – ${fmtTime(b.end)}`).join('; ');
@@ -101,7 +102,7 @@ function Calendar({ input, value, min, max, onPick }) {
           const plan = bookings?.length ? dayPlan(key, bookings) : null;
           const booked = plan?.here.length ? bookedText(plan) : null;
           const tell = booked ? () => setHint({ day: d, text: booked }) : () => setHint(null);
-          const off = (minDay && key < minDay) || (maxDay && key > maxDay);
+          const off = (minDay && key < minDay) || (maxDay && key > maxDay) || (blockBooked && Boolean(booked));
           const cls = [
             'tl-tdp-day',
             d.getMonth() !== view.getMonth() && 'is-out',
@@ -116,11 +117,12 @@ function Calendar({ input, value, min, max, onPick }) {
               type="button"
               className={cls}
               disabled={Boolean(off)}
+              title={booked ? `Already booked: ${booked}` : undefined}
               aria-pressed={Boolean(selected && key === isoDay(selected))}
               aria-label={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (booked ? `, already booked at this venue: ${booked}` : '')}
               onMouseEnter={bookings ? tell : undefined}
               onFocus={bookings ? tell : undefined}
-              onClick={() => onPick(key)}
+              onClick={() => !off && onPick(key)}
             >
               {d.getDate()}
             </button>
@@ -132,7 +134,7 @@ function Calendar({ input, value, min, max, onPick }) {
           <i aria-hidden="true" />
           {hint
             ? <span><b>{hint.day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}:</b> {hint.text}</span>
-            : <span>Already booked at {input.dataset.venue.trim()}. Another time that day may be free.</span>}
+            : <span>{blockBooked ? `Unavailable — already booked at ${input.dataset.venue.trim()}.` : `Already booked at ${input.dataset.venue.trim()}. Another time that day may be free.`}</span>}
         </p>
       )}
     </div>
