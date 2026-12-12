@@ -61,15 +61,17 @@ export const offerText = (dc) => {
 
 /**
  * The one intent rule both pages use (Purchase intent and Abandoned checkouts): 40 base, +15 for 3+ views,
- * +20 seat chosen, +25 checkout started, −10 left a checkout, 95 once bought; kept within 10..99.
+ * +20 seat chosen, +25 checkout started, −10 let go of their seats (the last seat step was giving them back,
+ * and they never opened checkout), 95 once bought; kept within 10..99. Leaving a checkout costs nothing:
+ * everyone on Abandoned checkouts who opened one left it, so reaching checkout always ranks above a seat alone.
  * HIGH = 75+, MODERATE = 55+, else LOW.
  */
-export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted = false, leftCheckout = false, bought = false }) {
+export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted = false, letGoSeats = false, bought = false }) {
   let score = 40;
   if (views >= 3) score += 15;
   if (seatChosen) score += 20;
   if (checkoutStarted) score += 25;
-  if (leftCheckout) score -= 10;
+  else if (letGoSeats) score -= 10;
   if (bought) score = 95;
   score = Math.min(99, Math.max(10, score));
   return { score, level: score >= 75 ? 'HIGH' : score >= 55 ? 'MODERATE' : 'LOW' };
@@ -117,6 +119,8 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
       COUNT(*) FILTER (WHERE b."action" IN (${Prisma.join(LEFT_CHECKOUT_ACTIONS)}))::int AS "checkoutAbandons",
       COUNT(*) FILTER (WHERE b."action" = 'payment_completed')::int AS payments,
       COUNT(*) FILTER (WHERE b."action" = 'ticket_purchased')::int AS tickets,
+      -- the last thing they did with seats was letting them go
+      COALESCE((array_agg(b."action" ORDER BY b."createdAt" DESC, b."id" DESC) FILTER (WHERE b."action" IN ('seat_selected', 'seat_locked', 'seat_hold_released')))[1] = 'seat_hold_released', false) AS "letGoSeats",
       MAX(b."createdAt") AS "lastActive",
       MAX(u."name") AS name, MAX(u."email") AS email, MAX(u."phone") AS phone, MAX(u."city") AS city
     FROM b LEFT JOIN "User" u ON u."id" = b."userId"
@@ -148,7 +152,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
       userId: r.userId, sessionId: r.sessionId,
       user: r.userId ? { id: r.userId, name: r.name, email: r.email, phone: r.phone, city: r.city } : null,
       views: r.views, seatSelections: r.seatSelections, checkoutStarts: r.checkoutStarts, checkoutAbandons: r.checkoutAbandons,
-      payments: r.payments, tickets: r.tickets, lastActive: r.lastActive,
+      payments: r.payments, tickets: r.tickets, letGoSeats: r.letGoSeats, lastActive: r.lastActive,
     });
   }
 
@@ -234,7 +238,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     // Rule-based intent score (fixed points per signal; no model). Step 6: labelled score_source 'rules'.
     const { score: intentScore } = intentRuleScore({
       views: profile.views, seatChosen: profile.seatSelections >= 1, checkoutStarted: profile.checkoutStarts >= 1,
-      leftCheckout: profile.checkoutStarts >= 1 && profile.checkoutAbandons >= 1, bought: hasBought,
+      letGoSeats: profile.letGoSeats, bought: hasBought,
     });
     // The average describes people who have NOT bought yet (buyers are fixed at 95 and would inflate it)
     if (!hasBought) {
@@ -625,7 +629,7 @@ export const getAbandonedIntentDashboard = async ({
 
     // Same intent rule as the Purchase intent page
     const { score, level } = intentRuleScore({
-      views: item.views, seatChosen: item.selectedSeat, checkoutStarted: item.startedCheckout, leftCheckout: item.abandonedCheckout,
+      views: item.views, seatChosen: item.selectedSeat, checkoutStarted: item.startedCheckout, letGoSeats: item.rReleased,
     });
     if (minScore && score < Number(minScore)) continue;
 

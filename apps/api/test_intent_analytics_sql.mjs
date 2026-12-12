@@ -178,10 +178,10 @@ test('fixture event: both pages equal the in-memory version on every edge case',
   assert.deepEqual([by['Intent zero'].cartValue, by['Intent zero'].cartValueSource, by['Intent zero'].likelyReason], [900, 'seat_price', 'REMOVED_TICKETS']);
   assert.equal(by['Intent bool'].cartValue, 1);
   const letgo = by['Intent letgo'];
-  assert.deepEqual([letgo.intentScore, letgo.intentLevel, letgo.likelyReason, letgo.hasStartedCheckout, letgo.hasAbandonedCheckout, letgo.cartValue], [75, 'HIGH', 'RELEASED_SEATS', false, false, 5000]);
-  assert.equal(ia.usersLikelyToBuy.find((x) => x.userId === users.letgo.id).intentScore, 75, 'same score on Purchase intent');
+  assert.deepEqual([letgo.intentScore, letgo.intentLevel, letgo.likelyReason, letgo.hasStartedCheckout, letgo.hasAbandonedCheckout, letgo.cartValue], [65, 'MODERATE', 'RELEASED_SEATS', false, false, 5000]);
+  assert.equal(ia.usersLikelyToBuy.find((x) => x.userId === users.letgo.id).intentScore, 65, 'same score on Purchase intent');
   assert.deepEqual([by['Intent changed'].intentScore, by['Intent changed'].likelyReason], [60, 'LEFT_AFTER_SEAT'], 'swapping a seat is not leaving');
-  assert.deepEqual([by['Intent once'].intentScore, by['Intent once'].likelyReason, by['Intent once'].hasAbandonedCheckout], [75, 'REMOVED_TICKETS', true]);
+  assert.deepEqual([by['Intent once'].intentScore, by['Intent once'].likelyReason, by['Intent once'].hasAbandonedCheckout], [85, 'REMOVED_TICKETS', true], 'leaving a checkout costs nothing');
   assert.equal(by['Intent hold'].likelyReason, 'HOLD_EXPIRED');
   assert.equal(by['Intent hold'].cartValueSource, 'cheapest_tier');
   assert.equal(by['Intent pay'].likelyReason, 'PAYMENT_FAILED');

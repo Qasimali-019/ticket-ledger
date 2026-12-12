@@ -47,12 +47,12 @@ export const offerText = (dc) => {
  * +20 seat chosen, +25 checkout started, −10 left a checkout, 95 once bought; kept within 10..99.
  * HIGH = 75+, MODERATE = 55+, else LOW.
  */
-export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted = false, leftCheckout = false, bought = false }) {
+export function intentRuleScore({ views = 0, seatChosen = false, checkoutStarted = false, letGoSeats = false, bought = false }) {
   let score = 40;
   if (views >= 3) score += 15;
   if (seatChosen) score += 20;
   if (checkoutStarted) score += 25;
-  if (leftCheckout) score -= 10;
+  else if (letGoSeats) score -= 10;
   if (bought) score = 95;
   score = Math.min(99, Math.max(10, score));
   return { score, level: score >= 75 ? 'HIGH' : score >= 55 ? 'MODERATE' : 'LOW' };
@@ -138,6 +138,10 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     }
 
     const entry = userSessionMap.get(identifier);
+    if (['seat_selected', 'seat_locked', 'seat_hold_released'].includes(b.action) && (!entry.lastSeatAt || b.createdAt >= entry.lastSeatAt)) {
+      entry.lastSeatAt = b.createdAt;
+      entry.letGoSeats = b.action === 'seat_hold_released';
+    }
     if (b.createdAt > entry.lastActive) {
       entry.lastActive = b.createdAt;
     }
@@ -268,7 +272,7 @@ export const getEventIntentAnalytics = async (eventId, requesterUser) => {
     // Rule-based intent score (fixed points per signal; no model). Step 6: labelled score_source 'rules'.
     const { score: intentScore } = intentRuleScore({
       views: profile.views, seatChosen: profile.seatSelections >= 1, checkoutStarted: profile.checkoutStarts >= 1,
-      leftCheckout: profile.checkoutStarts >= 1 && profile.checkoutAbandons >= 1, bought: hasBought,
+      letGoSeats: profile.letGoSeats, bought: hasBought,
     });
     // The average describes people who have NOT bought yet (buyers are fixed at 95 and would inflate it)
     if (!hasBought) {
@@ -512,6 +516,12 @@ function cartValueOf(item, event) {
  * Why the person left: a RECORDED reason when the app logged one (payment failed, removed tickets, seat hold ran
  * out, let go of their last seats), otherwise only what the steps show (labelled as not recorded). No reason is invented.
  */
+function lastSeatWasRelease(acts) {
+  let last = null;
+  for (const a of acts) if (['seat_selected', 'seat_locked', 'seat_hold_released'].includes(a.action) && (!last || a.time >= last.time)) last = a;
+  return last?.action === 'seat_hold_released';
+}
+
 function abandonReason(item) {
   const acts = item.allActions;
   const reasons = new Set(acts.map((a) => a.metadata?.reason).filter(Boolean));
@@ -700,7 +710,7 @@ export const getAbandonedIntentDashboard = async ({
 
     // Same intent rule as the Purchase intent page
     const { score, level } = intentRuleScore({
-      views: item.views, seatChosen: item.selectedSeat, checkoutStarted: item.startedCheckout, leftCheckout: item.abandonedCheckout,
+      views: item.views, seatChosen: item.selectedSeat, checkoutStarted: item.startedCheckout, letGoSeats: lastSeatWasRelease(item.allActions),
     });
     if (minScore && score < Number(minScore)) continue;
 
