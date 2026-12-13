@@ -50,6 +50,24 @@ export function nameCheck(accountTitle, companyName, ownerName) {
   return 'MISMATCH';
 }
 
+/**
+ * The bank letter (or cheque leaf / account certificate) that backs the current payout details: an active
+ * BANK_LETTER document uploaded after the account last changed (a letter for an old account doesn't count).
+ * Without one there is no test deposit and no payout.
+ */
+export async function bankLetterFor(companyId, fin = null) {
+  const f = fin || (await prisma.companyFinancialProfile.findUnique({ where: { companyId }, select: { destinationChangedAt: true } }));
+  return prisma.companyDocument.findFirst({
+    where: { companyId, type: 'BANK_LETTER', archivedAt: null, ...(f?.destinationChangedAt ? { createdAt: { gte: f.destinationChangedAt } } : {}) },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, title: true, createdAt: true },
+  });
+}
+export const NO_BANK_LETTER = 'The organization has not uploaded a bank letter for this account (Organization → Payout details). No test deposit or payout until it does.';
+export async function assertBankLetter(companyId, fin = null) {
+  if (!(await bankLetterFor(companyId, fin))) throw new AccessError(409, NO_BANK_LETTER, 'NO_BANK_LETTER');
+}
+
 const hashOf = (amount, code) => bcrypt.hash(`${Number(amount)}|${String(code).toUpperCase()}`, 10);
 
 /** Admin: start (or restart) the test deposit. Returns what to send, once. */
@@ -57,6 +75,7 @@ export async function sendTestDeposit(req, companyId) {
   const f = await prisma.companyFinancialProfile.findUnique({ where: { companyId }, include: { company: { select: { companyName: true } } } });
   if (!f) throw new AccessError(404, 'This organization has no payout details yet.');
   if (f.status !== 'PENDING') throw new AccessError(409, f.status === 'VERIFIED' ? 'These payout details are already verified.' : 'The organization has to save its payout details again first.');
+  await assertBankLetter(companyId, f);
   const amount = crypto.randomInt(2, 50);
   const code = Array.from({ length: 6 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
   await prisma.$transaction(async (tx) => {

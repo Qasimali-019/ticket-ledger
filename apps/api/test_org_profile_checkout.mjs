@@ -184,6 +184,13 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
   // ── Payout & tax details ─────────────────────────────────────────────────────────────────────────────
 
   const iban = pkIban('SCBL', '0000001123456702');
+  // A bank letter for the current payout account, uploaded as a real multipart file
+  const uploadLetter = async () => {
+    const fd = new FormData();
+    fd.append('document', new Blob([Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')], { type: 'application/pdf' }), 'bank-letter.pdf');
+    const res = await fetch(`${api}/org/finance/bank-letter`, { method: 'POST', headers: { Authorization: `Bearer ${ownerToken}` }, body: fd });
+    assert.equal(res.status, 201, (await res.clone().json()).message);
+  };
   await t.test('finance: password required, IBAN checked, stored encrypted, shown masked', async () => {
     assert.equal((await call('PUT', '/org/finance', ownerToken, { accountTitle: 'Profile Org', bankName: 'SCB', iban })).status, 400, 'no password');
     assert.equal((await call('PUT', '/org/finance', ownerToken, { password: 'wrong', accountTitle: 'Profile Org', bankName: 'SCB', iban })).status, 401);
@@ -206,6 +213,11 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     // No direct "verify": only a test deposit the organization types back
     assert.equal((await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' })).status, 409, 'verify by click is refused');
     assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: 5, code: 'ABCDEF' })).status, 409, 'no deposit sent yet');
+    const noLetter = await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken);
+    assert.equal(noLetter.status, 409, 'no test deposit without a bank letter');
+    assert.equal((await call('GET', '/companies/admin/finance/pending', adminToken)).body.data.reviews.find((r) => r.company.id === company.id).hasBankLetter, false);
+    await uploadLetter();
+    assert.ok((await call('GET', '/org/finance', ownerToken)).body.data.finance.bankLetter, 'the letter shows on Payout details');
     const dep = await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken);
     assert.equal(dep.status, 200, dep.body?.message);
     const { amount, code } = dep.body.data.deposit;
@@ -228,6 +240,9 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     const moved = await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, iban: pkIban('HABB', '0000001234567890') });
     assert.equal(moved.body.data.finance.status, 'PENDING');
     assert.ok(moved.body.data.finance.destinationChangedAt, 'a change starts the payout wait');
+    // The letter was for the old account: a new one is needed
+    assert.equal((await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).status, 409, 'old letter does not count');
+    await uploadLetter();
     // Three wrong tries reject the details
     const dep2 = (await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).body.data.deposit;
     for (let i = 0; i < 2; i += 1) assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep2.amount, code: 'ZZZZZZ' })).status, 400);
@@ -559,6 +574,7 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
 
     assert.equal(Number(p.reserveAmount), Math.round(sums.netAmount * 5) / 100, '5% reserve of the event net');
 
+    await uploadLetter();
     const dep = (await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).body.data.deposit;
     assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep.amount, code: dep.code })).status, 200);
     await runPayouts(new Date(), { companyId: company.id });
@@ -583,6 +599,12 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     assert.equal((await call('GET', '/org/payouts', staffToken)).status, 403);
     assert.equal((await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID' })).status, 400, 'reference needed');
     assert.equal((await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899' })).status, 400, 'amount needed');
+    // No payout without a bank letter for the current account
+    await prisma.companyDocument.updateMany({ where: { companyId: company.id, type: 'BANK_LETTER' }, data: { archivedAt: new Date() } });
+    const noLetterPay = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899', amount: toSend });
+    assert.equal(noLetterPay.status, 409, 'bank letter required to pay');
+    assert.equal((await call('GET', '/companies/admin/payouts?status=PROCESSING', adminToken)).body.data.payouts.find((x) => x.id === p.id).hasBankLetter, false);
+    await prisma.companyDocument.updateMany({ where: { companyId: company.id, type: 'BANK_LETTER' }, data: { archivedAt: null } });
     const off = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899', amount: toSend + 10 });
     assert.equal(off.status, 400, 'the amount must be exact');
     const paid = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899', amount: toSend });

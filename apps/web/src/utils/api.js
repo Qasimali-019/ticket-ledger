@@ -29,6 +29,9 @@ api.interceptors.request.use(
     }
     // Attach persistent session ID for guest and authenticated telemetry
     config.headers['x-session-id'] = getClientSessionId();
+    // File uploads: with the JSON default above, axios turns FormData into JSON and the files are lost. Marked as
+    // multipart, the browser sends it as is (with its own boundary).
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) config.headers['Content-Type'] = 'multipart/form-data';
     return config;
   },
   (error) => Promise.reject(error)

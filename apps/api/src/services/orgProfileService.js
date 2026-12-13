@@ -6,7 +6,7 @@ import { orgAudit } from './orgService.js';
 import { notifyAdmins } from './notificationService.js';
 import { recordAdminAction } from './adminActions.js';
 import { decryptSecret, encryptSecret, last4, masked } from './financeCrypto.js';
-import { nameCheck } from './payoutVerification.js';
+import { nameCheck, bankLetterFor } from './payoutVerification.js';
 
 /*
  * Organization profile, document library, payout & tax details and branches. Every function takes the actor's
@@ -244,7 +244,8 @@ export async function getFinance(req, ctx, { reveal = false } = {}) {
     if (!ctx.superAdmin && !ctx.permissions.has('finance.manage')) throw new AccessError(403, "You don't have permission to see full account numbers (finance.manage).");
     await orgAudit(prisma, { req, ctx, action: 'ORG_FINANCE_REVEALED', targetType: 'CompanyFinancialProfile', targetId: f?.id || null });
   }
-  return serializeFinance(f, { reveal });
+  // The bank letter backing these details (needed before a test deposit or any payout)
+  return { ...serializeFinance(f, { reveal }), bankLetter: f ? await bankLetterFor(ctx.companyId, f) : null };
 }
 
 /**
@@ -350,6 +351,7 @@ export async function pendingFinanceReviews() {
     company: { id: f.company.id, companyName: f.company.companyName, city: f.company.city, ownerName: f.company.user?.name || null },
     ...serializeFinance(f, { reveal: true }),
     nameCheck: nameCheck(f.accountTitle, f.company.companyName, f.company.user?.name),
+    hasBankLetter: Boolean(await bankLetterFor(f.companyId, f)),
     depositSentAt: f.depositCodeHash ? f.depositSentAt : null,
     depositAttempts: f.depositAttempts,
     bankLetters: await Promise.all(letters.filter((d) => d.companyId === f.companyId).slice(0, 3).map(async (d) => ({ id: d.id, title: d.title, createdAt: d.createdAt, url: await presentStored(d.url) }))),

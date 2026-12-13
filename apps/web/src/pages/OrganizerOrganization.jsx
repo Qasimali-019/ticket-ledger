@@ -320,15 +320,25 @@ function Verification({ finance, scope, editable, flash, onDone }) {
       const r = await api.post('/org/finance/bank-letter', fd, { params: scope, headers: { 'Content-Type': 'multipart/form-data' } });
       flash('good', r.data.message);
       setFile(null);
+      onDone();
     } catch (err) {
       flash('bad', errText(err));
     } finally {
       setBusy(false);
     }
   };
-  if (!finance.configured || !editable || finance.status === 'VERIFIED') return null;
+  if (!finance.configured || !editable) return null;
+  const letter = finance.bankLetter;
   return (
     <div className="mt-4 grid gap-3">
+      <div className="grid gap-2">
+        <span className="text-xs"><b>Bank letter</b> {letter ? <>· uploaded {fmtDate(letter.createdAt)} ({letter.title})</> : <span className="text-rose-700">· required: no test deposit or payout without it</span>}</span>
+        {!letter && <span className="text-xs">A letter from the bank, a cheque leaf or an account certificate showing the account title and IBAN or wallet number. PDF or image, 10 MB.</span>}
+        <div className="flex flex-wrap gap-2 items-center">
+          <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" className="tl-pay-file" onChange={(e) => setFile(e.target.files?.[0] || null)} aria-label="Bank letter file" />
+          <button type="button" className="tl-st-btn tl-st-btn--sm" disabled={!file || busy} onClick={upload}>{letter ? 'Upload a newer one' : 'Upload bank letter'}</button>
+        </div>
+      </div>
       {finance.deposit ? (
         <form onSubmit={confirm} className="tl-deposit-box" aria-label="Confirm the test deposit">
           <b>Confirm the test deposit</b>
@@ -341,16 +351,7 @@ function Verification({ finance, scope, editable, flash, onDone }) {
           <span className="text-xs">{finance.deposit.attemptsLeft} {finance.deposit.attemptsLeft === 1 ? 'try' : 'tries'} left. After that the details are rejected.</span>
         </form>
       ) : finance.status === 'PENDING' && (
-        <p className="text-xs">Next: TicketLedger checks the account title and your bank letter, then sends the test deposit. You&apos;ll get a notification.</p>
-      )}
-      {finance.status !== 'REJECTED' && (
-        <div className="grid gap-2">
-          <span className="text-xs"><b>Bank letter</b> (or cheque leaf / account certificate) showing the account title and IBAN or wallet number. PDF or image, 10 MB.</span>
-          <div className="flex flex-wrap gap-2 items-center">
-            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" className="tl-pay-file" onChange={(e) => setFile(e.target.files?.[0] || null)} aria-label="Bank letter file" />
-            <button type="button" className="tl-st-btn tl-st-btn--sm" disabled={!file || busy} onClick={upload}>Upload</button>
-          </div>
-        </div>
+        <p className="text-xs">{letter ? 'Next: TicketLedger checks the account title and your bank letter, then sends the test deposit. You\'ll get a notification.' : 'Next: upload the bank letter above. TicketLedger then checks it and sends the test deposit.'}</p>
       )}
     </div>
   );

@@ -114,7 +114,7 @@ function OrganizerPayouts({ viewSwitch }) {
                       <td><strong>{p.company?.companyName}</strong><div className="text-xs text-slate-500">{p.event?.name} · due {when(p.scheduledFor)}</div><button type="button" className="tl-st-btn tl-st-btn--sm mt-1" onClick={() => setOpen(p.id)}><FileSearch className="w-3.5 h-3.5 inline" /> Details</button></td>
                       <td className="text-xs">Sales {pkr(p.grossSales)} · fees {pkr(p.serviceFees)} · tax {pkr(p.taxCollected)}<br />− refunds {pkr(p.refunds)} − platform {pkr(p.platformFee)}</td>
                       <td className="text-xs">{pkr(p.netAmount)}<br />− reserve {pkr(p.reserveAmount)}{p.adjustment ? <><br />{pkr(p.adjustment)} earlier refunds</> : null}</td>
-                      <td><strong>{pkr(p.status === 'PAID' ? (p.paidAmount ?? p.toSend) : p.toSend)}</strong><div className="text-xs text-slate-500">{p.destination || 'No payout details'}</div></td>
+                      <td><strong>{pkr(p.status === 'PAID' ? (p.paidAmount ?? p.toSend) : p.toSend)}</strong><div className="text-xs text-slate-500">{p.destination || 'No payout details'}</div>{p.hasBankLetter === false && p.status !== 'PAID' && <div className="text-xs text-rose-700">No bank letter: can't be paid</div>}</td>
                       <td><Status value={TONE[p.status]} label={p.status.replace('_', ' ').toLowerCase()} />{p.reference && <div className="text-xs">Ref {p.reference}</div>}{p.hasProof && <div className="text-xs">Screenshot attached</div>}{(p.holdReason || p.failureReason) && <div className="text-xs text-rose-700">{p.holdReason || p.failureReason}</div>}</td>
                       <td>
                         {p.status !== 'PAID' && p.status !== 'CANCELLED' && (

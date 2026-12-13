@@ -7,6 +7,7 @@ import { getSetting } from './systemConfig.js';
 import { recordAdminAction } from './adminActions.js';
 import { presentStored } from '../utils/storage.js';
 import { drawMark, PDF_COLORS as C } from './ticketPdf.js';
+import { assertBankLetter, bankLetterFor } from './payoutVerification.js';
 
 /*
  * Organizer payouts. After an event ends, TicketLedger owes its organization the money collected for it:
@@ -471,7 +472,11 @@ export async function payoutReceipt(payoutId, { companyId = null } = {}) {
 
 export async function adminPayouts({ status } = {}) {
   const rows = await prisma.payout.findMany({ where: status ? { status } : {}, orderBy: [{ status: 'asc' }, { scheduledFor: 'asc' }], take: 300 });
-  return withNames(rows, { companies: true });
+  const list = await withNames(rows, { companies: true });
+  // Payouts need a bank letter for the current account (payoutVerification.bankLetterFor)
+  const letter = {};
+  for (const id of [...new Set(rows.map((r) => r.companyId))]) letter[id] = Boolean(await bankLetterFor(id));
+  return list.map((p) => ({ ...p, hasBankLetter: letter[p.companyId] }));
 }
 
 export async function adminReserves({ status } = {}) {
@@ -521,6 +526,7 @@ export async function decide(admin, payoutId, { action, reference, reason, amoun
     const policy = await reservePolicy();
     const wait = changeHoldUntil(fin, policy.changeHoldHours);
     if (wait) throw new AccessError(409, `The payout details changed recently. Payouts can be sent after ${wait.toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}.`);
+    await assertBankLetter(p.companyId, fin);
     const paidAmount = assertAmount(amount, sendAmount);
     data = { status: 'PAID', reference, paidAmount, proofUrl, paidAt: new Date(), processedById: admin.id, failureReason: null };
     const releaseOn = new Date(eventEnd(event).getTime() + policy.days * DAY);
@@ -572,6 +578,7 @@ export async function decideReserve(admin, reserveId, { action, reference, reaso
     if (fin?.status !== 'VERIFIED') throw new AccessError(409, "The organization's payout details aren't verified.");
     const wait = changeHoldUntil(fin, (await reservePolicy()).changeHoldHours);
     if (wait) throw new AccessError(409, `The payout details changed recently. Payouts can be sent after ${wait.toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}.`);
+    await assertBankLetter(r.companyId, fin);
     const paidAmount = assertAmount(amount, left);
     data = { status: 'PAID', reference, paidAmount, proofUrl, paidAt: new Date(), processedById: admin.id };
     note = { title: `Reserve paid: ${event?.name}`, message: `PKR ${paidAmount.toLocaleString()} held back from this event's payout was paid to ${destinationOf(fin)} (reference ${reference}).` };

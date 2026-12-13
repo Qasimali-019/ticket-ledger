@@ -104,7 +104,8 @@ export default function PayoutReviews() {
                       </td>
                       <td>
                         <div className="grid gap-2" style={{ minWidth: 200 }}>
-                          <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" disabled={busy === r.company.id} onClick={() => deposit(r)}><Banknote className="w-3.5 h-3.5 inline" /> {r.depositSentAt ? 'Send a new test deposit' : 'Send test deposit'}</button>
+                          <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" disabled={busy === r.company.id || !r.hasBankLetter} title={r.hasBankLetter ? undefined : 'Waiting for the organization to upload a bank letter'} onClick={() => deposit(r)}><Banknote className="w-3.5 h-3.5 inline" /> {r.depositSentAt ? 'Send a new test deposit' : 'Send test deposit'}</button>
+                          {!r.hasBankLetter && <span className="text-xs text-rose-700">Needs a bank letter for this account first</span>}
                           <input className="tl-dash-input" placeholder="Reason (to reject)" maxLength={500} value={notes[r.company.id] || ''} onChange={(e) => setNotes({ ...notes, [r.company.id]: e.target.value })} aria-label={`Rejection reason for ${r.company.companyName}`} />
                           <button type="button" className="tl-st-btn tl-st-btn--sm" disabled={busy === r.company.id} onClick={() => reject(r)}><XCircle className="w-3.5 h-3.5 inline" /> Reject</button>
                         </div>
