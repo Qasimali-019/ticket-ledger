@@ -697,7 +697,7 @@ function Payouts({ scope, flash }) {
                     <td>{r.deducted ? `−${pkr(r.deducted)}` : '—'}{r.carriedOver ? <div className="text-xs text-rose-700">+{pkr(r.carriedOver)} from a later payout</div> : null}</td>
                     <td><strong>{pkr(r.status === 'PAID' ? (r.paidAmount ?? r.left) : r.left)}</strong></td>
                     <td className="text-xs">{r.status === 'PAID' ? `${fmtDate(r.paidAt)}${r.reference ? ` · Ref ${r.reference}` : ''}` : r.status === 'USED_UP' ? '—' : fmtDate(r.payableOn)}</td>
-                    <td><Status value={{ HELD: 'PENDING', DUE: 'PENDING', PAID: 'APPROVED', USED_UP: 'INACTIVE', ON_HOLD: 'SUSPENDED' }[r.status]} label={{ HELD: 'Held', DUE: 'Being released', PAID: 'Paid', USED_UP: 'Used for refunds', ON_HOLD: 'On hold' }[r.status]} />{r.holdReason && <div className="text-xs text-rose-700">{r.holdReason}</div>}</td>
+                    <td><Status value={{ HELD: 'PENDING', DUE: 'PENDING', PAID: 'APPROVED', USED_UP: 'INACTIVE', ON_HOLD: 'SUSPENDED' }[r.status]} label={r.amount === 0 ? 'None held' : { HELD: 'Held', DUE: 'Being released', PAID: 'Paid', USED_UP: 'Used for refunds', ON_HOLD: 'On hold' }[r.status]} />{r.holdReason && <div className="text-xs text-rose-700">{r.holdReason}</div>}</td>
                   </tr>
                 ))}
               </tbody>

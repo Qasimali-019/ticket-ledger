@@ -6,6 +6,7 @@ import { DashCard, DashHead, DashState, Notice, Segmented, Status } from '../com
 import PayoutReviews from '../components/PayoutReviews';
 import SellerPayouts from '../components/admin/SellerPayouts';
 import PayoutDetailsModal from '../components/finance/PayoutDetailsModal';
+import PayConfirmModal from '../components/finance/PayConfirmModal';
 import '../components/finance/finance.css';
 
 /*
@@ -37,39 +38,33 @@ export default function AdminPayouts() {
   return <OrganizerPayouts viewSwitch={viewSwitch} />;
 }
 
-/** Reference, exact amount and an optional screenshot, sent as one multipart request. */
+/** A reason per row (Failed / Hold). Paying goes through PayConfirmModal: breakdown, reference, "Yes". */
 function usePayForm() {
   const [forms, setForms] = useState({});
-  const get = (id) => forms[id] || { text: '', amount: '', file: null };
+  const get = (id) => forms[id] || { text: '' };
   const set = (id, patch) => setForms((f) => ({ ...f, [id]: { ...get(id), ...patch } }));
   const clear = (id) => setForms((f) => ({ ...f, [id]: undefined }));
   const body = (id, action) => {
-    const v = get(id);
     const fd = new FormData();
     fd.append('action', action);
-    if (action === 'PAID') {
-      fd.append('reference', v.text.trim());
-      fd.append('amount', v.amount);
-      if (v.file) fd.append('proof', v.file);
-    } else if (['FAILED', 'HOLD'].includes(action)) fd.append('reason', v.text.trim());
+    if (['FAILED', 'HOLD'].includes(action)) fd.append('reason', get(id).text.trim());
     return fd;
   };
   return { get, set, clear, body };
 }
 
-function PayFields({ id, form, expected, payable }) {
-  const v = form.get(id);
-  return (
-    <>
-      <input className="tl-dash-input" placeholder={payable ? 'Transfer reference, or reason' : 'Reason'} value={v.text} onChange={(e) => form.set(id, { text: e.target.value })} aria-label="Reference or reason" />
-      {payable && (
-        <>
-          <input className="tl-dash-input" inputMode="decimal" placeholder={`Amount sent (PKR ${Number(expected).toLocaleString()})`} value={v.amount} onChange={(e) => form.set(id, { amount: e.target.value })} aria-label="Amount sent" />
-          <label className="tl-pay-file">Transfer screenshot (optional) <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => form.set(id, { file: e.target.files?.[0] || null })} /></label>
-        </>
-      )}
-    </>
-  );
+/** The confirmed transfer: the amount TicketLedger worked out, the reference and the optional screenshot. */
+function paidBody({ reference, amount, file }) {
+  const fd = new FormData();
+  fd.append('action', 'PAID');
+  fd.append('reference', reference);
+  fd.append('amount', String(amount));
+  if (file) fd.append('proof', file);
+  return fd;
+}
+
+function ReasonField({ id, form }) {
+  return <input className="tl-dash-input" placeholder="Reason (to hold or mark failed)" value={form.get(id).text} onChange={(e) => form.set(id, { text: e.target.value })} aria-label="Reason" />;
 }
 
 function OrganizerPayouts({ viewSwitch }) {
@@ -78,7 +73,14 @@ function OrganizerPayouts({ viewSwitch }) {
   const [notice, setNotice] = useState(null);
   const [open, setOpen] = useState(null);
   const [running, setRunning] = useState(false);
+  const [paying, setPaying] = useState(null);
   const form = usePayForm();
+  const confirmPaid = async (v) => {
+    const r = await api.post(`/companies/admin/payouts/${paying.id}/decide`, paidBody(v), { headers: { 'Content-Type': 'multipart/form-data' } });
+    setNotice({ tone: 'good', text: r.data.message });
+    setPaying(null);
+    load();
+  };
   // The hourly payout job, now: new payouts for ended events, due ones to "Ready to pay", reserves released
   const runNow = async () => {
     setRunning(true);
@@ -133,9 +135,9 @@ function OrganizerPayouts({ viewSwitch }) {
                       <td>
                         {p.status !== 'PAID' && p.status !== 'CANCELLED' && (
                           <div className="tl-pay-form">
-                            {p.status !== 'ON_HOLD' && <PayFields id={p.id} form={form} expected={p.toSend} payable={payable} />}
+                            {payable && <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" onClick={() => setPaying(p)}><Check className="w-3.5 h-3.5 inline" /> Pay {pkr(p.toSend)}</button>}
+                            {p.status !== 'ON_HOLD' && <ReasonField id={p.id} form={form} />}
                             <div className="flex flex-wrap gap-2">
-                              {payable && <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" onClick={() => act(p, 'PAID')}><Check className="w-3.5 h-3.5 inline" /> Mark paid</button>}
                               {p.status === 'PROCESSING' && <button type="button" className="tl-st-btn tl-st-btn--sm" onClick={() => act(p, 'FAILED')}><X className="w-3.5 h-3.5 inline" /> Failed</button>}
                               {p.status === 'FAILED' && <button type="button" className="tl-st-btn tl-st-btn--sm" onClick={() => act(p, 'RETRY')}><RotateCcw className="w-3.5 h-3.5 inline" /> Try again</button>}
                               {payable && <button type="button" className="tl-st-btn tl-st-btn--sm" onClick={() => act(p, 'HOLD')}><PauseCircle className="w-3.5 h-3.5 inline" /> Hold</button>}
@@ -153,6 +155,7 @@ function OrganizerPayouts({ viewSwitch }) {
         )}
       </DashCard>
       {open && <PayoutDetailsModal payoutId={open} admin onClose={() => setOpen(null)} />}
+      {paying && <PayConfirmModal kind="payout" row={paying} onCancel={() => setPaying(null)} onConfirm={confirmPaid} />}
     </div>
   );
 }
@@ -162,7 +165,14 @@ function Reserves({ viewSwitch }) {
   const [data, setData] = useState(null);
   const [notice, setNotice] = useState(null);
   const [open, setOpen] = useState(null);
+  const [paying, setPaying] = useState(null);
   const form = usePayForm();
+  const confirmPaid = async (v) => {
+    const r = await api.post(`/companies/admin/reserves/${paying.id}/decide`, paidBody(v), { headers: { 'Content-Type': 'multipart/form-data' } });
+    setNotice({ tone: 'good', text: r.data.message });
+    setPaying(null);
+    load();
+  };
   const load = useCallback(() => api.get('/companies/admin/reserves', { params: { status: status || undefined } }).then((r) => setData(r.data.data)).catch((e) => setNotice({ tone: 'bad', text: errText(e) })), [status]);
   useEffect(() => { load(); }, [load]);
   const act = async (r, action) => {
@@ -203,13 +213,13 @@ function Reserves({ viewSwitch }) {
                     <td>{pkr(r.amount)}</td>
                     <td className="text-xs">{r.deducted ? `−${pkr(r.deducted)}` : '—'}{r.carriedOver ? <div className="text-rose-700">{pkr(r.carriedOver)} beyond it{r.carriedToPayoutId ? ' (taken from a later payout)' : ' (waiting for a later payout)'}</div> : null}</td>
                     <td><strong>{pkr(r.status === 'PAID' ? (r.paidAmount ?? r.left) : r.left)}</strong></td>
-                    <td><Status value={TONE[r.status]} label={r.status.replace('_', ' ').toLowerCase()} />{r.reference && <div className="text-xs">Ref {r.reference}</div>}{r.holdReason && <div className="text-xs text-rose-700">{r.holdReason}</div>}</td>
+                    <td><Status value={TONE[r.status]} label={r.amount === 0 ? 'none held' : r.status.replace('_', ' ').toLowerCase()} />{r.amount === 0 && <div className="text-xs text-slate-500">Paid in full (calculated before reserves)</div>}{r.reference && <div className="text-xs">Ref {r.reference}</div>}{r.holdReason && <div className="text-xs text-rose-700">{r.holdReason}</div>}</td>
                     <td>
                       {['DUE', 'HELD', 'ON_HOLD'].includes(r.status) && (
                         <div className="tl-pay-form">
-                          {r.status !== 'ON_HOLD' && <PayFields id={r.id} form={form} expected={r.left} payable={r.status === 'DUE'} />}
+                          {r.status === 'DUE' && <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" onClick={() => setPaying(r)}><Check className="w-3.5 h-3.5 inline" /> Pay {pkr(r.left)}</button>}
+                          {r.status !== 'ON_HOLD' && <ReasonField id={r.id} form={form} />}
                           <div className="flex flex-wrap gap-2">
-                            {r.status === 'DUE' && <button type="button" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" onClick={() => act(r, 'PAID')}><Check className="w-3.5 h-3.5 inline" /> Mark paid</button>}
                             {['DUE', 'HELD'].includes(r.status) && <button type="button" className="tl-st-btn tl-st-btn--sm" onClick={() => act(r, 'HOLD')}><PauseCircle className="w-3.5 h-3.5 inline" /> Hold</button>}
                             {r.status === 'ON_HOLD' && <button type="button" className="tl-st-btn tl-st-btn--sm" onClick={() => act(r, 'RELEASE')}><PlayCircle className="w-3.5 h-3.5 inline" /> Release</button>}
                           </div>
@@ -224,6 +234,7 @@ function Reserves({ viewSwitch }) {
         )}
       </DashCard>
       {open && <PayoutDetailsModal payoutId={open} admin onClose={() => setOpen(null)} />}
+      {paying && <PayConfirmModal kind="reserve" row={paying} onCancel={() => setPaying(null)} onConfirm={confirmPaid} />}
     </div>
   );
 }
