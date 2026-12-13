@@ -9,8 +9,9 @@ import {
 } from '../controllers/companyController.js';
 import { authenticateJWT, requireRole, loadOrgContext } from '../middlewares/auth.js';
 import { pendingFinanceReviews, reviewFinance } from '../services/orgProfileService.js';
-import { adminPayouts, adminReserves, decide as decidePayout, decideReserve, payoutDetails, payoutReceipt, reserveTotals } from '../services/payoutService.js';
+import { adminPayouts, adminReserves, runPayouts, decide as decidePayout, decideReserve, payoutDetails, payoutReceipt, reserveTotals } from '../services/payoutService.js';
 import { sendTestDeposit } from '../services/payoutVerification.js';
+import { getSetting } from '../services/systemConfig.js';
 import { storeDocument, discardUploads } from '../utils/storage.js';
 import { adminSellerPayouts, decideSellerPayout, revealSellerAccount } from '../services/sellerPayoutService.js';
 import { AccessError } from '../services/orgAccess.js';
@@ -76,7 +77,7 @@ router.patch('/admin/:id/status', requireAdmin('admin.approvals'), updateCompany
 const adminFail = (res, e, fallback) => (e instanceof AccessError ? res.status(e.status).json({ success: false, message: e.message }) : (console.error(fallback, e), res.status(500).json({ success: false, message: fallback })));
 router.get('/admin/finance/pending', requireAdmin('admin.finance'), async (req, res) => {
   try {
-    res.json({ success: true, data: { reviews: await pendingFinanceReviews() } });
+    res.json({ success: true, data: { reviews: await pendingFinanceReviews(), testDeposit: Boolean(await getSetting('payoutTestDeposit')) } });
   } catch (e) {
     adminFail(res, e, 'Could not load payout reviews.');
   }
@@ -138,6 +139,16 @@ router.post('/admin/payouts/:id/decide', requireAdmin('admin.finance'), proofUpl
     res.json({ success: true, message: { PAID: 'Marked paid. The organizer was told.', FAILED: 'Marked failed. The organizer was told.', HOLD: 'Payout put on hold.', RELEASE: 'Hold released.', RETRY: 'Ready to pay again.' }[d.action] || 'Saved.', data: { payout } });
   } catch (e) {
     adminFail(res, e, 'Could not update the payout.');
+  }
+});
+// Run the payout job now (instead of waiting for the hourly run): new payouts for ended events, due ones ready
+// to pay, reserves released. Same rules as the hourly job.
+router.post('/admin/payouts/run', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const r = await runPayouts(new Date());
+    res.json({ success: true, message: `Done: ${r.created} new payout${r.created === 1 ? '' : 's'}, ${r.due} ready to pay, ${r.reservesDue} reserve${r.reservesDue === 1 ? '' : 's'} released.`, data: r });
+  } catch (e) {
+    adminFail(res, e, 'Could not run the payout job.');
   }
 });
 router.get('/admin/payouts/:id/details', requireAdmin('admin.finance'), async (req, res) => {

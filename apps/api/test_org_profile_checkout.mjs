@@ -11,6 +11,22 @@ import prisma from './src/config/prisma.js';
 import { runAutoRecovery } from './src/services/recoveryService.js';
 import { getLastSentEmail } from './src/services/emailService.js';
 import { runPayouts, runReserves, computeEvent } from './src/services/payoutService.js';
+import { invalidateConfig } from './src/services/systemConfig.js';
+
+// Admin settings for this run (restored afterwards): the test-deposit flow is tested with deposits switched on
+const savedSettings = {};
+async function useSetting(key, value) {
+  if (!(key in savedSettings)) savedSettings[key] = await prisma.systemSetting.findUnique({ where: { key } });
+  await prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
+  invalidateConfig();
+}
+async function restoreSettings() {
+  for (const [key, row] of Object.entries(savedSettings)) {
+    if (row) await prisma.systemSetting.update({ where: { key }, data: { value: row.value } });
+    else await prisma.systemSetting.deleteMany({ where: { key } });
+  }
+  invalidateConfig();
+}
 
 const PASSWORD = 'Password@123';
 
@@ -109,6 +125,7 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
   const adminToken = await login('admin@ticketledger.pk');
 
   t.after(async () => {
+    await restoreSettings();
     const orders = await prisma.order.findMany({ where: { userId: { in: userIds } }, select: { id: true } });
     await prisma.ticketGift.deleteMany({ where: { senderId: { in: userIds } } });
     await prisma.checkoutGroup.deleteMany({ where: { userId: { in: userIds } } });
@@ -210,7 +227,10 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     assert.ok(await prisma.auditLog.findFirst({ where: { companyId: company.id, action: 'ORG_FINANCE_REVEALED' } }));
     assert.equal((await call('GET', '/org/finance', staffToken)).status, 403, 'staff have no finance.view');
 
-    // No direct "verify": only a test deposit the organization types back
+    // Test deposits ON: no direct "verify", only a deposit the organization types back
+    await useSetting('payoutTestDeposit', true);
+    await useSetting('payoutChangeHoldHours', 72);
+    await useSetting('payoutDelayDays', 3);
     assert.equal((await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' })).status, 409, 'verify by click is refused');
     assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: 5, code: 'ABCDEF' })).status, 409, 'no deposit sent yet');
     const noLetter = await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken);
@@ -661,6 +681,21 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     await runReserves(new Date(), { companyId: company.id });
     r = await prisma.payoutReserve.findUnique({ where: { id: r.id } });
     assert.ok(Number(r.carriedOver) > 0, 'what the reserve could not cover is carried');
+  });
+
+  await t.test('test deposits off: the admin verifies, only with a bank letter; Run payouts now', async () => {
+    await useSetting('payoutTestDeposit', false);
+    await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, iban: pkIban('MEZN', '0000001234567892') });
+    assert.equal((await call('GET', '/companies/admin/finance/pending', adminToken)).body.data.testDeposit, false);
+    assert.equal((await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).status, 409, 'no test deposits when off');
+    assert.equal((await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' })).status, 409, 'bank letter first');
+    await uploadLetter();
+    const ok = await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' });
+    assert.equal(ok.status, 200, ok.body?.message);
+    assert.equal(ok.body.data.finance.status, 'VERIFIED');
+    const run = await call('POST', '/companies/admin/payouts/run', adminToken);
+    assert.equal(run.status, 200, run.body?.message);
+    assert.equal((await call('POST', '/companies/admin/payouts/run', ownerToken)).status, 403);
   });
 
   await t.test('one payout account: the owner\'s resale money uses the organization\'s payout details', async () => {

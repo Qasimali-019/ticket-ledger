@@ -6,7 +6,8 @@ import { orgAudit } from './orgService.js';
 import { notifyAdmins } from './notificationService.js';
 import { recordAdminAction } from './adminActions.js';
 import { decryptSecret, encryptSecret, last4, masked } from './financeCrypto.js';
-import { nameCheck, bankLetterFor } from './payoutVerification.js';
+import { nameCheck, bankLetterFor, assertBankLetter } from './payoutVerification.js';
+import { getSetting } from './systemConfig.js';
 
 /*
  * Organization profile, document library, payout & tax details and branches. Every function takes the actor's
@@ -322,9 +323,12 @@ export async function updateFinance(req, ctx, input) {
 
 /** Super Admin: verify or reject an organization's payout details. */
 export async function reviewFinance(req, companyId, { status, note }) {
-  // Verified only by the organization confirming a test deposit (payoutVerification.js), never by a click
-  if (status === 'VERIFIED') throw new AccessError(409, 'Send a test deposit instead: the details are verified when the organization confirms it.');
-  if (!['REJECTED'].includes(status)) throw new AccessError(400, 'Choose REJECTED.');
+  if (!['VERIFIED', 'REJECTED'].includes(status)) throw new AccessError(400, 'Choose VERIFIED or REJECTED.');
+  if (status === 'VERIFIED') {
+    // With test deposits on, only the organization confirming one verifies (payoutVerification.js)
+    if (await getSetting('payoutTestDeposit')) throw new AccessError(409, 'Test deposits are on: send one instead; the details are verified when the organization confirms it.');
+    await assertBankLetter(companyId);
+  }
   if (status === 'REJECTED' && !note) throw new AccessError(400, 'Say why the payout details were rejected.');
   const f = await prisma.companyFinancialProfile.findUnique({ where: { companyId }, include: { company: { select: { companyName: true } } } });
   if (!f) throw new AccessError(404, 'This organization has no payout details yet.');

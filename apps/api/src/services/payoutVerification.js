@@ -6,6 +6,7 @@ import { notifyAdmins } from './notificationService.js';
 import { decryptSecret, masked } from './financeCrypto.js';
 import { recordAdminAction } from './adminActions.js';
 import { orgAudit } from './orgService.js';
+import { getSetting } from './systemConfig.js';
 
 /*
  * Proving that payout details are real and belong to the organization. TicketLedger has no bank API, so:
@@ -74,6 +75,7 @@ const hashOf = (amount, code) => bcrypt.hash(`${Number(amount)}|${String(code).t
 export async function sendTestDeposit(req, companyId) {
   const f = await prisma.companyFinancialProfile.findUnique({ where: { companyId }, include: { company: { select: { companyName: true } } } });
   if (!f) throw new AccessError(404, 'This organization has no payout details yet.');
+  if (!(await getSetting('payoutTestDeposit'))) throw new AccessError(409, 'Test deposits are off (Admin → Settings). Check the bank letter and press Verify.');
   if (f.status !== 'PENDING') throw new AccessError(409, f.status === 'VERIFIED' ? 'These payout details are already verified.' : 'The organization has to save its payout details again first.');
   await assertBankLetter(companyId, f);
   const amount = crypto.randomInt(2, 50);

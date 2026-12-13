@@ -283,8 +283,8 @@ const METHOD_LABELS = { BANK_TRANSFER: 'Bank transfer', JAZZCASH: 'JazzCash wall
 const SCHEDULE_LABELS = { AFTER_EVENT: 'After each event', WEEKLY: 'Weekly', MONTHLY: 'Monthly' };
 const STATUS_TEXT = {
   UNVERIFIED: 'Not set up yet. Add your payout details to receive event revenue.',
-  PENDING: 'Waiting for TicketLedger to check these details and send a small test deposit. Payouts are held until you confirm it.',
-  VERIFIED: 'Verified with a test deposit. Payouts go to this account.',
+  PENDING: 'Waiting for TicketLedger to check these details and your bank letter. Payouts are held until they are verified.',
+  VERIFIED: 'Verified by TicketLedger. Payouts go to this account.',
   REJECTED: 'TicketLedger could not verify these details. Correct them and save again.',
 };
 
@@ -351,7 +351,7 @@ function Verification({ finance, scope, editable, flash, onDone }) {
           <span className="text-xs">{finance.deposit.attemptsLeft} {finance.deposit.attemptsLeft === 1 ? 'try' : 'tries'} left. After that the details are rejected.</span>
         </form>
       ) : finance.status === 'PENDING' && (
-        <p className="text-xs">{letter ? 'Next: TicketLedger checks the account title and your bank letter, then sends the test deposit. You\'ll get a notification.' : 'Next: upload the bank letter above. TicketLedger then checks it and sends the test deposit.'}</p>
+        <p className="text-xs">{letter ? 'Next: TicketLedger checks the account title against your bank letter. You\'ll get a notification.' : 'Next: upload the bank letter above. TicketLedger checks it before verifying.'}</p>
       )}
     </div>
   );
@@ -439,7 +439,7 @@ function Finance({ scope, has, flash }) {
         <Verification finance={finance} scope={scope} editable={editable} flash={flash} onDone={load} />
       </DashCard>
       <div className="lg:col-span-2">
-        <DashCard title="Payout & tax details" sub={editable ? 'Changing where payouts go sends the details back to TicketLedger for a new test deposit, tells the owners, and makes payouts wait 72 hours.' : 'Only owners, admins and finance managers can change these.'}>
+        <DashCard title="Payout & tax details" sub={editable ? 'Changing where payouts go sends the details back to TicketLedger for checking (upload a bank letter for the new account), tells the owners, and makes payouts wait a while.' : 'Only owners, admins and finance managers can change these.'}>
           <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
             <fieldset disabled={!editable || saving} className="contents">
               <Field label="Payout method">

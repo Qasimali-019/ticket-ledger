@@ -13,6 +13,9 @@ export const SETTINGS = {
   payoutReservePercent: { label: 'Payout reserve (% of each event payout held back)', type: 'number', min: 0, max: 30, default: 5, confirm: true },
   payoutReserveDays: { label: 'Payout reserve: released this many days after the event', type: 'number', min: 0, max: 180, default: 30, confirm: true },
   payoutChangeHoldHours: { label: 'Payouts wait this many hours after payout details change', type: 'number', min: 0, max: 336, default: 72, confirm: true },
+  payoutDelayDays: { label: 'Payouts "after each event": paid this many days after the event ends', type: 'number', min: 0, max: 30, default: 3, confirm: true },
+  // Off: an admin verifies payout details after checking the bank letter. On: the organization must also confirm a small test deposit.
+  payoutTestDeposit: { label: 'Verify payout accounts with a test deposit (off: the admin verifies after checking the bank letter)', type: 'boolean', default: false, confirm: true },
   supportFirstResponseHours: { label: 'Support: escalate if no answer within (hours)', type: 'number', min: 1, max: 168, default: 24 },
   supportReplyHours: { label: 'Support: escalate if a customer reply waits (hours)', type: 'number', min: 1, max: 336, default: 48 },
   recoveryCooldownDays: { label: 'Abandoned-checkout reminders: at most one per customer and event every (days)', type: 'number', min: 1, max: 60, default: 7 },

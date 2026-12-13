@@ -77,7 +77,21 @@ function OrganizerPayouts({ viewSwitch }) {
   const [rows, setRows] = useState(null);
   const [notice, setNotice] = useState(null);
   const [open, setOpen] = useState(null);
+  const [running, setRunning] = useState(false);
   const form = usePayForm();
+  // The hourly payout job, now: new payouts for ended events, due ones to "Ready to pay", reserves released
+  const runNow = async () => {
+    setRunning(true);
+    try {
+      const r = await api.post('/companies/admin/payouts/run');
+      setNotice({ tone: 'good', text: r.data.message });
+      load();
+    } catch (e) {
+      setNotice({ tone: 'bad', text: errText(e) });
+    } finally {
+      setRunning(false);
+    }
+  };
   const load = useCallback(() => api.get('/companies/admin/payouts', { params: { status: status || undefined } }).then((r) => setRows(r.data.data.payouts)).catch((e) => setNotice({ tone: 'bad', text: errText(e) })), [status]);
   useEffect(() => { load(); }, [load]);
   const act = async (p, action) => {
@@ -101,7 +115,7 @@ function OrganizerPayouts({ viewSwitch }) {
       <Segmented label="Status" options={[{ value: 'PROCESSING', label: 'Ready to pay', icon: Wallet }, { value: 'SCHEDULED', label: 'Scheduled' }, { value: 'ON_HOLD', label: 'On hold' }, { value: 'FAILED', label: 'Failed' }, { value: 'PAID', label: 'Paid' }, { value: '', label: 'All' }]} value={status} onChange={setStatus} />
       <PayoutReviews />
       {notice && <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Notice>}
-      <DashCard title="Payouts" icon={Wallet} aside={<button type="button" className="tl-st-icon-btn" onClick={load} aria-label="Refresh"><RefreshCw className="w-4 h-4" /></button>}>
+      <DashCard title="Payouts" icon={Wallet} aside={<span className="flex gap-2 items-center"><button type="button" className="tl-st-btn tl-st-btn--sm" onClick={runNow} disabled={running} title="Runs the hourly payout job now"><PlayCircle className="w-3.5 h-3.5 inline" /> {running ? 'Running…' : 'Run payouts now'}</button><button type="button" className="tl-st-icon-btn" onClick={load} aria-label="Refresh"><RefreshCw className="w-4 h-4" /></button></span>}>
         {!rows ? <DashState icon={RefreshCw} title="Loading…" /> : !rows.length ? <DashState icon={Wallet} title="Nothing here" /> : (
           <div className="tl-dash-table-wrap">
             <table className="tl-dash-table">

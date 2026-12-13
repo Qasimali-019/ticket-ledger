@@ -42,7 +42,7 @@ const NOT_VERIFIED = 'Payout details are not verified yet.';
 export const eventEnd = (e) => e.endsAt || (e.startsAt ? new Date(e.startsAt.getTime() + 3 * 3600000) : new Date(new Date(e.date).getTime() + DAY));
 
 /** When a payout for an event that ended at `end` is due, by schedule. */
-export function dueDate(end, schedule = 'AFTER_EVENT') {
+export function dueDate(end, schedule = 'AFTER_EVENT', delayDays = 3) {
   const d = new Date(end);
   if (schedule === 'WEEKLY') {
     const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
@@ -50,7 +50,7 @@ export function dueDate(end, schedule = 'AFTER_EVENT') {
     return next;
   }
   if (schedule === 'MONTHLY') return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-  return new Date(d.getTime() + 3 * DAY);
+  return new Date(d.getTime() + delayDays * DAY);
 }
 
 /** The organization's next payout day on or after `date` (a released reserve is paid with the other payouts). */
@@ -60,8 +60,8 @@ export function payDay(date, schedule = 'AFTER_EVENT') {
 
 /** The reserve rules in force: percent of each event's net, days after the event, hours to wait after a change. */
 export async function reservePolicy() {
-  const [percent, days, changeHoldHours] = await Promise.all([getSetting('payoutReservePercent'), getSetting('payoutReserveDays'), getSetting('payoutChangeHoldHours')]);
-  return { percent: Number(percent), days: Number(days), changeHoldHours: Number(changeHoldHours) };
+  const [percent, days, changeHoldHours, delayDays] = await Promise.all([getSetting('payoutReservePercent'), getSetting('payoutReserveDays'), getSetting('payoutChangeHoldHours'), getSetting('payoutDelayDays')]);
+  return { percent: Number(percent), days: Number(days), changeHoldHours: Number(changeHoldHours), delayDays: Number(delayDays) };
 }
 
 /** Until when payouts wait after the payout details changed (null when they don't). */
@@ -157,13 +157,13 @@ export async function runPayouts(now = new Date(), { companyId } = {}) {
           holdReason: verified ? null : NOT_VERIFIED,
           payoutMethod: fin?.payoutMethod || null,
           destination: destinationOf(fin),
-          scheduledFor: dueDate(eventEnd(e), fin?.payoutSchedule),
+          scheduledFor: dueDate(eventEnd(e), fin?.payoutSchedule, policy.delayDays),
         },
       });
       created++;
       const sendNow = money(sums.netAmount - reserveAmount);
       const held = reserveAmount ? ` PKR ${reserveAmount.toLocaleString()} (${policy.percent}%) is held for later refunds and paid after ${policy.days} days.` : '';
-      await tellOwners(e.companyId, { title: `Payout for ${e.name}`, message: verified ? `PKR ${sendNow.toLocaleString()} is scheduled for ${dueDate(eventEnd(e), fin?.payoutSchedule).toDateString()}.${held}` : `PKR ${sendNow.toLocaleString()} is on hold until TicketLedger verifies your payout details (Organization → Payout details).${held}` });
+      await tellOwners(e.companyId, { title: `Payout for ${e.name}`, message: verified ? `PKR ${sendNow.toLocaleString()} is scheduled for ${dueDate(eventEnd(e), fin?.payoutSchedule, policy.delayDays).toDateString()}.${held}` : `PKR ${sendNow.toLocaleString()} is on hold until TicketLedger verifies your payout details (Organization → Payout details).${held}` });
     } catch (err) {
       if (err.code !== 'P2002') throw err; // created by a parallel run
     }
@@ -298,7 +298,7 @@ export async function orgPayouts(ctx) {
   const fin = await prisma.companyFinancialProfile.findUnique({ where: { companyId: ctx.companyId }, select: { payoutSchedule: true, status: true, destinationChangedAt: true } });
   const policy = await reservePolicy();
   const upcoming = [];
-  for (const e of upcomingEvents) upcoming.push({ event: { id: e.id, name: e.name, date: e.date }, estimate: await computeEvent(e.id), expectedOn: dueDate(eventEnd(e), fin?.payoutSchedule) });
+  for (const e of upcomingEvents) upcoming.push({ event: { id: e.id, name: e.name, date: e.date }, estimate: await computeEvent(e.id), expectedOn: dueDate(eventEnd(e), fin?.payoutSchedule, policy.delayDays) });
   const payouts = await withNames(rows);
   const reserves = await reservesWithNames(await prisma.payoutReserve.findMany({ where: { companyId: ctx.companyId }, orderBy: { payableOn: 'asc' }, take: 200 }));
   const openReserves = reserves.filter((r) => ['HELD', 'DUE', 'ON_HOLD'].includes(r.status));
