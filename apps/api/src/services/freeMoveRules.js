@@ -8,7 +8,7 @@ import { freeMoveCutoffHours, freeMovesPerTicket } from '../config/strictEntry.j
  *   - a ticket can be moved free `freeMovesPerTicket()` times (default once), counted from its transfer history;
  *   - free moves close `freeMoveCutoffHours()` before the start (default 24 h): no deal at the gate;
  *   - a ticket bought on resale is never moved free again (resale -> gift -> resale would launder the price cap).
- * Resale (contract cap 110%) stays open until the start. A box-office claim (the cash buyer taking the ticket from the
+ * Resale (contract cap 110%) stays open until the event ends. A box-office claim (the cash buyer taking the ticket from the
  * organization's custody account) is the buyer receiving what they paid for: it is neither limited nor counted.
  */
 
