@@ -17,7 +17,7 @@ import { paymentStartupProblems } from './services/payments/config.js';
 import prisma from './config/prisma.js';
 import { runLifecycleJobs } from './services/eventLifecycleService.js';
 import { escalateOverdue } from './services/supportService.js';
-import { runAutoRecovery } from './services/recoveryService.js';
+import { runAutoRecovery, runIntentReminders } from './services/recoveryService.js';
 import { reconcilePayments } from './services/paymentRecoveryService.js';
 import { processNftSyncTasks } from './services/nftSyncService.js';
 import { reconcileTransfers } from './services/transferService.js';
@@ -155,6 +155,12 @@ async function startServer() {
   ]);
   setTimeout(recovery, 90 * 1000).unref();
   setInterval(recovery, 15 * 60 * 1000).unref();
+
+  // Every 2 minutes: automatic purchase-intent emails (always on). Score 75+ or a left checkout, then 10 minutes
+  // without activity, not bought, event on sale; one per customer and event a week (services/recoveryService.js)
+  const intentReminders = () => runIntentReminders().then((r) => r.sent && console.log('[Intent reminders]', JSON.stringify(r))).catch((e) => console.error('[Intent reminders] failed:', e.message));
+  setTimeout(intentReminders, 75 * 1000).unref();
+  setInterval(intentReminders, 2 * 60 * 1000).unref();
 
   // Every 5 minutes: captured payments are never abandoned. Lapsed checkouts with a real provider payment are
   // checked with the provider (paid -> confirmed), and failed ones that were paid anyway are refunded and flagged

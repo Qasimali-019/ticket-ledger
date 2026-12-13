@@ -3,7 +3,9 @@ import { AccessError } from './orgAccess.js';
 import { orgAudit } from './orgService.js';
 import { createRecoveryCode, MAX_PERCENT } from './discountService.js';
 import { dispatchNotification, NOTIFICATION_TYPES } from './notificationService.js';
-import { offerText } from './intentAnalyticsService.js';
+import { offerText, intentRuleScore, reminderRefusal } from './intentAnalyticsService.js';
+import { Prisma } from '@prisma/client';
+import { CHECKOUT_STARTS, NEW_VIEW, SEAT_CHOICES } from './behaviourCounts.js';
 import { unresolvedPaidOrders } from './paymentRecoveryService.js';
 
 /*
@@ -108,4 +110,103 @@ export async function runAutoRecovery(now = new Date()) {
     }
   }
   return { sent };
+}
+
+/*
+ * Automatic purchase-intent emails: always on, nobody has to send them. Every couple of minutes (server.js) a
+ * signed-in customer gets one email about an event when
+ *   - their intent score (the same rule as the Purchase intent page) is INTENT_THRESHOLD or more, or they left a
+ *     checkout without paying,
+ *   - they have done nothing on that event for INTENT_IDLE_MINUTES (they walked away),
+ *   - they have not bought it, have no checkout still open for it, and no payment of theirs is unresolved,
+ *   - the event is on sale (published, not hidden, sales open, not started),
+ *   - they were not reminded about that event in the last COOLDOWN_DAYS (this job, the organizer's own automatic
+ *     reminders or a manual one: the same RecoveryReminder record), and are not the organizer.
+ * Only activity of the last INTENT_LOOKBACK_HOURS is looked at, so old visits never trigger an email.
+ * The organizer's personal discount (Abandoned checkouts settings) is added when they set one.
+ */
+export const INTENT_THRESHOLD = 75;
+export const INTENT_IDLE_MINUTES = 10;
+export const INTENT_LOOKBACK_HOURS = 24;
+
+/** People who qualify right now. Read-only; runIntentReminders sends to them. */
+export async function findIntentReminderCandidates(now = new Date()) {
+  const since = new Date(now.getTime() - INTENT_LOOKBACK_HOURS * 3600000);
+  const idleSince = new Date(now.getTime() - INTENT_IDLE_MINUTES * 60000);
+  // BehaviorEvent times are UTC in a column without a zone: compare in UTC, whatever the session's TimeZone is
+  const rows = await prisma.$queryRaw`
+    WITH pairs AS (
+      SELECT DISTINCT "userId", "eventId" FROM "BehaviorEvent"
+      WHERE "userId" IS NOT NULL AND "eventId" IS NOT NULL AND "createdAt" > (${since}::timestamptz AT TIME ZONE 'UTC')
+    ), b AS (
+      SELECT b.*, ${NEW_VIEW} AS "newView" FROM "BehaviorEvent" b
+      JOIN pairs p ON p."userId" = b."userId" AND p."eventId" = b."eventId"
+    )
+    SELECT b."userId", b."eventId",
+      COUNT(*) FILTER (WHERE b."newView")::int AS views,
+      ${SEAT_CHOICES}::int AS "seatSelections",
+      ${CHECKOUT_STARTS}::int AS "checkoutStarts",
+      COALESCE((array_agg(b."action" ORDER BY b."createdAt" DESC, b."id" DESC) FILTER (WHERE b."action" IN ('seat_selected', 'seat_locked', 'seat_hold_released')))[1] = 'seat_hold_released', false) AS "letGoSeats",
+      MAX(b."createdAt") AS "lastActive"
+    FROM b
+    GROUP BY b."userId", b."eventId"
+    HAVING MAX(b."createdAt") <= (${idleSince}::timestamptz AT TIME ZONE 'UTC')`;
+
+  const events = new Map();
+  const out = [];
+  for (const r of rows) {
+    const { score } = intentRuleScore({ views: r.views, seatChosen: r.seatSelections > 0, checkoutStarted: r.checkoutStarts > 0, letGoSeats: r.letGoSeats });
+    const leftCheckout = r.checkoutStarts > 0;
+    if (score < INTENT_THRESHOLD && !leftCheckout) continue;
+
+    if (!events.has(r.eventId)) events.set(r.eventId, await prisma.event.findUnique({ where: { id: r.eventId }, include: { company: { select: { id: true, userId: true, status: true, recoveryEnabled: true, recoveryDiscountPercent: true, recoveryValidHours: true } } } }));
+    const event = events.get(r.eventId);
+    if (!event?.company || event.company.status !== 'APPROVED' || reminderRefusal(event, now)) continue;
+    if (event.company.userId === r.userId) continue;
+
+    const [user, orders, reminded] = await Promise.all([
+      prisma.user.findUnique({ where: { id: r.userId }, select: { id: true, name: true, status: true } }),
+      prisma.order.findMany({ where: { userId: r.userId, eventId: r.eventId }, select: { id: true, status: true, userId: true, eventId: true, createdAt: true, updatedAt: true, paymentMethod: true, paymentRef: true, checkoutGroupId: true }, orderBy: { updatedAt: 'desc' } }),
+      recentlyReminded(r.userId, r.eventId, now),
+    ]);
+    if (!user || user.status !== 'ACTIVE' || reminded) continue;
+    if (orders.some((o) => ['PENDING', 'SUCCESSFUL', 'PARTIALLY_REFUNDED'].includes(o.status))) continue;
+    const failed = orders.filter((o) => o.status === 'FAILED');
+    if (failed.length && (await unresolvedPaidOrders(failed)).size) continue; // never chase money that may be captured
+    out.push({ userId: r.userId, eventId: r.eventId, score, leftCheckout, lastActive: r.lastActive, user, event, orderId: failed[0]?.id || null });
+  }
+  return out;
+}
+
+/** One pass of the automatic intent emails. Returns how many were sent. */
+export async function runIntentReminders(now = new Date()) {
+  const candidates = await findIntentReminderCandidates(now);
+  let sent = 0;
+  for (const c of candidates) {
+    const { event, user } = c;
+    try {
+      const co = event.company;
+      const dc = co.recoveryEnabled && co.recoveryDiscountPercent > 0
+        ? await createRecoveryCode({ companyId: co.id, eventId: event.id, userId: user.id, percent: co.recoveryDiscountPercent, validHours: co.recoveryValidHours })
+        : null;
+      const first = (user.name || '').split(/\s+/)[0] || 'there';
+      await dispatchNotification({
+        userId: user.id,
+        type: c.leftCheckout ? NOTIFICATION_TYPES.ABANDONED_CHECKOUT_REMINDER : NOTIFICATION_TYPES.EVENT_REMINDER,
+        title: c.leftCheckout ? `Your seats for ${event.name} are waiting!` : `Still thinking about ${event.name}?`,
+        message: c.leftCheckout
+          ? `Hi ${first}, you didn't finish booking ${event.name} in ${event.city}. Seats are selling, so pick yours again soon.${offerText(dc)}`
+          : `Hi ${first}, you were looking at seats for ${event.name} in ${event.city}. They're still available, but they're selling, so book yours before they go.${offerText(dc)}`,
+        data: { eventId: event.id, discountCode: dc?.code || null, intentScore: c.score },
+        link: `/events/${event.id}${dc ? `?code=${encodeURIComponent(dc.code)}` : ''}`,
+        sendPush: false,
+      });
+      await prisma.recoveryReminder.create({ data: { companyId: co.id, eventId: event.id, userId: user.id, orderId: c.orderId, discountCodeId: dc?.id || null, source: 'AUTO' } });
+      await prisma.auditLog.create({ data: { companyId: co.id, action: 'AUTO_INTENT_REMINDER', targetType: 'User', targetId: user.id, details: { eventId: event.id, intentScore: c.score, leftCheckout: c.leftCheckout, orderId: c.orderId, discountCode: dc?.code || null } } });
+      sent++;
+    } catch (e) {
+      console.warn(`[Intent reminders] email to ${user.id} about ${event.id} failed:`, e.message);
+    }
+  }
+  return { sent, eligible: candidates.length };
 }
