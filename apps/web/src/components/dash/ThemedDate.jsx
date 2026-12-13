@@ -102,13 +102,16 @@ function Calendar({ input, value, min, max, onPick }) {
           const plan = bookings?.length ? dayPlan(key, bookings) : null;
           const booked = plan?.here.length ? bookedText(plan) : null;
           const tell = booked ? () => setHint({ day: d, text: booked }) : () => setHint(null);
-          const off = (minDay && key < minDay) || (maxDay && key > maxDay) || (blockBooked && Boolean(booked));
+          const outOfRange = Boolean((minDay && key < minDay) || (maxDay && key > maxDay));
+          const blocked = !outOfRange && blockBooked && Boolean(booked); // stays hoverable so the hint names the booking
+          const off = outOfRange || blocked;
           const cls = [
             'tl-tdp-day',
             d.getMonth() !== view.getMonth() && 'is-out',
             key === today && 'is-today',
             booked && 'is-taken',
             plan?.state === 'full' && 'is-full',
+            blocked && 'is-blocked',
             selected && key === isoDay(selected) && 'is-selected',
           ].filter(Boolean).join(' ');
           return (
@@ -116,7 +119,8 @@ function Calendar({ input, value, min, max, onPick }) {
               key={key}
               type="button"
               className={cls}
-              disabled={Boolean(off)}
+              disabled={outOfRange}
+              aria-disabled={blocked || undefined}
               title={booked ? `Already booked: ${booked}` : undefined}
               aria-pressed={Boolean(selected && key === isoDay(selected))}
               aria-label={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (booked ? `, already booked at this venue: ${booked}` : '')}
@@ -129,8 +133,11 @@ function Calendar({ input, value, min, max, onPick }) {
           );
         })}
       </div>
+      {!bookings && blockBooked && (
+        <p className="tl-tdp-venue is-idle"><i aria-hidden="true" /><span>Enter the venue and city to see which dates are already booked.</span></p>
+      )}
       {bookings && (
-        <p className="tl-tdp-venue">
+        <p className={`tl-tdp-venue${blockBooked ? ' is-block' : ''}`}>
           <i aria-hidden="true" />
           {hint
             ? <span><b>{hint.day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}:</b> {hint.text}</span>
@@ -270,7 +277,7 @@ export default function ThemedDateLayer() {
 
   const wide = type === 'datetime-local';
   const width = type === 'time' ? 240 : wide ? 520 : 300;
-  const height = type === 'time' ? 300 : input.dataset.venue ? 430 : 380;
+  const height = type === 'time' ? 300 : input.dataset.venue || input.dataset.venueBlockBooked ? 430 : 380;
   const below = window.innerHeight - rect.bottom;
   const up = below < height + 16 && rect.top > below;
   const style = {

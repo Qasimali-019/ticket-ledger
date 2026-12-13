@@ -62,7 +62,11 @@
 .tl-tdp-venue b { color: #fff; }
 .tl-tdp-day.is-selected { background: linear-gradient(180deg, #2ee07a, #16a34a); color: #04210f !important; font-weight: 800 !important; box-shadow: 0 0 14px rgba(34, 224, 107, 0.45); }
 .tl-tdp-day:disabled { opacity: 0.25; cursor: not-allowed; }
-.tl-tdp-day.is-taken:disabled { opacity: 0.38; cursor: not-allowed; text-decoration: line-through; }
+.tl-tdp-day.is-blocked:not(.is-selected) { background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5 !important; text-decoration: line-through; text-decoration-color: rgba(252, 165, 165, 0.85); cursor: not-allowed; }
+.tl-tdp-day.is-blocked:not(.is-selected):hover { background: rgba(239, 68, 68, 0.3); }
+.tl-tdp-day.is-blocked.is-out { opacity: 0.6; }
+.tl-tdp-venue.is-block i { background: rgba(239, 68, 68, 0.45); border: 1px solid rgba(248, 113, 113, 0.7); }
+.tl-tdp-venue.is-idle i { background: transparent; border: 1px dashed rgba(248, 113, 113, 0.6); }
 
 .tl-tdp-time { display: flex; gap: 6px; flex: 0 0 auto; }
 .tl-tdp-col { display: grid; align-content: start; gap: 3px; width: 54px; max-height: 280px; overflow-y: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: rgba(34, 224, 107, 0.4) transparent; }
