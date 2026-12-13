@@ -288,7 +288,8 @@ export async function updateFinance(req, ctx, input) {
     || PAYOUT_DESTINATION_FIELDS.some((k) => data[k] !== undefined && String(data[k] ?? '') !== String(current[k] ?? ''));
   // A new destination is checked again (a new test deposit); a change to an existing one also makes payouts wait
   // payoutChangeHoldHours, so money can't be redirected and sent straight away from a taken-over account
-  if (destinationChanged) Object.assign(data, { status: 'PENDING', reviewNote: null, reviewedById: null, reviewedAt: null, depositCodeHash: null, depositSentAt: null, depositSentById: null, depositAttempts: 0, ...(current ? { destinationChangedAt: new Date() } : {}) });
+  // Saving after a rejection (e.g. 3 wrong test-deposit tries) sends the same details back for a fresh check too
+  if (destinationChanged || current?.status === 'REJECTED') Object.assign(data, { status: 'PENDING', reviewNote: null, reviewedById: null, reviewedAt: null, depositCodeHash: null, depositSentAt: null, depositSentById: null, depositAttempts: 0, ...(current && destinationChanged ? { destinationChangedAt: new Date() } : {}) });
   data.updatedById = req.user.id;
 
   // What changed, for the activity history (account numbers only as their last 4 digits)

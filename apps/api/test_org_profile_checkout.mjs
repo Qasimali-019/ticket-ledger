@@ -249,6 +249,11 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     const locked = await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep2.amount, code: 'ZZZZZZ' });
     assert.equal(locked.status, 400);
     assert.equal((await prisma.companyFinancialProfile.findUnique({ where: { companyId: company.id } })).status, 'REJECTED');
+    // Saving the same details again after a rejection asks for a fresh check (no new 72-hour wait)
+    const before = (await prisma.companyFinancialProfile.findUnique({ where: { companyId: company.id } })).destinationChangedAt;
+    const again = await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, salesTaxNumber: 'STRN-2' });
+    assert.equal(again.body.data.finance.status, 'PENDING');
+    assert.equal((await prisma.companyFinancialProfile.findUnique({ where: { companyId: company.id } })).destinationChangedAt.getTime(), before.getTime());
     // Saving again puts them back for a check
     await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, iban: pkIban('HABB', '0000001234567891') });
     const pending = await call('GET', '/companies/admin/finance/pending', adminToken);
