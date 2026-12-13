@@ -38,7 +38,8 @@ function getSaleState(event) {
   const tiers = event.tiers || [];
   const available = tiers.reduce((n, t) => n + Math.max(0, Number(t.availableQuantity) || 0), 0);
   if (event.status === 'CANCELLED') return { key: 'cancelled', label: 'Cancelled', note: 'This event has been cancelled. Tickets are no longer on sale.' };
-  if (event.status === 'COMPLETED' || eventDayEnd(event.date) < Date.now()) return { key: 'ended', label: 'Event ended', note: 'This event has already taken place.' };
+  // On sale until the event ends (its end time, else the end of its day), like the API
+  if (event.status === 'COMPLETED' || (event.endsAt ? new Date(event.endsAt).getTime() : eventDayEnd(event.date)) < Date.now()) return { key: 'ended', label: 'Event ended', note: 'This event has already taken place.' };
   if (event.status === 'PAUSED' && event.postponedAt) return { key: 'paused', label: 'Postponed', note: 'This event is postponed. Tickets go back on sale once the new date is announced.' };
   if (event.status === 'PAUSED') return { key: 'paused', label: 'Sales paused', note: 'The organizer has paused ticket sales. Check back later.' };
   // Organizer / admin preview of an event that isn't approved yet (the API hides these from everyone else)

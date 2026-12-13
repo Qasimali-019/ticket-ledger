@@ -210,7 +210,7 @@ test('flags off: the insight and monitor endpoints answer disabled', async () =>
 // ---------------------------------------------------------------------------------------------
 const bookable = await prisma.event.findFirst({
   where: { status: 'PUBLISHED', isHidden: false, cancelledAt: null, terms: null, OR: [{ salesOpenAt: null }, { salesOpenAt: { lte: new Date() } }], AND: [{ OR: [{ salesCloseAt: null }, { salesCloseAt: { gt: new Date() } }] },
-    // not started yet (assertOnSale closes sales at the start): the copy's older events have passed by now
+    // well before its start, so it is still on sale while the test runs (sales close when the event ends)
     { OR: [{ startsAt: { gt: new Date(Date.now() + 2 * 3600_000) } }, { startsAt: null, date: { gt: new Date(Date.now() + 2 * 86400_000) } }] }] },
   select: { id: true },
 });

@@ -119,7 +119,7 @@ export async function runAutoRecovery(now = new Date()) {
  *     checkout without paying,
  *   - they have done nothing on that event for INTENT_IDLE_MINUTES (they walked away),
  *   - they have not bought it, have no checkout still open for it, and no payment of theirs is unresolved,
- *   - the event is on sale (published, not hidden, sales open, not started),
+ *   - the event is on sale (published, not hidden, sales open, not ended),
  *   - they were not reminded about that event in the last COOLDOWN_DAYS (this job, the organizer's own automatic
  *     reminders or a manual one: the same RecoveryReminder record), and are not the organizer.
  * Only activity of the last INTENT_LOOKBACK_HOURS is looked at, so old visits never trigger an email.

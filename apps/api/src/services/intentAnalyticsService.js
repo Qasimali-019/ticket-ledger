@@ -11,7 +11,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 
 /**
  * Reminders ask people to buy, so they go out only while the event is on sale: published, not hidden, inside its
- * sales window and not started or ended (assertOnSale). Null when allowed, else the reason.
+ * sales window and not ended (assertOnSale). Null when allowed, else the reason.
  */
 export function reminderRefusal(event, now = new Date()) {
   if (event.status !== 'PUBLISHED' || event.isHidden) {

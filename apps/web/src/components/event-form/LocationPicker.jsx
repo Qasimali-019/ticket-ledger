@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Crosshair, ExternalLink, Link2, Loader2, MapPin, Search, X } from 'lucide-react';
+import { Crosshair, ExternalLink, Loader2, MapPin, Search, X } from 'lucide-react';
 import { CITY_COORDS } from '../home/EventMap';
 import { googleMapsUrl } from '../../utils/maps';
 
@@ -34,7 +34,7 @@ const pinIcon = L.divIcon({
 
 /**
  * Exact venue location for an event, picked without leaving the form: search by name, click or drag the
- * pin on the map, or paste a Google Maps link. A "Google Maps view" tab shows the chosen point in an
+ * pin on the map. A "Google Maps view" tab shows the chosen point in an
  * embedded Google map, and the pin icon opens it in Google Maps.
  * `value`: { latitude, longitude, locationAddress } (nulls when not set).
  */
@@ -51,7 +51,6 @@ export default function LocationPicker({ value, onChange, venue, city }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState(null);
   const [searching, setSearching] = useState(false);
-  const [link, setLink] = useState('');
   const [message, setMessage] = useState('');
 
   const has = value?.latitude != null && value?.longitude != null;
@@ -178,17 +177,6 @@ export default function LocationPicker({ value, onChange, venue, city }) {
     mapRef.current?.setView([lat, lng], 18);
   };
 
-  const useLink = () => {
-    const p = parseMapsLink(link);
-    if (!p) {
-      setMessage('That link has no coordinates. In Google Maps, press and hold (or right-click) the spot and copy the numbers, or use Share → Copy link from the place’s page.');
-      return;
-    }
-    pick(p.latitude, p.longitude);
-    setLink('');
-    mapRef.current?.setView([p.latitude, p.longitude], 18);
-  };
-
   return (
     <div className="tl-lp">
       <div className="tl-lp-head">
@@ -250,25 +238,6 @@ export default function LocationPicker({ value, onChange, venue, city }) {
           referrerPolicy="no-referrer-when-downgrade"
         />
       )}
-
-      <div className="tl-lp-link">
-        <label className="tl-lp-field">
-          <Link2 className="w-4 h-4" aria-hidden="true" />
-          <span className="sr-only">Paste a Google Maps link</span>
-          <input
-            type="text"
-            value={link}
-            onChange={(e) => setLink(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                useLink();
-              }
-            }}
-            placeholder="Or paste a Google Maps link / coordinates (e.g. 31.5135, 74.3332)" />
-        </label>
-        <button type="button" className="tl-wz-btn" onClick={useLink} disabled={!link.trim()}>Use link</button>
-      </div>
 
       {message && <p className="tl-lp-msg" role="status">{message}</p>}
 
