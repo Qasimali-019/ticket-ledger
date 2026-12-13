@@ -7,7 +7,8 @@
  *   end    Event.endsAt, else start + 3 hours (the same fallback the venue schedule uses)
  *
  *   Gate entry      from GATES_OPEN_BEFORE_MIN before the start until the end (exits are always recorded)
- *   Transfer, gift, resale listing, resale purchase   only before the start
+ *   Transfer, gift, resale listing, resale purchase   until the end, for tickets not yet scanned in (a used
+ *                   ticket is SCANNED, and only ACTIVE tickets can move)
  *   A ticket of an ended (or COMPLETED / CANCELLED) event is expired: it cannot be scanned, moved or sold
  */
 import { occupiedInterval, formatPktDate, formatPktTime } from './eventScheduleService.js';
@@ -41,14 +42,14 @@ export function entryRefusal(event, at = new Date()) {
 
 /**
  * Moving or selling a ticket (transfer, gift, resale listing, resale purchase): null when allowed, else a
- * customer-facing reason. Allowed only before the event starts and while it is not cancelled or completed.
+ * customer-facing reason. Allowed until the event ends (someone who can't make it can pass the ticket on while
+ * it is on), while it is not cancelled or completed. The callers also require an unused (ACTIVE) ticket.
  */
 export function moveRefusal(event, action = 'transferred', now = new Date()) {
   if (!event) return null;
   if (event.status === 'CANCELLED') return `${event.name || 'This event'} was cancelled, so its tickets can’t be ${action}.`;
   const t = eventTiming(event, now);
   if (t.ended) return `${event.name || 'This event'} has ended, so its tickets can’t be ${action}.`;
-  if (t.started) return `${event.name || 'This event'} has already started, so its tickets can’t be ${action}.`;
   return null;
 }
 

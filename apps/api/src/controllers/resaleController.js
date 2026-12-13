@@ -268,13 +268,21 @@ export const getMarketListings = async (req, res) => {
   try {
     const { eventId, city, maxPrice, search } = req.query;
 
-    // Only listings for events that have not started: a past event's tickets are never on the market
+    // Only listings for events that have not ended (end time, else 3 hours after the start, else the day after the
+    // date: eventTiming's fallbacks): a past event's tickets are never on the market
     const now = new Date();
     const whereClause = {
       status: 'ACTIVE',
       ticket: {
         status: 'ACTIVE',
-        event: { status: 'PUBLISHED', OR: [{ startsAt: { gt: now } }, { startsAt: null, date: { gte: new Date(now.getTime() - 86_400_000) } }] },
+        event: {
+          status: 'PUBLISHED',
+          OR: [
+            { endsAt: { gt: now } },
+            { endsAt: null, startsAt: { gt: new Date(now.getTime() - 3 * 3_600_000) } },
+            { endsAt: null, startsAt: null, date: { gte: new Date(now.getTime() - 86_400_000) } },
+          ],
+        },
       },
     };
 

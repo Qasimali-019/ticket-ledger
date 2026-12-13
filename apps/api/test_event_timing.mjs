@@ -32,9 +32,9 @@ test('no end time stored: the event lasts 3 hours from its date and time', () =>
   assert.equal(entryRefusal(legacy, at('2026-11-23T10:00:00Z')).code, 'EVENT_ENDED');
 });
 
-test('transfer / resale: only before the start; never for ended or cancelled events', () => {
+test('transfer / gift / resale: until the end (also while the event is on); never for ended or cancelled events', () => {
   assert.equal(moveRefusal(ev, 'transferred', at('2027-01-10T13:59:00Z')), null);
-  assert.match(moveRefusal(ev, 'transferred', at('2027-01-10T14:01:00Z')), /already started/);
+  assert.equal(moveRefusal(ev, 'transferred', at('2027-01-10T14:01:00Z')), null, 'started but not ended: still allowed');
   assert.match(moveRefusal(ev, 'resold', at('2027-01-12T00:00:00Z')), /has ended/);
   assert.match(moveRefusal({ ...ev, status: 'CANCELLED' }, 'resold', at('2027-01-01T00:00:00Z')), /cancelled/);
 });

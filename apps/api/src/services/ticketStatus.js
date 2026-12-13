@@ -146,7 +146,7 @@ export const refundView = (ticket) => (ticket.refund ? {
 /** All of it, for API responses: { payment, entry, nft, stage, actions }. `order` needs `status`. */
 export const ticketStates = (ticket, order = ticket.order, event = ticket.event || order?.event) => {
   const entry = entryState(ticket, order, event);
-  // What the holder may still do with it: only a valid ticket of an event that has not started can be moved
+  // What the holder may still do with it: only a valid (unused) ticket of an event that has not ended can be moved
   const moveBlock = entry.status !== 'VALID' ? entry.label : event && (event.startsAt || event.date) ? moveRefusal(event, 'transferred') : null;
   return {
     payment: paymentState(order),

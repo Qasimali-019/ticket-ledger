@@ -81,13 +81,12 @@ export const joinEventWaitlist = async (req, res) => {
     if (!event) {
       return res.status(404).json({ success: false, message: 'Event not found' });
     }
-    // The waitlist is for resale tickets, which are sold only before the start of a public, running event
+    // The waitlist is for resale tickets, which are sold until the end of a public, running event
     const timing = eventTiming(event);
     const refusal = !['PUBLISHED', 'PAUSED'].includes(event.status) || event.isHidden
       ? `${event.name} is not open for a waitlist.`
       : timing.ended ? `${event.name} has ended, so its waitlist is closed.`
-        : timing.started ? `${event.name} has already started, so no more resale tickets will be listed.`
-          : null;
+        : null;
     if (refusal) return res.status(409).json({ success: false, code: 'WAITLIST_CLOSED', message: refusal });
 
     const waitlistEntry = await prisma.waitlist.upsert({
