@@ -140,5 +140,15 @@ jobs:
             echo "::warning::Not deployed: repository secret DOKPLOY_DEPLOY_WEBHOOK is not set. Images are built (tag ${TAG})."
             exit 0
           fi
-          curl -fsS -m 60 -X POST -H "Content-Type: application/json" -d '{}' "$HOOK" -o /dev/null -w "Dokploy answered HTTP %{http_code}\n"
-          echo "Deploy requested for ${TAG}. Watch the deployment in Dokploy -> TicketLedger -> ticketledger -> Deployments."
+          # Dokploy can be slow to answer when the server is busy: up to 3 tries, 2 minutes each, 20 s apart.
+          # A second request while a deploy is running only queues another deploy of the same images (harmless).
+          for try in 1 2 3; do
+            if curl -fsS -m 120 -X POST -H "Content-Type: application/json" -d '{}' "$HOOK" -o /dev/null -w "Dokploy answered HTTP %{http_code}\n"; then
+              echo "Deploy requested for ${TAG} (try ${try}). Watch the deployment in Dokploy -> TicketLedger -> ticketledger -> Deployments."
+              exit 0
+            fi
+            echo "::warning::Dokploy did not answer (try ${try} of 3)."
+            [ "$try" -lt 3 ] && sleep 20
+          done
+          echo "::error::Dokploy did not answer after 3 tries. The images are built and pushed (tag ${TAG}): press Deploy in Dokploy -> TicketLedger -> ticketledger."
+          exit 1
