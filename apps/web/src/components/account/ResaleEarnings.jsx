@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Banknote, CheckCircle2, Landmark, Pencil, Repeat, Smartphone } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import api from '../../utils/api';
 
 /**
@@ -109,6 +110,8 @@ export default function ResaleEarnings() {
   const { payouts, totals, account, feePercent, delayDays } = data;
   // Shown once the customer has sold something or set up payouts; otherwise one line about how resale pay works
   const active = payouts.length > 0 || account;
+  // An organizer who owns an organization has one payout account: the organization's (changed there, not here)
+  const viaOrg = account?.source === 'ORGANIZATION';
   const onSaved = (a, message) => {
     setData({ ...data, account: a, payouts: payouts.map((p) => (p.status === 'ON_HOLD' && p.holdReason?.startsWith('Add your payout details') ? { ...p, status: 'SCHEDULED', holdReason: null, destination: a.destination } : ['SCHEDULED', 'PROCESSING', 'FAILED'].includes(p.status) ? { ...p, destination: a.destination } : p)) });
     setEditing(false);
@@ -135,7 +138,17 @@ export default function ResaleEarnings() {
       {saved && <p className="tl-re-saved" role="status"><CheckCircle2 className="w-4 h-4" aria-hidden="true" /> {saved}</p>}
 
       {!account && totals.onHold > 0 && <p className="tl-pr-alert" role="alert">Add your payout details so we can send you {rs(totals.onHold)}.</p>}
-      {editing || (!account && active) ? (
+      {viaOrg ? (
+        <div className="tl-re-account">
+          <Landmark className="w-5 h-5" aria-hidden="true" />
+          <span>
+            <small>Payouts go to your organization&apos;s account</small>
+            <b>{account.destination || 'No payout details yet'}</b>
+            <small>{account.accountTitle ? `${account.accountTitle} · ` : ''}{account.companyName}{account.usable ? '' : account.status === 'PENDING' ? ' · waiting for TicketLedger to check' : ' · add them to receive money'}</small>
+          </span>
+          <Link className="tl-re-link" to="/organizer/organization?tab=finance"><Pencil className="w-3.5 h-3.5" aria-hidden="true" /> {account.destination ? 'Change' : 'Add'}</Link>
+        </div>
+      ) : editing || (!account && active) ? (
         <AccountForm account={account} onSaved={onSaved} onCancel={account || !active ? () => setEditing(false) : null} />
       ) : account ? (
         <div className="tl-re-account">

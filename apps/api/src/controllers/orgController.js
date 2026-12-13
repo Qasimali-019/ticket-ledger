@@ -6,6 +6,7 @@ import * as discounts from '../services/discountService.js';
 import * as recovery from '../services/recoveryService.js';
 import * as checkout from '../services/checkoutSettingsService.js';
 import * as payouts from '../services/payoutService.js';
+import * as verification from '../services/payoutVerification.js';
 import * as tools from '../services/eventToolsService.js';
 
 const role = z.enum(ROLES);
@@ -267,6 +268,24 @@ export const updateEventCheckoutRules = handle('Could not save the event rules.'
 });
 
 export const listPayouts = handle('Could not load payouts.', async (req, res) => res.json({ success: true, data: await payouts.orgPayouts(req.org) }));
+// Earnings (profile): every money movement, one payout's full details, and its PDF receipt
+export const earnings = handle('Could not load earnings.', async (req, res) => res.json({ success: true, data: await payouts.orgEarnings(req.org) }));
+export const payoutDetails = handle('Could not load the payout.', async (req, res) => res.json({ success: true, data: await payouts.payoutDetails(req.params.id, { companyId: req.org.companyId }) }));
+export const payoutReceipt = handle('Could not make the receipt.', async (req, res) => {
+  const pdf = await payouts.payoutReceipt(req.params.id, { companyId: req.org.companyId });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="payout-${req.params.id.slice(0, 8)}.pdf"`);
+  res.send(pdf);
+});
+// Payout details: confirm the test deposit, upload a bank letter (kept in the document library)
+export const confirmDeposit = handle('Could not check the deposit.', async (req, res) => {
+  await verification.confirmTestDeposit(req, req.org, { amount: req.body?.amount, code: req.body?.code });
+  res.json({ success: true, message: 'Payout details verified. Payouts can now be sent to this account.', data: { finance: await profile.getFinance(req, req.org) } });
+});
+export const uploadBankLetter = handle('Could not upload the bank letter.', async (req, res) => {
+  const docs = await profile.uploadDocuments(req, req.org, req.file ? [req.file] : [], { type: 'BANK_LETTER', title: `Bank letter (${new Date().toLocaleDateString('en-PK')})` });
+  res.status(201).json({ success: true, message: 'Bank letter uploaded. TicketLedger checks it before sending the test deposit.', data: { document: docs[0] } });
+});
 
 export { effectivePermissions };
 

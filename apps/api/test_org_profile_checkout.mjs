@@ -10,7 +10,7 @@ import app from './src/app.js';
 import prisma from './src/config/prisma.js';
 import { runAutoRecovery } from './src/services/recoveryService.js';
 import { getLastSentEmail } from './src/services/emailService.js';
-import { runPayouts, computeEvent } from './src/services/payoutService.js';
+import { runPayouts, runReserves, computeEvent } from './src/services/payoutService.js';
 
 const PASSWORD = 'Password@123';
 
@@ -121,6 +121,7 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     await prisma.notification.deleteMany({ where: { type: 'ADMIN_FINANCE_REVIEW_REQUEST', title: { contains: run } } });
     await prisma.behaviorEvent.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.recoveryReminder.deleteMany({ where: { companyId: company.id } });
+    await prisma.payoutReserve.deleteMany({ where: { companyId: company.id } });
     await prisma.payout.deleteMany({ where: { companyId: company.id } });
     await prisma.event.deleteMany({ where: { companyId: company.id } });
     await prisma.organizationMember.deleteMany({ where: { companyId: company.id } });
@@ -202,13 +203,39 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     assert.ok(await prisma.auditLog.findFirst({ where: { companyId: company.id, action: 'ORG_FINANCE_REVEALED' } }));
     assert.equal((await call('GET', '/org/finance', staffToken)).status, 403, 'staff have no finance.view');
 
+    // No direct "verify": only a test deposit the organization types back
+    assert.equal((await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' })).status, 409, 'verify by click is refused');
+    assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: 5, code: 'ABCDEF' })).status, 409, 'no deposit sent yet');
+    const dep = await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken);
+    assert.equal(dep.status, 200, dep.body?.message);
+    const { amount, code } = dep.body.data.deposit;
+    assert.ok(amount >= 2 && amount <= 49 && /^[A-Z2-9]{6}$/.test(code));
+    assert.equal(dep.body.data.deposit.iban, iban, 'the admin sees the full account to send to');
+    const review = (await call('GET', '/companies/admin/finance/pending', adminToken)).body.data.reviews.find((r) => r.company.id === company.id);
+    assert.equal(review.nameCheck, 'COMPANY', 'the account title matches the company');
+    assert.ok(review.depositSentAt);
+    const wrong = await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: amount + 1, code });
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.body.message, /2 tries left/);
+    assert.equal((await call('GET', '/org/finance', ownerToken)).body.data.finance.deposit.attemptsLeft, 2);
+    const right = await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount, code: code.toLowerCase() });
+    assert.equal(right.status, 200, right.body?.message);
+    assert.equal(right.body.data.finance.status, 'VERIFIED');
     // Only the tax details change: stays as it was (no new review)
-    await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' });
     const tax = await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, salesTaxNumber: 'STRN-1' });
     assert.equal(tax.body.data.finance.status, 'VERIFIED');
     // A new destination goes back to review
     const moved = await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, iban: pkIban('HABB', '0000001234567890') });
     assert.equal(moved.body.data.finance.status, 'PENDING');
+    assert.ok(moved.body.data.finance.destinationChangedAt, 'a change starts the payout wait');
+    // Three wrong tries reject the details
+    const dep2 = (await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).body.data.deposit;
+    for (let i = 0; i < 2; i += 1) assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep2.amount, code: 'ZZZZZZ' })).status, 400);
+    const locked = await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep2.amount, code: 'ZZZZZZ' });
+    assert.equal(locked.status, 400);
+    assert.equal((await prisma.companyFinancialProfile.findUnique({ where: { companyId: company.id } })).status, 'REJECTED');
+    // Saving again puts them back for a check
+    await call('PUT', '/org/finance', ownerToken, { password: PASSWORD, iban: pkIban('HABB', '0000001234567891') });
     const pending = await call('GET', '/companies/admin/finance/pending', adminToken);
     assert.ok(pending.body.data.reviews.some((r) => r.company.id === company.id));
     assert.equal((await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'REJECTED' })).status, 400, 'rejection needs a note');
@@ -530,24 +557,90 @@ test('Organization profile, finance, branches, discounts and checkout retries', 
     assert.equal(Number(p.netAmount), sums.netAmount);
     assert.equal(sums.netAmount, Math.round((sums.grossSales + sums.serviceFees + sums.taxCollected - sums.refunds - sums.platformFee) * 100) / 100);
 
-    await call('POST', `/companies/admin/${company.id}/finance/review`, adminToken, { status: 'VERIFIED' });
+    assert.equal(Number(p.reserveAmount), Math.round(sums.netAmount * 5) / 100, '5% reserve of the event net');
+
+    const dep = (await call('POST', `/companies/admin/${company.id}/finance/test-deposit`, adminToken)).body.data.deposit;
+    assert.equal((await call('POST', '/org/finance/confirm-deposit', ownerToken, { amount: dep.amount, code: dep.code })).status, 200);
     await runPayouts(new Date(), { companyId: company.id });
     p = await prisma.payout.findUnique({ where: { eventId: event.id } });
     assert.equal(p.status, 'SCHEDULED');
     await prisma.payout.update({ where: { id: p.id }, data: { scheduledFor: new Date(Date.now() - 1000) } });
+    // The payout details changed less than 72 hours ago: the payout waits
+    await prisma.companyFinancialProfile.update({ where: { companyId: company.id }, data: { destinationChangedAt: new Date(Date.now() - 3600000) } });
+    await runPayouts(new Date(), { companyId: company.id });
+    assert.equal((await prisma.payout.findUnique({ where: { eventId: event.id } })).status, 'SCHEDULED', 'held after a change');
+    assert.ok((await call('GET', '/org/payouts', ownerToken)).body.data.changeHoldUntil);
+    await prisma.companyFinancialProfile.update({ where: { companyId: company.id }, data: { destinationChangedAt: new Date(Date.now() - 4 * 86400000) } });
     await runPayouts(new Date(), { companyId: company.id });
     p = await prisma.payout.findUnique({ where: { eventId: event.id } });
     assert.equal(p.status, 'PROCESSING');
     assert.match(p.destination, /•••• \d{4}/);
+    const toSend = Math.round((Number(p.netAmount) - Number(p.reserveAmount) + Number(p.adjustment)) * 100) / 100;
 
     const mine = await call('GET', '/org/payouts', ownerToken);
     assert.equal(mine.status, 200, mine.body?.message);
     assert.ok(mine.body.data.payouts.some((x) => x.id === p.id));
     assert.equal((await call('GET', '/org/payouts', staffToken)).status, 403);
     assert.equal((await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID' })).status, 400, 'reference needed');
-    const paid = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899' });
+    assert.equal((await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899' })).status, 400, 'amount needed');
+    const off = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899', amount: toSend + 10 });
+    assert.equal(off.status, 400, 'the amount must be exact');
+    const paid = await call('POST', `/companies/admin/payouts/${p.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-778899', amount: toSend });
     assert.equal(paid.status, 200, paid.body?.message);
     assert.equal(paid.body.data.payout.status, 'PAID');
+    assert.equal(paid.body.data.payout.paidAmount, toSend);
     assert.ok(await prisma.notification.findFirst({ where: { userId: owner.id, type: 'ORG_PAYOUT', title: { startsWith: 'Payout sent' } } }));
+
+    // The reserve: held, refunds after the payout taken from it, then released and paid
+    let r = await prisma.payoutReserve.findUnique({ where: { payoutId: p.id } });
+    assert.equal(r.status, 'HELD');
+    assert.equal(Number(r.amount), Number(p.reserveAmount));
+    assert.ok(r.payableOn > new Date(Date.now() + 20 * 86400000), 'released about 30 days after the event');
+    // A refund of PKR 10 after the payout (the event's net drops by 10)
+    await prisma.payoutReserve.update({ where: { id: r.id }, data: { netAtPayout: Number(r.netAtPayout) + 10 } });
+    await runReserves(new Date(), { companyId: company.id });
+    r = await prisma.payoutReserve.findUnique({ where: { id: r.id } });
+    assert.equal(Number(r.deducted), Math.min(10, Number(r.amount)));
+    const left = Math.round((Number(r.amount) - Number(r.deducted)) * 100) / 100;
+
+    const earn = await call('GET', '/org/earnings', ownerToken);
+    assert.equal(earn.status, 200, earn.body?.message);
+    assert.ok(earn.body.data.entries.some((e) => e.kind === 'PAYOUT_SENT' && e.payoutId === p.id && e.amount === toSend));
+    assert.ok(earn.body.data.entries.some((e) => e.kind === 'RESERVE_HELD'));
+    assert.equal(earn.body.data.totals.held, left);
+    assert.equal((await call('GET', '/org/earnings', staffToken)).status, 403);
+    const det = await call('GET', `/org/earnings/payouts/${p.id}`, ownerToken);
+    assert.equal(det.status, 200, det.body?.message);
+    assert.equal(det.body.data.transfer.reference, 'IBFT-778899');
+    assert.equal(det.body.data.lines.at(-1).amount, toSend);
+    assert.ok(det.body.data.timeline.some((x) => x.label === 'Paid by TicketLedger finance'));
+    const pdf = await fetch(`${api}/org/earnings/payouts/${p.id}/receipt`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    assert.equal((await pdf.arrayBuffer()).byteLength > 1000, true);
+
+    // Release day: due, then paid with the exact amount left
+    await prisma.payoutReserve.update({ where: { id: r.id }, data: { payableOn: new Date(Date.now() - 1000) } });
+    await runReserves(new Date(), { companyId: company.id });
+    r = await prisma.payoutReserve.findUnique({ where: { id: r.id } });
+    assert.equal(r.status, left > 0 ? 'DUE' : 'USED_UP');
+    if (left > 0) {
+      const rp = await call('POST', `/companies/admin/reserves/${r.id}/decide`, adminToken, { action: 'PAID', reference: 'IBFT-R1', amount: left });
+      assert.equal(rp.status, 200, rp.body?.message);
+      assert.equal(rp.body.data.reserve.status, 'PAID');
+    }
+
+    // Refunds beyond the reserve are taken from the next payout
+    await prisma.payoutReserve.update({ where: { id: r.id }, data: { netAtPayout: Number(r.netAtPayout) + Number(r.amount) + 25 } });
+    await runReserves(new Date(), { companyId: company.id });
+    r = await prisma.payoutReserve.findUnique({ where: { id: r.id } });
+    assert.ok(Number(r.carriedOver) > 0, 'what the reserve could not cover is carried');
+  });
+
+  await t.test('one payout account: the owner\'s resale money uses the organization\'s payout details', async () => {
+    const mine = await call('GET', '/resale/earnings', ownerToken);
+    assert.equal(mine.status, 200, mine.body?.message);
+    assert.equal(mine.body.data.account.source, 'ORGANIZATION');
+    const own = await call('PUT', '/resale/payout-account', ownerToken, { password: PASSWORD, payoutMethod: 'JAZZCASH', accountTitle: 'Someone Else', walletNumber: '03001234567' });
+    assert.equal(own.status, 409, 'organizers change it on the Organization page');
   });
 });

@@ -9,6 +9,10 @@ export const SETTINGS = {
   platformFeePercent: { label: 'Platform fee (% of ticket sales)', type: 'number', min: 0, max: 30, default: 5, confirm: true },
   // Applies to tickets listed after a change (each listing keeps the fee shown to its seller)
   resaleFeePercent: { label: 'Resale fee (% of the resale price, kept from the seller)', type: 'number', min: 0, max: 30, default: 5, confirm: true },
+  // Organizer payouts (services/payoutService.js): part of each event's payout kept for refunds that come later
+  payoutReservePercent: { label: 'Payout reserve (% of each event payout held back)', type: 'number', min: 0, max: 30, default: 5, confirm: true },
+  payoutReserveDays: { label: 'Payout reserve: released this many days after the event', type: 'number', min: 0, max: 180, default: 30, confirm: true },
+  payoutChangeHoldHours: { label: 'Payouts wait this many hours after payout details change', type: 'number', min: 0, max: 336, default: 72, confirm: true },
   supportFirstResponseHours: { label: 'Support: escalate if no answer within (hours)', type: 'number', min: 1, max: 168, default: 24 },
   supportReplyHours: { label: 'Support: escalate if a customer reply waits (hours)', type: 'number', min: 1, max: 336, default: 48 },
   recoveryCooldownDays: { label: 'Abandoned-checkout reminders: at most one per customer and event every (days)', type: 'number', min: 1, max: 60, default: 7 },

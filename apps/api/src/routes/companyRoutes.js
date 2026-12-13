@@ -9,7 +9,9 @@ import {
 } from '../controllers/companyController.js';
 import { authenticateJWT, requireRole, loadOrgContext } from '../middlewares/auth.js';
 import { pendingFinanceReviews, reviewFinance } from '../services/orgProfileService.js';
-import { adminPayouts, decide as decidePayout } from '../services/payoutService.js';
+import { adminPayouts, adminReserves, decide as decidePayout, decideReserve, payoutDetails, payoutReceipt, reserveTotals } from '../services/payoutService.js';
+import { sendTestDeposit } from '../services/payoutVerification.js';
+import { storeDocument, discardUploads } from '../utils/storage.js';
 import { adminSellerPayouts, decideSellerPayout, revealSellerAccount } from '../services/sellerPayoutService.js';
 import { AccessError } from '../services/orgAccess.js';
 import { requireAdmin } from '../services/adminAccess.js';
@@ -90,6 +92,36 @@ router.post('/admin/:id/finance/review', requireAdmin('admin.finance'), async (r
   }
 });
 
+// Test deposit: the amount and code to send to the account (shown once). The organization confirms them.
+router.post('/admin/:id/finance/test-deposit', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const deposit = await sendTestDeposit(req, req.params.id);
+    res.json({ success: true, message: `Send PKR ${deposit.amount} with the reference ${deposit.code}. The organization confirms it to verify the account.`, data: { deposit } });
+  } catch (e) {
+    adminFail(res, e, 'Could not start the test deposit.');
+  }
+});
+
+// A screenshot of the transfer (optional) when marking a payout or a reserve paid: PDF or image, 10 MB
+const proofMulter = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } }).single('proof');
+const proofUpload = (req, res, next) => proofMulter(req, res, (err) => (err ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The screenshot must be 10 MB or smaller.' : err.message }) : next()));
+// Stores the screenshot (PAID only) and removes it again if the decision is refused
+async function withProof(req, d, fn) {
+  const proofUrl = d.action === 'PAID' && req.file ? await storeDocument(req.file, 'payout_proofs') : null;
+  try {
+    return await fn(proofUrl);
+  } catch (e) {
+    if (proofUrl) await discardUploads([proofUrl]).catch(() => {});
+    throw e;
+  }
+}
+const decisionOf = (req) => ({
+  action: String(req.body?.action || ''),
+  reference: typeof req.body?.reference === 'string' ? req.body.reference.trim().slice(0, 120) : '',
+  reason: typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '',
+  amount: req.body?.amount,
+});
+
 // Payouts to organizations: the queue, and marking a transfer paid / failed / held
 router.get('/admin/payouts', requireAdmin('admin.finance'), async (req, res) => {
   try {
@@ -99,15 +131,49 @@ router.get('/admin/payouts', requireAdmin('admin.finance'), async (req, res) => 
     adminFail(res, e, 'Could not load payouts.');
   }
 });
-router.post('/admin/payouts/:id/decide', requireAdmin('admin.finance'), async (req, res) => {
+router.post('/admin/payouts/:id/decide', requireAdmin('admin.finance'), proofUpload, async (req, res) => {
   try {
-    const action = String(req.body?.action || '');
-    const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim().slice(0, 120) : '';
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
-    const payout = await decidePayout(req.user, req.params.id, { action, reference, reason });
-    res.json({ success: true, message: { PAID: 'Marked paid. The organizer was told.', FAILED: 'Marked failed. The organizer was told.', HOLD: 'Payout put on hold.', RELEASE: 'Hold released.', RETRY: 'Ready to pay again.' }[action] || 'Saved.', data: { payout } });
+    const d = decisionOf(req);
+    const payout = await withProof(req, d, (proofUrl) => decidePayout(req.user, req.params.id, { ...d, proofUrl }));
+    res.json({ success: true, message: { PAID: 'Marked paid. The organizer was told.', FAILED: 'Marked failed. The organizer was told.', HOLD: 'Payout put on hold.', RELEASE: 'Hold released.', RETRY: 'Ready to pay again.' }[d.action] || 'Saved.', data: { payout } });
   } catch (e) {
     adminFail(res, e, 'Could not update the payout.');
+  }
+});
+router.get('/admin/payouts/:id/details', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    res.json({ success: true, data: await payoutDetails(req.params.id) });
+  } catch (e) {
+    adminFail(res, e, 'Could not load the payout.');
+  }
+});
+router.get('/admin/payouts/:id/receipt', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const pdf = await payoutReceipt(req.params.id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="payout-${req.params.id.slice(0, 8)}.pdf"`);
+    res.send(pdf);
+  } catch (e) {
+    adminFail(res, e, 'Could not make the receipt.');
+  }
+});
+
+// Reserves: the part of each payout TicketLedger holds back, released after payoutReserveDays
+router.get('/admin/reserves', requireAdmin('admin.finance'), async (req, res) => {
+  try {
+    const status = ['HELD', 'DUE', 'PAID', 'USED_UP', 'ON_HOLD'].includes(req.query.status) ? req.query.status : undefined;
+    res.json({ success: true, data: { reserves: await adminReserves({ status }), totals: await reserveTotals() } });
+  } catch (e) {
+    adminFail(res, e, 'Could not load reserves.');
+  }
+});
+router.post('/admin/reserves/:id/decide', requireAdmin('admin.finance'), proofUpload, async (req, res) => {
+  try {
+    const d = decisionOf(req);
+    const reserve = await withProof(req, d, (proofUrl) => decideReserve(req.user, req.params.id, { ...d, proofUrl }));
+    res.json({ success: true, message: { PAID: 'Reserve marked paid. The organizer was told.', HOLD: 'Reserve put on hold.', RELEASE: 'Hold released.' }[d.action] || 'Saved.', data: { reserve } });
+  } catch (e) {
+    adminFail(res, e, 'Could not update the reserve.');
   }
 });
 

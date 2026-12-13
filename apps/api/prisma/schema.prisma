@@ -1242,30 +1242,38 @@ enum FinanceVerificationStatus {
 // Where an organization's payouts go and its tax details. Account and wallet numbers are encrypted at rest
 // (services/financeCrypto.js); the API only ever returns their last 4 digits unless an owner reveals them.
 model CompanyFinancialProfile {
-  id              String                    @id @default(uuid())
-  companyId       String                    @unique
-  company         Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  payoutMethod    PayoutMethod              @default(BANK_TRANSFER)
-  payoutSchedule  PayoutSchedule            @default(AFTER_EVENT)
-  accountTitle    String?
-  bankName        String?
-  bankBranchCode  String?
-  ibanEncrypted   String?
-  ibanLast4       String?
-  walletEncrypted String?
-  walletLast4     String?
-  taxNtn          String?
-  salesTaxNumber  String?
-  taxFiler        Boolean                   @default(false) // on FBR's Active Taxpayer List
-  billingEmail    String?
-  billingAddress  String?
-  status          FinanceVerificationStatus @default(UNVERIFIED)
-  reviewNote      String?
-  reviewedById    String?
-  reviewedAt      DateTime?
-  updatedById     String?
-  createdAt       DateTime                  @default(now())
-  updatedAt       DateTime                  @updatedAt
+  id                   String                    @id @default(uuid())
+  companyId            String                    @unique
+  company              Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payoutMethod         PayoutMethod              @default(BANK_TRANSFER)
+  payoutSchedule       PayoutSchedule            @default(AFTER_EVENT)
+  accountTitle         String?
+  bankName             String?
+  bankBranchCode       String?
+  ibanEncrypted        String?
+  ibanLast4            String?
+  walletEncrypted      String?
+  walletLast4          String?
+  taxNtn               String?
+  salesTaxNumber       String?
+  taxFiler             Boolean                   @default(false) // on FBR's Active Taxpayer List
+  billingEmail         String?
+  billingAddress       String?
+  status               FinanceVerificationStatus @default(UNVERIFIED)
+  reviewNote           String?
+  reviewedById         String?
+  reviewedAt           DateTime?
+  updatedById          String?
+  // Test deposit (services/payoutVerification.js): TicketLedger sends a small random amount with a code; the
+  // organization proves the account is theirs by typing both back. Only the hash is kept.
+  depositCodeHash      String?
+  depositSentAt        DateTime?
+  depositSentById      String?
+  depositAttempts      Int                       @default(0)
+  // When the payout destination last changed: payouts wait payoutChangeHoldHours after it
+  destinationChangedAt DateTime?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
 
   @@index([status])
 }
@@ -1710,6 +1718,10 @@ model Payout {
   holdReason    String?
   payoutMethod  String?
   destination   String? // masked account (e.g. "SCB •••• 6702")
+  reserveAmount Decimal      @default(0) @db.Decimal(12, 2) // held back by TicketLedger (PayoutReserve), paid later
+  adjustment    Decimal      @default(0) @db.Decimal(12, 2) // ≤ 0: earlier events' refunds beyond their reserve
+  paidAmount    Decimal?     @db.Decimal(12, 2) // what the finance team actually sent
+  proofUrl      String? // transfer screenshot (private storage key)
   reference     String? // bank / wallet transaction reference
   scheduledFor  DateTime
   paidAt        DateTime?
@@ -1721,6 +1733,43 @@ model Payout {
   @@unique([eventId])
   @@index([companyId, status])
   @@index([status, scheduledFor])
+}
+
+enum ReserveStatus {
+  HELD // waiting for its release date
+  DUE // released: the finance team sends what is left of it
+  PAID
+  USED_UP // refunds after the payout used all of it
+  ON_HOLD // held by an admin, or payout details not verified
+}
+
+// Part of an event's payout that TicketLedger keeps for a while (payoutReservePercent of the net, released
+// payoutReserveDays after the event, on the organization's payout schedule). Refunds after the payout come out of
+// it first; anything beyond it is taken from a later payout (carriedOver).
+model PayoutReserve {
+  id                String        @id @default(uuid())
+  companyId         String
+  eventId           String
+  payoutId          String        @unique
+  amount            Decimal       @db.Decimal(12, 2)
+  netAtPayout       Decimal       @db.Decimal(12, 2) // the event's net when its payout was sent
+  deducted          Decimal       @default(0) @db.Decimal(12, 2)
+  carriedOver       Decimal       @default(0) @db.Decimal(12, 2)
+  carriedToPayoutId String?
+  status            ReserveStatus @default(HELD)
+  holdReason        String?
+  releaseOn         DateTime
+  payableOn         DateTime // releaseOn moved to the organization's payout day
+  paidAmount        Decimal?      @db.Decimal(12, 2)
+  reference         String?
+  proofUrl          String?
+  paidAt            DateTime?
+  processedById     String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([companyId, status])
+  @@index([status, payableOn])
 }
 
 // ── Admin console: roles, settings, broadcasts, investigations, reversible actions ─────────────────────

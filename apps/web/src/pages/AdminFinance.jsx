@@ -16,6 +16,7 @@ import {
   Percent,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   ShoppingCart,
   Ticket,
   Trophy,
@@ -149,7 +150,7 @@ export default function AdminFinance() {
   const days = useMemo(() => (data ? fillDays(data.daily, range.from, range.to) : []), [data, range]);
   const t = data?.totals || {};
   const attention = data?.attention || {};
-  const needsAttention = attention.sellerPayoutsReady > 0 || attention.failedRefunds > 0 || attention.payoutDetailsToCheck > 0 || attention.payoutsReady > 0 || attention.payoutsOnHold > 0;
+  const needsAttention = attention.sellerPayoutsReady > 0 || attention.failedRefunds > 0 || attention.payoutDetailsToCheck > 0 || attention.payoutsReady > 0 || attention.payoutsOnHold > 0 || attention.reservesDue > 0;
   const methodTotal = (data?.byMethod || []).reduce((n, m) => n + m.amount, 0);
   const orgTop = data?.topOrganizations?.[0]?.amount || 0;
   const activeQuick = QUICK.find((q) => q.from() === range.from && range.to === iso(new Date()))?.label;
@@ -233,6 +234,7 @@ export default function AdminFinance() {
                 {attention.sellerPayoutsReady > 0 && <Link to="/admin/payouts?view=sellers">{attention.sellerPayoutsReady} resale seller payout{attention.sellerPayoutsReady === 1 ? '' : 's'} ready to pay <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.payoutDetailsToCheck > 0 && <Link to="/admin/payouts">{attention.payoutDetailsToCheck} payout detail{attention.payoutDetailsToCheck === 1 ? '' : 's'} to check <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.failedRefunds > 0 && <Link to="/admin/event-approvals?tab=refunds">{attention.failedRefunds} refund{attention.failedRefunds === 1 ? '' : 's'} failed, retrying <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
+                {attention.reservesDue > 0 && <Link to="/admin/payouts?view=reserves">{attention.reservesDue} reserve{attention.reservesDue === 1 ? '' : 's'} to release <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" /></Link>}
                 {attention.payoutsOnHold > 0 && <span>{attention.payoutsOnHold} payout{attention.payoutsOnHold === 1 ? '' : 's'} on hold</span>}
               </div>
             </section>
@@ -253,6 +255,13 @@ export default function AdminFinance() {
                     <li key={st}><span className="tl-fin-line-icon" aria-hidden="true"><Icon /></span>Payouts {st.replace(/_/g, ' ').toLowerCase()} <em>({p.count})</em><strong>{pkr(p.amount)}</strong></li>
                   );
                 })}
+                {data.reserves && (
+                  <>
+                    <li><span className="tl-fin-line-icon" aria-hidden="true"><ShieldCheck /></span>Reserves held <em>({data.reserves.percent}% of each payout, {data.reserves.days} days)</em><strong>{pkr(data.reserves.held)}</strong></li>
+                    {data.reserves.due > 0 && <li><span className="tl-fin-line-icon" aria-hidden="true"><Wallet /></span>Reserves to release now<strong>{pkr(data.reserves.due)}</strong></li>}
+                    {data.reserves.usedForRefunds > 0 && <li><span className="tl-fin-line-icon" aria-hidden="true"><RotateCcw /></span>Reserves used for refunds after payout<strong>{pkr(data.reserves.usedForRefunds)}</strong></li>}
+                  </>
+                )}
               </ul>
               <Link to="/admin/payouts" className="tl-fin-more">Open payouts <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>
             </Panel>

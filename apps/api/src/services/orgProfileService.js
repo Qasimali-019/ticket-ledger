@@ -6,6 +6,7 @@ import { orgAudit } from './orgService.js';
 import { notifyAdmins } from './notificationService.js';
 import { recordAdminAction } from './adminActions.js';
 import { decryptSecret, encryptSecret, last4, masked } from './financeCrypto.js';
+import { nameCheck } from './payoutVerification.js';
 
 /*
  * Organization profile, document library, payout & tax details and branches. Every function takes the actor's
@@ -226,6 +227,9 @@ function serializeFinance(f, { reveal = false } = {}) {
     reviewNote: f.reviewNote,
     reviewedAt: f.reviewedAt,
     updatedAt: f.updatedAt,
+    // Test deposit (payoutVerification.js): sent and waiting for the organization to type it back
+    deposit: f.depositCodeHash && f.status === 'PENDING' ? { sentAt: f.depositSentAt, attemptsLeft: Math.max(0, 3 - (f.depositAttempts || 0)) } : null,
+    destinationChangedAt: f.destinationChangedAt,
   };
   if (reveal) {
     out.iban = decryptSecret(f.ibanEncrypted);
@@ -281,7 +285,9 @@ export async function updateFinance(req, ctx, input) {
     || Boolean(iban && decryptSecret(current.ibanEncrypted) !== iban)
     || Boolean(wallet && decryptSecret(current.walletEncrypted) !== wallet)
     || PAYOUT_DESTINATION_FIELDS.some((k) => data[k] !== undefined && String(data[k] ?? '') !== String(current[k] ?? ''));
-  if (destinationChanged) Object.assign(data, { status: 'PENDING', reviewNote: null, reviewedById: null, reviewedAt: null });
+  // A new destination is checked again (a new test deposit); a change to an existing one also makes payouts wait
+  // payoutChangeHoldHours, so money can't be redirected and sent straight away from a taken-over account
+  if (destinationChanged) Object.assign(data, { status: 'PENDING', reviewNote: null, reviewedById: null, reviewedAt: null, depositCodeHash: null, depositSentAt: null, depositSentById: null, depositAttempts: 0, ...(current ? { destinationChangedAt: new Date() } : {}) });
   data.updatedById = req.user.id;
 
   // What changed, for the activity history (account numbers only as their last 4 digits)
@@ -303,8 +309,8 @@ export async function updateFinance(req, ctx, input) {
       await notifyAdmins({
         type: 'ADMIN_FINANCE_REVIEW_REQUEST',
         title: `Payout details to check: ${company.companyName}`,
-        message: `${company.companyName} ${current ? 'changed' : 'added'} its payout details. Check and verify them before the next payout.`,
-        link: '/admin/companies',
+        message: `${company.companyName} ${current ? 'changed' : 'added'} its payout details. Check the name and bank letter, then send a test deposit.`,
+        link: '/admin/payouts',
       }, tx);
     }
     return f;
@@ -314,7 +320,9 @@ export async function updateFinance(req, ctx, input) {
 
 /** Super Admin: verify or reject an organization's payout details. */
 export async function reviewFinance(req, companyId, { status, note }) {
-  if (!['VERIFIED', 'REJECTED'].includes(status)) throw new AccessError(400, 'Choose VERIFIED or REJECTED.');
+  // Verified only by the organization confirming a test deposit (payoutVerification.js), never by a click
+  if (status === 'VERIFIED') throw new AccessError(409, 'Send a test deposit instead: the details are verified when the organization confirms it.');
+  if (!['REJECTED'].includes(status)) throw new AccessError(400, 'Choose REJECTED.');
   if (status === 'REJECTED' && !note) throw new AccessError(400, 'Say why the payout details were rejected.');
   const f = await prisma.companyFinancialProfile.findUnique({ where: { companyId }, include: { company: { select: { companyName: true } } } });
   if (!f) throw new AccessError(404, 'This organization has no payout details yet.');
@@ -336,8 +344,16 @@ export async function reviewFinance(req, companyId, { status, note }) {
 
 /** Super Admin list of payout details waiting for a check. */
 export async function pendingFinanceReviews() {
-  const rows = await prisma.companyFinancialProfile.findMany({ where: { status: 'PENDING' }, include: { company: { select: { id: true, companyName: true, city: true } } }, orderBy: { updatedAt: 'asc' } });
-  return rows.map((f) => ({ company: f.company, ...serializeFinance(f, { reveal: true }) }));
+  const rows = await prisma.companyFinancialProfile.findMany({ where: { status: 'PENDING' }, include: { company: { select: { id: true, companyName: true, city: true, user: { select: { name: true } } } } }, orderBy: { updatedAt: 'asc' } });
+  const letters = await prisma.companyDocument.findMany({ where: { companyId: { in: rows.map((r) => r.companyId) }, type: 'BANK_LETTER', archivedAt: null }, orderBy: { createdAt: 'desc' }, select: { id: true, companyId: true, title: true, url: true, createdAt: true } });
+  return Promise.all(rows.map(async (f) => ({
+    company: { id: f.company.id, companyName: f.company.companyName, city: f.company.city, ownerName: f.company.user?.name || null },
+    ...serializeFinance(f, { reveal: true }),
+    nameCheck: nameCheck(f.accountTitle, f.company.companyName, f.company.user?.name),
+    depositSentAt: f.depositCodeHash ? f.depositSentAt : null,
+    depositAttempts: f.depositAttempts,
+    bankLetters: await Promise.all(letters.filter((d) => d.companyId === f.companyId).slice(0, 3).map(async (d) => ({ id: d.id, title: d.title, createdAt: d.createdAt, url: await presentStored(d.url) }))),
+  })));
 }
 
 // ── Branches ───────────────────────────────────────────────────────────────────────────────────────────

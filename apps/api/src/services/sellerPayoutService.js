@@ -44,6 +44,27 @@ export function breakdown(price, feePercent) {
   return { feePercent: pct, fee, sellerReceives: money(Number(price) - fee) };
 }
 
+/**
+ * Where a seller's resale money goes. An organizer who owns an organization has ONE payout account: the
+ * organization's payout details (checked by TicketLedger with a test deposit), also shown in their profile.
+ * Everyone else adds their own (SellerPayoutAccount). Null when there is none; `usable` false while the
+ * organization's details aren't verified.
+ */
+export async function accountFor(db, userId) {
+  const company = await db.company.findUnique({ where: { userId }, select: { id: true, companyName: true } });
+  if (company) {
+    const f = await db.companyFinancialProfile.findUnique({ where: { companyId: company.id } });
+    if (!f) return { source: 'ORGANIZATION', companyName: company.companyName, status: 'UNVERIFIED', usable: false };
+    return { source: 'ORGANIZATION', companyName: company.companyName, status: f.status, usable: f.status === 'VERIFIED', payoutMethod: f.payoutMethod, accountTitle: f.accountTitle, bankName: f.bankName, ibanLast4: f.ibanLast4, walletLast4: f.walletLast4, ibanEncrypted: f.ibanEncrypted, walletEncrypted: f.walletEncrypted, updatedAt: f.updatedAt };
+  }
+  const a = await db.sellerPayoutAccount.findUnique({ where: { userId } });
+  return a ? { ...a, source: 'PERSONAL', status: 'VERIFIED', usable: true } : null;
+}
+const usableAccount = async (db, userId) => {
+  const a = await accountFor(db, userId);
+  return a?.usable ? a : null;
+};
+
 export const destinationOf = (a) => (a ? (a.payoutMethod === 'BANK_TRANSFER' ? `${a.bankName || 'Bank'} ${masked(a.ibanLast4)}` : `${walletName(a.payoutMethod)} ${masked(a.walletLast4)}`) : null);
 
 /**
@@ -52,7 +73,7 @@ export const destinationOf = (a) => (a ? (a.payoutMethod === 'BANK_TRANSFER' ? `
  */
 export async function recordSellerProceeds(db, { listing, purchase, eventId, completedAt = new Date() }) {
   const { feePercent, fee, sellerReceives } = breakdown(purchase.amount, listing.feePercent);
-  const account = await db.sellerPayoutAccount.findUnique({ where: { userId: listing.sellerId } });
+  const account = await usableAccount(db, listing.sellerId);
   return db.resaleSellerPayout.upsert({
     where: { purchaseId: purchase.id },
     update: {},
@@ -92,14 +113,14 @@ export async function runSellerPayouts(now = new Date()) {
   // Holds waiting only for payout details
   const held = await prisma.resaleSellerPayout.findMany({ where: { status: 'ON_HOLD', holdReason: NO_ACCOUNT }, select: { id: true, sellerId: true } });
   for (const h of held) {
-    const a = await prisma.sellerPayoutAccount.findUnique({ where: { userId: h.sellerId } });
+    const a = await usableAccount(prisma, h.sellerId);
     if (a) await prisma.resaleSellerPayout.update({ where: { id: h.id }, data: { status: 'SCHEDULED', holdReason: null, payoutMethod: a.payoutMethod, destination: destinationOf(a) } });
   }
   // Due: ready for the finance team
   let due = 0;
   const ready = await prisma.resaleSellerPayout.findMany({ where: { status: 'SCHEDULED', scheduledFor: { lte: now } } });
   for (const p of ready) {
-    const a = await prisma.sellerPayoutAccount.findUnique({ where: { userId: p.sellerId } });
+    const a = await usableAccount(prisma, p.sellerId);
     if (!a) {
       await prisma.resaleSellerPayout.update({ where: { id: p.id }, data: { status: 'ON_HOLD', holdReason: NO_ACCOUNT } });
       continue;
@@ -113,7 +134,7 @@ export async function runSellerPayouts(now = new Date()) {
 
 // ── The seller ──────────────────────────────────────────────────────────────────────────────────────────
 
-const accountView = (a) => (a ? { payoutMethod: a.payoutMethod, accountTitle: a.accountTitle, bankName: a.bankName, iban: masked(a.ibanLast4), walletNumber: masked(a.walletLast4), destination: destinationOf(a), updatedAt: a.updatedAt } : null);
+const accountView = (a) => (a ? { source: a.source, companyName: a.companyName || null, status: a.status, usable: a.usable, payoutMethod: a.payoutMethod || null, accountTitle: a.accountTitle || null, bankName: a.bankName || null, iban: masked(a.ibanLast4), walletNumber: masked(a.walletLast4), destination: a.payoutMethod ? destinationOf(a) : null, updatedAt: a.updatedAt || null } : null);
 
 const payoutView = (p, events = {}) => ({
   ...p,
@@ -134,7 +155,7 @@ async function withEvents(rows) {
 export async function myResaleEarnings(userId) {
   const [rows, account, feePercent] = await Promise.all([
     prisma.resaleSellerPayout.findMany({ where: { sellerId: userId }, orderBy: { createdAt: 'desc' }, take: 200 }),
-    prisma.sellerPayoutAccount.findUnique({ where: { userId } }),
+    accountFor(prisma, userId),
     currentResaleFeePercent(),
   ]);
   const payouts = await withEvents(rows);
@@ -155,6 +176,9 @@ export async function myResaleEarnings(userId) {
 export async function saveMyAccount(user, input = {}) {
   const me = await prisma.user.findUnique({ where: { id: user.id }, select: { passwordHash: true } });
   if (!input.password || !me?.passwordHash || !(await bcrypt.compare(String(input.password), me.passwordHash))) throw new AccessError(403, 'Your password is incorrect.', 'WRONG_PASSWORD');
+  if (await prisma.company.findUnique({ where: { userId: user.id }, select: { id: true } })) {
+    throw new AccessError(409, "Your resale money goes to your organization's payout details. Change them under Organization → Payout details.", 'USES_ORGANIZATION_ACCOUNT');
+  }
   const current = await prisma.sellerPayoutAccount.findUnique({ where: { userId: user.id } });
   const method = input.payoutMethod || current?.payoutMethod || 'BANK_TRANSFER';
   if (!METHODS.includes(method)) throw new AccessError(400, 'Choose bank transfer, JazzCash or EasyPaisa.');
@@ -213,8 +237,8 @@ export async function resaleFeeTotals({ from, to } = {}) {
 export async function revealSellerAccount(admin, payoutId) {
   const p = await prisma.resaleSellerPayout.findUnique({ where: { id: payoutId } });
   if (!p) throw new AccessError(404, 'Payout not found.');
-  const a = await prisma.sellerPayoutAccount.findUnique({ where: { userId: p.sellerId } });
-  if (!a) throw new AccessError(409, "The seller hasn't added payout details yet.");
+  const a = await accountFor(prisma, p.sellerId);
+  if (!a?.payoutMethod) throw new AccessError(409, "The seller hasn't added payout details yet.");
   await prisma.auditLog.create({ data: { userId: admin.id, action: 'SELLER_PAYOUT_ACCOUNT_REVEALED', targetType: 'ResaleSellerPayout', targetId: p.id, details: { sellerId: p.sellerId } } });
   return {
     payoutMethod: a.payoutMethod,
@@ -238,7 +262,7 @@ export async function decideSellerPayout(admin, payoutId, { action, reference, r
   if (action === 'PAID') {
     if (!['PROCESSING', 'SCHEDULED', 'FAILED'].includes(p.status)) throw new AccessError(409, `A ${p.status.toLowerCase().replace('_', ' ')} payout can't be marked paid.`);
     if (!reference) throw new AccessError(400, 'Enter the bank or wallet transfer reference.');
-    if (!(await prisma.sellerPayoutAccount.findUnique({ where: { userId: p.sellerId }, select: { id: true } }))) throw new AccessError(409, "The seller hasn't added payout details.");
+    if (!(await usableAccount(prisma, p.sellerId))) throw new AccessError(409, "The seller hasn't added payout details (or their organization's details aren't verified).");
     data = { status: 'PAID', reference, paidAt: new Date(), processedById: admin.id, failureReason: null };
     note = { title: `Resale money sent: ${event?.name}`, message: `${amount} for your resold ticket was sent to ${p.destination || 'your account'} (reference ${reference}).` };
   } else if (action === 'FAILED') {

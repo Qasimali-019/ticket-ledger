@@ -1,0 +1,21 @@
+/* Organizer earnings, payout details and the admin payout tools (components/finance, components/account/Earnings.jsx) */
+.tl-pd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tl-pd-actions a.tl-pr-details { text-decoration: none; }
+.tl-earn-totals span { min-width: 160px; }
+.tl-earn-totals span small + b + small { margin-top: 2px; }
+.tl-earn-row.is-bad .tl-pr-amount { color: #b42318; }
+.tl-earn-row.is-muted .tl-pr-amount { color: #5b6b61; }
+
+/* Admin: mark paid with the exact amount, reference and screenshot */
+.tl-pay-form { display: grid; gap: 8px; min-width: 240px; }
+.tl-pay-form .tl-pay-expected { font-size: 12px; opacity: 0.8; }
+.tl-pay-file { font-size: 12px; }
+.tl-name-check { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.tl-name-check.is-ok { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+.tl-name-check.is-bad { background: rgba(244, 63, 94, 0.16); color: #fda4af; }
+.tl-deposit-box { display: grid; gap: 4px; margin-top: 8px; padding: 10px 12px; border: 1px dashed rgba(34, 224, 107, 0.5); border-radius: 10px; font-size: 13px; }
+.tl-deposit-box b { font-size: 16px; letter-spacing: 0.04em; }
+.tl-deposit-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.tl-deposit-form label { display: grid; gap: 4px; font-size: 12px; }
+.tl-clickable-row { cursor: pointer; }
+.tl-clickable-row:hover td { background: rgba(34, 224, 107, 0.05); }

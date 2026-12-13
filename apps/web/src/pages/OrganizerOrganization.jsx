@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../components/ui/DialogProvider';
 import { DashCard, DashHead, DashState, Notice, Segmented, Status } from '../components/dash/DashShell';
 import Pager, { pageOf } from '../components/dash/Pager';
+import PayoutDetailsModal from '../components/finance/PayoutDetailsModal';
+import '../components/finance/finance.css';
 
 /*
  * Organization page: public profile, document library, payout & tax details and branches. Tabs follow the
@@ -281,10 +283,78 @@ const METHOD_LABELS = { BANK_TRANSFER: 'Bank transfer', JAZZCASH: 'JazzCash wall
 const SCHEDULE_LABELS = { AFTER_EVENT: 'After each event', WEEKLY: 'Weekly', MONTHLY: 'Monthly' };
 const STATUS_TEXT = {
   UNVERIFIED: 'Not set up yet. Add your payout details to receive event revenue.',
-  PENDING: 'Waiting for TicketLedger to check these details. Payouts are held until they are verified.',
-  VERIFIED: 'Verified by TicketLedger. Payouts go to this account.',
+  PENDING: 'Waiting for TicketLedger to check these details and send a small test deposit. Payouts are held until you confirm it.',
+  VERIFIED: 'Verified with a test deposit. Payouts go to this account.',
   REJECTED: 'TicketLedger could not verify these details. Correct them and save again.',
 };
+
+/**
+ * Proving the account is yours: upload a bank letter (or cheque leaf / account certificate) showing the title and
+ * IBAN; TicketLedger checks it and sends a small amount with a 6-character code; type both here to verify.
+ */
+function Verification({ finance, scope, editable, flash, onDone }) {
+  const [amount, setAmount] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState(null);
+  const confirm = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api.post('/org/finance/confirm-deposit', { amount, code }, { params: scope });
+      flash('good', r.data.message);
+      onDone();
+    } catch (err) {
+      flash('bad', errText(err));
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upload = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('document', file);
+      const r = await api.post('/org/finance/bank-letter', fd, { params: scope, headers: { 'Content-Type': 'multipart/form-data' } });
+      flash('good', r.data.message);
+      setFile(null);
+    } catch (err) {
+      flash('bad', errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!finance.configured || !editable || finance.status === 'VERIFIED') return null;
+  return (
+    <div className="mt-4 grid gap-3">
+      {finance.deposit ? (
+        <form onSubmit={confirm} className="tl-deposit-box" aria-label="Confirm the test deposit">
+          <b>Confirm the test deposit</b>
+          <span>TicketLedger sent a small amount to this account on {fmtDate(finance.deposit.sentAt)} with a 6-character code in the description. Enter both as your bank or wallet app shows them.</span>
+          <div className="tl-deposit-form">
+            <label>Amount (PKR)<input className="tl-dash-input" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="e.g. 17" required style={{ width: 110 }} /></label>
+            <label>Code<input className="tl-dash-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={6} placeholder="ABC123" required style={{ width: 120 }} /></label>
+            <button type="submit" className="tl-st-btn tl-st-btn--green tl-st-btn--sm" disabled={busy}>Verify account</button>
+          </div>
+          <span className="text-xs">{finance.deposit.attemptsLeft} {finance.deposit.attemptsLeft === 1 ? 'try' : 'tries'} left. After that the details are rejected.</span>
+        </form>
+      ) : finance.status === 'PENDING' && (
+        <p className="text-xs">Next: TicketLedger checks the account title and your bank letter, then sends the test deposit. You&apos;ll get a notification.</p>
+      )}
+      {finance.status !== 'REJECTED' && (
+        <div className="grid gap-2">
+          <span className="text-xs"><b>Bank letter</b> (or cheque leaf / account certificate) showing the account title and IBAN or wallet number. PDF or image, 10 MB.</span>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" className="tl-pay-file" onChange={(e) => setFile(e.target.files?.[0] || null)} aria-label="Bank letter file" />
+            <button type="button" className="tl-st-btn tl-st-btn--sm" disabled={!file || busy} onClick={upload}>Upload</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Finance({ scope, has, flash }) {
   const [finance, setFinance] = useState(null);
@@ -365,9 +435,10 @@ function Finance({ scope, has, flash }) {
           <button type="button" className="tl-st-btn tl-st-btn--sm mt-3" onClick={reveal}>{revealed ? <><EyeOff className="w-3.5 h-3.5 inline" /> Hide numbers</> : <><Eye className="w-3.5 h-3.5 inline" /> Show full numbers</>}</button>
         )}
         {finance.configured && editable && <p className="text-xs text-slate-500 mt-2">Showing full numbers is recorded in the activity history.</p>}
+        <Verification finance={finance} scope={scope} editable={editable} flash={flash} onDone={load} />
       </DashCard>
       <div className="lg:col-span-2">
-        <DashCard title="Payout & tax details" sub={editable ? 'Changing where payouts go sends the details back to TicketLedger for checking, and the owners are told.' : 'Only owners, admins and finance managers can change these.'}>
+        <DashCard title="Payout & tax details" sub={editable ? 'Changing where payouts go sends the details back to TicketLedger for a new test deposit, tells the owners, and makes payouts wait 72 hours.' : 'Only owners, admins and finance managers can change these.'}>
           <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
             <fieldset disabled={!editable || saving} className="contents">
               <Field label="Payout method">
@@ -574,6 +645,7 @@ function Payouts({ scope, flash }) {
   // 10 rows a page in each table, with Previous / Next
   const [payoutPage, setPayoutPage] = useState(0);
   const [upcomingPage, setUpcomingPage] = useState(0);
+  const [open, setOpen] = useState(null);
   useEffect(() => { api.get('/org/payouts', { params: scope }).then((r) => setData(r.data.data)).catch((e) => flash('bad', errText(e))); }, [scope]);
   if (!data) return <DashState icon={RefreshCw} title="Loading payouts…" />;
   const pct = Math.round(data.platformFeeRate * 100);
@@ -581,24 +653,27 @@ function Payouts({ scope, flash }) {
   const upcoming = pageOf(data.upcoming, upcomingPage);
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3">
-        {[['Paid out', data.totals.paid], ['On the way', data.totals.onTheWay], ['On hold', data.totals.onHold]].map(([l, v]) => <DashCard key={l} title={l}><p className="text-2xl font-extrabold">{pkr(v)}</p></DashCard>)}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[['Paid out', data.totals.paid], ['On the way', data.totals.onTheWay], [`Held by TicketLedger (${data.reserve.percent}%)`, data.totals.held], ['On hold', data.totals.onHold]].map(([l, v]) => <DashCard key={l} title={l}><p className="text-2xl font-extrabold">{pkr(v)}</p></DashCard>)}
       </div>
-      {data.financeStatus !== 'VERIFIED' && <Notice tone="bad">Payouts are held until TicketLedger verifies your payout details (Payout details tab).</Notice>}
-      <DashCard title="Payouts" sub={`One per event after it ends: ticket sales after discounts + service fees + tax collected − refunds − the ${pct}% platform fee.`} icon={Wallet}>
+      {data.financeStatus !== 'VERIFIED' && <Notice tone="bad">Payouts are held until your payout details are verified with a test deposit (Payout details tab).</Notice>}
+      {data.changeHoldUntil && <Notice tone="bad">Your payout details changed recently, so payouts wait until {new Date(data.changeHoldUntil).toLocaleString()}.</Notice>}
+      <DashCard title="Payouts" sub={`One per event after it ends: ticket sales after discounts + service fees + tax collected − refunds − the ${pct}% platform fee. ${data.reserve.percent}% of it is held for later refunds and paid ${data.reserve.days} days after the event. Click a payout for the full details.`} icon={Wallet}>
         {!data.payouts.length ? <DashState icon={Wallet} title="No payouts yet">They appear after your events end.</DashState> : (
           <div className="tl-dash-table-wrap">
             <table className="tl-dash-table">
-              <thead><tr><th>Event</th><th>Sales</th><th>Fees & tax</th><th>Refunds</th><th>Platform fee</th><th>Payout</th><th>Status</th></tr></thead>
+              <thead><tr><th>Event</th><th>Sales</th><th>Fees & tax</th><th>Refunds</th><th>Platform fee</th><th>Earned</th><th>Held</th><th>Sent / to send</th><th>Status</th></tr></thead>
               <tbody>
                 {payouts.rows.map((p) => (
-                  <tr key={p.id}>
+                  <tr key={p.id} className="tl-clickable-row" tabIndex={0} onClick={() => setOpen(p.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(p.id)} aria-label={`Payout details: ${p.event?.name}`}>
                     <td><strong>{p.event?.name}</strong><div className="text-xs text-slate-500">{p.status === 'PAID' ? `Paid ${fmtDate(p.paidAt)}` : `Due ${fmtDate(p.scheduledFor)}`}</div></td>
                     <td>{pkr(p.grossSales)}</td>
                     <td className="text-xs">{pkr(p.serviceFees)} + {pkr(p.taxCollected)}</td>
                     <td>−{pkr(p.refunds)}</td>
                     <td>−{pkr(p.platformFee)}</td>
-                    <td><strong>{pkr(p.netAmount)}</strong>{p.destination && <div className="text-xs text-slate-500">to {p.destination}</div>}</td>
+                    <td>{pkr(p.netAmount)}</td>
+                    <td className="text-xs">{p.reserveAmount ? `−${pkr(p.reserveAmount)}` : '—'}{p.adjustment ? <div>{pkr(p.adjustment)} earlier refunds</div> : null}</td>
+                    <td><strong>{pkr(p.status === 'PAID' ? (p.paidAmount ?? p.toSend) : p.toSend)}</strong>{p.destination && <div className="text-xs text-slate-500">to {p.destination}</div>}</td>
                     <td><Status value={PAYOUT_STATUS[p.status][0]} label={PAYOUT_STATUS[p.status][1]} />{p.reference && <div className="text-xs">Ref {p.reference}</div>}{(p.holdReason || p.failureReason) && <div className="text-xs text-rose-700">{p.holdReason || p.failureReason}</div>}</td>
                   </tr>
                 ))}
@@ -608,6 +683,28 @@ function Payouts({ scope, flash }) {
           </div>
         )}
       </DashCard>
+      {data.reserves.length > 0 && (
+        <DashCard title="Reserves" sub="The part of each payout TicketLedger holds for refunds that come after it. Refunds are taken from it first; the rest is paid on your payout day after the release date.">
+          <div className="tl-dash-table-wrap">
+            <table className="tl-dash-table">
+              <thead><tr><th>Event</th><th>Held</th><th>Used for refunds</th><th>Left</th><th>Paid back</th><th>Status</th></tr></thead>
+              <tbody>
+                {data.reserves.map((r) => (
+                  <tr key={r.id} className="tl-clickable-row" tabIndex={0} onClick={() => setOpen(r.payoutId)} onKeyDown={(e) => e.key === 'Enter' && setOpen(r.payoutId)}>
+                    <td>{r.event?.name}</td>
+                    <td>{pkr(r.amount)}</td>
+                    <td>{r.deducted ? `−${pkr(r.deducted)}` : '—'}{r.carriedOver ? <div className="text-xs text-rose-700">+{pkr(r.carriedOver)} from a later payout</div> : null}</td>
+                    <td><strong>{pkr(r.status === 'PAID' ? (r.paidAmount ?? r.left) : r.left)}</strong></td>
+                    <td className="text-xs">{r.status === 'PAID' ? `${fmtDate(r.paidAt)}${r.reference ? ` · Ref ${r.reference}` : ''}` : r.status === 'USED_UP' ? '—' : fmtDate(r.payableOn)}</td>
+                    <td><Status value={{ HELD: 'PENDING', DUE: 'PENDING', PAID: 'APPROVED', USED_UP: 'INACTIVE', ON_HOLD: 'SUSPENDED' }[r.status]} label={{ HELD: 'Held', DUE: 'Being released', PAID: 'Paid', USED_UP: 'Used for refunds', ON_HOLD: 'On hold' }[r.status]} />{r.holdReason && <div className="text-xs text-rose-700">{r.holdReason}</div>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </DashCard>
+      )}
+      {open && <PayoutDetailsModal payoutId={open} params={scope} onClose={() => setOpen(null)} />}
       {data.upcoming.length > 0 && (
         <DashCard title="Coming up" sub="Events that haven't ended yet: what they have earned so far.">
           <div className="tl-dash-table-wrap">

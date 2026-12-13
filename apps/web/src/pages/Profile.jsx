@@ -6,6 +6,7 @@ import BasicShell from '../components/basic/BasicShell';
 import { useDialog } from '../components/ui/DialogProvider';
 import ChangePasswordCard from '../components/account/ChangePasswordCard';
 import PaymentsRefunds from '../components/account/PaymentsRefunds';
+import Earnings from '../components/account/Earnings';
 import '../components/account/overview.css';
 import {
   User,
@@ -53,6 +54,7 @@ import {
   Zap,
   CalendarDays,
   ReceiptText,
+  Landmark,
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -92,6 +94,8 @@ export default function Profile() {
   })();
   // Members of an organization: the organization on their profile is the one they belong to
   const memberOrg = activeOrg(authUser);
+  // Owners, admins and finance managers see the organization's earnings (payouts, reserve, transfers)
+  const showEarnings = Boolean(memberOrg?.permissions?.includes('finance.view'));
   // ?tab=my-data opens a tab directly (the "Complete profile" prompts link here)
   const [activeTab, setActiveTab] = useState(() => new URLSearchParams(location.search).get('tab') || 'overview');
   useEffect(() => {
@@ -493,6 +497,7 @@ export default function Profile() {
       case 'api-keys': return 'API keys';
       case 'privacy': return 'Privacy';
       case 'payments': return 'Payments & refunds';
+      case 'earnings': return 'Earnings';
       case 'overview': return 'Overview';
       default: return 'Settings';
     }
@@ -541,6 +546,11 @@ export default function Profile() {
                 <button type="button" className={activeTab === 'payments' ? 'is-active' : ''} aria-current={activeTab === 'payments' ? 'page' : undefined} onClick={() => goTab('payments')}>
                   <ReceiptText className="w-4 h-4" aria-hidden="true" /> Payments &amp; refunds
                 </button>
+                {showEarnings && (
+                  <button type="button" className={activeTab === 'earnings' ? 'is-active' : ''} aria-current={activeTab === 'earnings' ? 'page' : undefined} onClick={() => goTab('earnings')}>
+                    <Landmark className="w-4 h-4" aria-hidden="true" /> Earnings
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1508,6 +1518,7 @@ export default function Profile() {
           {/* TAB: OVERVIEW (ACCOUNT SUMMARY)                                           */}
           {/* ========================================================================= */}
           {activeTab === 'payments' && <PaymentsRefunds />}
+          {activeTab === 'earnings' && showEarnings && <Earnings />}
 
           {activeTab === 'overview' && (
             <div className="tl-ov">

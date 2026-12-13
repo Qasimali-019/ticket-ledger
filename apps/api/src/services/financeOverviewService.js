@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import { getSetting } from './systemConfig.js';
 import { resaleFeeTotals } from './sellerPayoutService.js';
+import { reserveTotals } from './payoutService.js';
 
 /*
  * The admin finance overview for a period: money in (paid orders by line), refunds, the platform's fee, what is
@@ -70,7 +71,9 @@ export async function overview({ from, to } = {}) {
     },
     resale: { ...resale, feePercent: Number(await getSetting('resaleFeePercent')) },
     payouts: payoutBy,
-    attention: { failedRefunds, payoutDetailsToCheck: financeChecks, payoutsReady: payoutBy.PROCESSING?.count || 0, payoutsOnHold: payoutBy.ON_HOLD?.count || 0, sellerPayoutsReady: sellerBy.PROCESSING || 0 },
+    // Held back from organizer payouts for later refunds (services/payoutService.js)
+    reserves: { ...(await reserveTotals()), percent: Number(await getSetting('payoutReservePercent')), days: Number(await getSetting('payoutReserveDays')) },
+    attention: { failedRefunds, payoutDetailsToCheck: financeChecks, payoutsReady: payoutBy.PROCESSING?.count || 0, payoutsOnHold: payoutBy.ON_HOLD?.count || 0, sellerPayoutsReady: sellerBy.PROCESSING || 0, reservesDue: await prisma.payoutReserve.count({ where: { status: 'DUE' } }) },
     byMethod: byMethod.map((m) => ({ method: m.paymentMethod, orders: m._count._all, amount: money(m._sum.totalAmount) })),
     daily: Object.entries(daily).sort().map(([day, amount]) => ({ day, amount: money(amount) })),
     topOrganizations: top.map(([id, amount]) => ({ id, name: nameOf[id] || id, amount: money(amount) })),

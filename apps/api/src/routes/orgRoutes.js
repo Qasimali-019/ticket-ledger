@@ -29,6 +29,7 @@ const upload = (types, { fileSize, files }, field, many) => {
 const IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const documentUpload = upload(new Set(['application/pdf', ...IMAGES]), { fileSize: 10 * 1024 * 1024, files: 5 }, 'documents', true);
 const logoUpload = upload(IMAGES, { fileSize: 2 * 1024 * 1024, files: 1 }, 'logo', false);
+const bankLetterUpload = upload(new Set(['application/pdf', ...IMAGES]), { fileSize: 10 * 1024 * 1024, files: 1 }, 'document', false);
 // Any active member may read these
 const member = can([]);
 
@@ -70,6 +71,12 @@ router.post('/documents/:id/restore', can('org.documents'), c.restoreDocument);
 router.get('/finance', can('finance.view'), c.getFinance);
 router.put('/finance', can('finance.manage'), c.updateFinance);
 router.get('/payouts', can('finance.view'), c.listPayouts);
+router.post('/finance/confirm-deposit', can('finance.manage'), c.confirmDeposit);
+router.post('/finance/bank-letter', can('finance.manage'), bankLetterUpload, c.uploadBankLetter);
+// Earnings (shown in the profile of owners and finance managers)
+router.get('/earnings', can('finance.view'), c.earnings);
+router.get('/earnings/payouts/:id', can('finance.view'), c.payoutDetails);
+router.get('/earnings/payouts/:id/receipt', can('finance.view'), c.payoutReceipt);
 
 // Branches / operating locations
 router.get('/branches', member, c.listBranches);
