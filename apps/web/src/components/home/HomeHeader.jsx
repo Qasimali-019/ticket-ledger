@@ -7,6 +7,7 @@ import BrandLogo from '../brand/BrandLogo';
 import HeaderAccount from './HeaderAccount';
 import { MenuTicketIcon } from './HeaderIcons';
 import MobileMenu from './MobileMenu';
+import { activeOrg } from '../../lib/permissions';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -76,6 +77,14 @@ function useMenuGroups(onCategories) {
         { label: 'Demand Forecast', to: '/admin/demand-forecast' },
       ],
     });
+  } else if (activeOrg(user)) {
+    // Invited members (Staff, Event Manager, Sales Agent, …) keep a customer account: their way into the work pages
+    const perms = activeOrg(user).permissions || [];
+    const items = [];
+    if (perms.includes('event.view')) items.push({ label: 'Organizer Dashboard', to: '/organizer/dashboard' });
+    if (perms.includes('boxoffice.sell')) items.push({ label: 'Sell Tickets', to: '/box-office/sell' });
+    if (perms.includes('gate.scan')) items.push({ label: 'Scanner', to: '/scanner' });
+    if (items.length) groups.push({ title: 'Work', items });
   } else {
     // Visitors and customers: hosting starts with an organizer account
     groups.push({ title: 'Create Event', items: [{ label: 'Host an Event', to: '/company' }] });
@@ -299,7 +308,7 @@ export default function HomeHeader({ pageRef, onCategories, tone = 'dark', minim
 
         <nav ref={panelRef} id="tl-site-menu" className={`tl-menu-panel${phone ? ' is-mobile' : ''}`} aria-label="Site menu">
           {phone ? (
-            <MobileMenu work={groups.find((g) => ['Organize', 'Gate', 'Admin'].includes(g.title))?.items} onNavigate={onNavigate} onLogout={onLogout} />
+            <MobileMenu work={groups.find((g) => ['Organize', 'Gate', 'Admin', 'Work'].includes(g.title))?.items} onNavigate={onNavigate} onLogout={onLogout} />
           ) : (
           <>
           <div className="tl-menu-grid">

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Building2, CalendarPlus, ChevronRight, ClipboardCheck, Flame, LayoutDashboard, LayoutGrid, LogIn, LogOut, Package,
-  ScanLine, Search, ShieldAlert, Ticket, TicketCheck, TrendingUp, UserPlus,
+  ScanLine, Search, ShieldAlert, Store, Ticket, TicketCheck, TrendingUp, UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import './mobileMenu.css';
@@ -23,6 +23,7 @@ const WORK_ICONS = {
   '/organizer/dashboard': LayoutDashboard,
   '/admin/dashboard': LayoutDashboard,
   '/scanner': ScanLine,
+  '/box-office/sell': Store,
   '/company': Building2,
   '/admin/fraud-watchlist': ShieldAlert,
   '/admin/demand-forecast': TrendingUp,
