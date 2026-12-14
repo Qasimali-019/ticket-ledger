@@ -195,6 +195,84 @@ export function assignTiers(layout, tiers = []) {
   };
 }
 
+/**
+ * Gives every tier at least one section: while a tier has none, the last section of the tier
+ * holding the most sections (two or more) moves to it, the priciest uncovered tier first.
+ */
+function coverAllTiers(layout, tiers) {
+  const sections = layout.sections.map((s) => ({ ...s }));
+  const uncovered = [...tiers].sort((a, b) => Number(b.price) - Number(a.price)).filter((t) => !sections.some((s) => s.tierId === t.id));
+  for (const tier of uncovered) {
+    const counts = new Map();
+    for (const s of sections) counts.set(s.tierId, (counts.get(s.tierId) || 0) + 1);
+    const [donor, n] = [...counts].sort((a, b) => b[1] - a[1])[0] || [];
+    if (!donor || n < 2) break;
+    const idx = sections.map((s) => s.tierId).lastIndexOf(donor);
+    sections[idx].tierId = tier.id;
+  }
+  return { ...layout, sections };
+}
+
+const naturalCapacity = (s) => {
+  if (s.booking === 'ga') return Number(s.ga?.capacity) || 0;
+  if (s.booking === 'tables') return (Number(s.tables?.count) || 0) * (Number(s.tables?.seatsPerTable) || 0);
+  return Object.values(s.rows?.perRow || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+};
+
+/** Fills the front rows of a fitted seat section with `target` seats, spread evenly. */
+function fillRows(section, target) {
+  const maxes = Object.keys(section.rows.perRow).sort((a, b) => a - b).map((k) => Number(section.rows.perRow[k]) || 0);
+  let r = 0;
+  for (let sum = 0; r < maxes.length && sum < target; r++) sum += maxes[r];
+  const alloc = new Array(r).fill(0);
+  let left = target;
+  let open = alloc.map((_, i) => i).filter((i) => maxes[i] > 0);
+  while (left > 0 && open.length) {
+    const share = Math.max(1, Math.floor(left / open.length));
+    for (const i of open) {
+      const add = Math.min(share, maxes[i] - alloc[i], left);
+      alloc[i] += add;
+      left -= add;
+    }
+    open = open.filter((i) => alloc[i] < maxes[i]);
+  }
+  const perRow = Object.fromEntries(alloc.map((n, i) => [i, n]));
+  return { ...section, rows: { ...section.rows, count: r, perRow, seatsPerRow: Math.max(0, ...alloc) } };
+}
+
+/**
+ * Sizes each tier's sections so their places add up to the tier's ticket quantity: seat sections
+ * keep their shape and fill from the front, standing areas take the quantity directly, tables stay
+ * as built. A tier's quantity is split across its sections in proportion to their built size; a
+ * section never grows past what fits its shape.
+ */
+function sizeToTiers(layout, tiers) {
+  const byTier = new Map();
+  layout.sections.forEach((s, i) => byTier.has(s.tierId) ? byTier.get(s.tierId).push(i) : byTier.set(s.tierId, [i]));
+  const sections = [...layout.sections];
+  for (const tier of tiers) {
+    const target = Math.floor(Number(tier.totalQuantity));
+    const idxs = byTier.get(tier.id);
+    if (!(target > 0) || !idxs) continue;
+    const fixed = idxs.filter((i) => sections[i].booking === 'tables').reduce((n, i) => n + naturalCapacity(sections[i]), 0);
+    const flex = idxs.filter((i) => sections[i].booking !== 'tables');
+    const want = Math.max(0, target - fixed);
+    const total = flex.reduce((n, i) => n + naturalCapacity(sections[i]), 0);
+    if (!flex.length || !total) continue;
+    // Largest-remainder split in proportion to each section's built size
+    const raw = flex.map((i) => (want * naturalCapacity(sections[i])) / total);
+    const shares = raw.map(Math.floor);
+    let rest = want - shares.reduce((a, b) => a + b, 0);
+    raw.map((v, k) => [v - shares[k], k]).sort((a, b) => b[0] - a[0]).forEach(([, k]) => { if (rest > 0) { shares[k]++; rest--; } });
+    flex.forEach((i, k) => {
+      const s = sections[i];
+      if (s.booking === 'ga') sections[i] = { ...s, ga: { ...s.ga, capacity: Math.max(1, shares[k]) } };
+      else if (shares[k] > 0 && shares[k] < naturalCapacity(s)) sections[i] = fillRows(s, shares[k]);
+    });
+  }
+  return { ...layout, sections };
+}
+
 export function buildTemplate(key, { tiers = [] } = {}) {
   const tpl = TEMPLATES[key] || TEMPLATES.custom;
   const base = tpl.build();
@@ -206,5 +284,6 @@ export function buildTemplate(key, { tiers = [] } = {}) {
     feature: base.feature,
     sections: base.sections.map((s) => (s.booking === 'seats' ? fitRows(s) : s)),
   };
-  return assignTiers(layout, tiers);
+  if (!tiers.length) return layout;
+  return sizeToTiers(coverAllTiers(assignTiers(layout, tiers), tiers), tiers);
 }
