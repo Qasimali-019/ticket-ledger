@@ -157,6 +157,29 @@ async function printable(ticketIds, codes, label) {
 // ---------------------------------------------------------------------------------------------- agent
 
 /** The agent's own quotas, with what each event has left and what the agent sold. */
+/**
+ * For the site menu: whether the agent still has selling access, meaning an active quota with tickets left, in the
+ * organization they're an active selling member of, for a published event whose sales haven't closed or ended
+ * (sales that open later still count).
+ * A light check (no seat counts), so the menu can ask on every page load.
+ */
+export async function deskAccess(user) {
+  const member = await prisma.organizationMember.findFirst({ where: { userId: user.id, status: 'ACTIVE' }, select: { companyId: true, role: true, grantedPermissions: true, revokedPermissions: true } });
+  if (!member || !effectivePermissions(member.role, member.grantedPermissions, member.revokedPermissions).includes('boxoffice.sell')) return { selling: false };
+  const agents = await prisma.salesAgent.findMany({ where: { userId: user.id, active: true, companyId: member.companyId }, include: { event: true } });
+  const selling = agents.some((a) => {
+    if (a.quota - a.sold <= 0 || a.event.status !== 'PUBLISHED') return false;
+    try {
+      assertOnSale(a.event);
+      return true;
+    } catch (e) {
+      // Sales not open yet: the quota isn't finished, the page says when selling starts
+      return e.code === 'SALES_NOT_OPEN';
+    }
+  });
+  return { selling };
+}
+
 export async function myDesk(user) {
   const agents = await prisma.salesAgent.findMany({
     where: { userId: user.id, active: true },

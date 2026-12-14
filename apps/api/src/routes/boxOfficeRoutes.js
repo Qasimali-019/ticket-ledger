@@ -42,6 +42,8 @@ const saleBody = z.object({
   cashReceived: z.union([z.coerce.number().min(0), z.literal('')]).optional().nullable(),
 });
 router.get('/desk', desk, send((req) => bo.myDesk(req.user)));
+// The site menu shows "Sell Tickets" only while this is true
+router.get('/desk/access', desk, send((req) => bo.deskAccess(req.user)));
 router.post('/desk/quote', desk, send((req) => bo.quote(req.user, saleBody.pick({ agentId: true, tierId: true, quantity: true }).parse(req.body))));
 router.post('/desk/sell', desk, send((req) => bo.sell(req.user, saleBody.parse(req.body))));
 router.get('/desk/:agentId/sales', desk, send((req) => bo.mySales(req.user, req.params.agentId)));

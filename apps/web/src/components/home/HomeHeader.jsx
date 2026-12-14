@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import gsap from 'gsap';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../utils/api';
@@ -24,6 +24,25 @@ function useIsPhone() {
   return phone;
 }
 
+// Whether a sales agent still has a quota to sell (server check), cached for a minute across pages
+let sellingCache = { userId: null, at: 0, value: false };
+function useSellingAccess(user) {
+  const { pathname } = useLocation();
+  const may = Boolean(activeOrg(user)?.permissions?.includes('boxoffice.sell'));
+  const fresh = sellingCache.userId === user?.id && Date.now() - sellingCache.at < 60000;
+  const [selling, setSelling] = useState(may && sellingCache.userId === user?.id ? sellingCache.value : false);
+  useEffect(() => {
+    if (!may) { setSelling(false); return undefined; }
+    if (fresh) { setSelling(sellingCache.value); return undefined; }
+    let alive = true;
+    api.get('/box-office/desk/access')
+      .then((r) => { sellingCache = { userId: user.id, at: Date.now(), value: Boolean(r.data.data?.selling) }; if (alive) setSelling(sellingCache.value); })
+      .catch(() => { if (alive) setSelling(false); });
+    return () => { alive = false; };
+  }, [may, user?.id, pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  return selling;
+}
+
 /**
  * Menu groups for the current visitor. Mirrors the routes and role rules used elsewhere in the app
  * (ProtectedRoute + App routes), so nothing appears that the user cannot open.
@@ -32,6 +51,7 @@ function useMenuGroups(onCategories) {
   const { user, isAuthenticated } = useAuth();
   const role = user?.role;
   const groups = [];
+  const selling = useSellingAccess(user);
 
   const discover = [
     { label: 'Explore Events', to: '/events' },
@@ -82,7 +102,8 @@ function useMenuGroups(onCategories) {
     const perms = activeOrg(user).permissions || [];
     const items = [];
     if (perms.includes('event.view')) items.push({ label: 'Organizer Dashboard', to: '/organizer/dashboard' });
-    if (perms.includes('boxoffice.sell')) items.push({ label: 'Sell Tickets', to: '/box-office/sell' });
+    // Only while they have a quota left on an event still selling; gone once the access is finished
+    if (selling) items.push({ label: 'Sell Tickets', to: '/box-office/sell' });
     if (perms.includes('gate.scan')) items.push({ label: 'Scanner', to: '/scanner' });
     if (items.length) groups.push({ title: 'Work', items });
   } else {
