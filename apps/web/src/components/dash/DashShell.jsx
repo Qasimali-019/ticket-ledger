@@ -64,7 +64,9 @@ const CONSOLES = {
       { to: '/organizer/dashboard?tab=events', label: 'Events', permission: 'event.view' },
       { to: '/organizer/events/new', label: 'Create event', permission: 'event.create' },
       { to: '/organizer/prebook', label: 'Prebookings', permission: 'event.create' },
-      // Team page (members, invitations, roles, gate staff, activity), opened on its Gate staff tab
+      // Team page (members, invitations, roles, gate staff, activity): invite Staff, Sales Agents, managers…
+      { to: '/organizer/team', label: 'Team', permission: ['staff.view', 'audit.view'] },
+      // The same page, opened on its Gate staff tab
       { to: '/organizer/team?tab=gate', label: 'Gate staff', permission: ['staff.view', 'audit.view'] },
       { to: '/organizer/organization', label: 'Organization', permission: ORG_PAGE_PERMISSIONS },
       // Revenue and payouts per event (the Organization page's Payouts tab)
